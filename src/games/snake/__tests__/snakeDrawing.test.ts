@@ -1,0 +1,212 @@
+// Each snake is recorded into one picture a frame by drawSnake (SnakeBoardCanvas.tsx), in place of a
+// component and three derived values per body segment that all ran every frame (CLAUDE.md, "Android
+// performance on the LG Stylo 6"). These pin that drawSnake draws what those components did, in
+// the same order, and that the board doesn't go back to per-segment mappers.
+import { readFileSync } from 'fs'
+import { join } from 'path'
+
+import { BODY_SEGMENT_COUNT, drawSnake, glidePath, type SnakeLook, type SnakeMetrics, type SnakeMotion } from '@/games/snake/components/SnakeBoardCanvas'
+
+// A small stand-in for Skia: colors keep their name, paths record their commands, and a paint keeps
+// its state so the recording canvas below can say what each draw used.
+jest.mock('@shopify/react-native-skia', () => {
+  const inert: object = new Proxy(function () {}, { get: (_t, prop) => (prop === 'then' ? undefined : inert), apply: () => inert, construct: () => inert })
+  const builder = () => {
+    const ops: string[] = []
+    const b = {
+      moveTo: (x: number, y: number) => (ops.push(`M${x},${y}`), b),
+      lineTo: (x: number, y: number) => (ops.push(`L${x},${y}`), b),
+      cubicTo: () => (ops.push('C'), b),
+      close: () => (ops.push('Z'), b),
+      detach: () => ({ ops })
+    }
+    return b
+  }
+  const paint = () => {
+    const p = {
+      color: '',
+      alpha: 1,
+      style: 'fill',
+      width: 0,
+      cap: 'butt',
+      setColor: (c: { name: string }) => ((p.color = c.name), (p.alpha = 1)),
+      getAlphaf: () => p.alpha,
+      setAlphaf: (a: number) => (p.alpha = a),
+      setStyle: (s: string) => (p.style = s),
+      setStrokeWidth: (w: number) => (p.width = w),
+      setStrokeCap: (c: string) => (p.cap = c),
+      setStrokeJoin: () => undefined
+    }
+    return p
+  }
+  const known: Record<string, unknown> = {
+    __esModule: true,
+    Skia: { Color: (name: string) => ({ name }), Paint: paint, PathBuilder: { Make: builder }, XYWHRect: (x: number, y: number, width: number, height: number) => ({ x, y, width, height }) },
+    PaintStyle: { Fill: 'fill', Stroke: 'stroke' },
+    StrokeCap: { Butt: 'butt', Round: 'round', Square: 'square' },
+    StrokeJoin: { Miter: 'miter', Round: 'round', Bevel: 'bevel' }
+  }
+  return new Proxy(known, { get: (target, prop: string) => (prop in target ? target[prop] : inert) })
+})
+
+interface Draw {
+  kind: 'path' | 'circle'
+  color: string
+  alpha: number
+  style: string
+  width: number
+  cap: string
+  ops?: string[]
+  r?: number
+}
+
+function recordingCanvas() {
+  const draws: Draw[] = []
+  type P = { color: string; alpha: number; style: string; width: number; cap: string }
+  const canvas = {
+    drawPath: (path: { ops: string[] }, p: P) => draws.push({ kind: 'path', color: p.color, alpha: p.alpha, style: p.style, width: p.width, cap: p.cap, ops: path.ops }),
+    drawCircle: (_x: number, _y: number, r: number, p: P) => draws.push({ kind: 'circle', color: p.color, alpha: p.alpha, style: p.style, width: p.width, cap: p.cap, r })
+  }
+  return { canvas, draws }
+}
+
+// A straight snake, 12 cells long, tail at the bottom, heading up.
+const body = Array.from({ length: 12 }, (_, i) => ({ x: 5, y: 20 - i }))
+const metrics: SnakeMetrics = { cellPx: 10, cols: 30, rows: 40, frequency: (2 * Math.PI) / 30, amplitude: 2, rampLength: 30, bandPx: 20 }
+const look: SnakeLook = { color: 'snake', fillColor: 'fill', accentColor: 'accent', alive: true, direction: 'up', speedRingColor: null, controlRingColor: null, shieldRingColor: null }
+const motion: SnakeMotion = { prevBody: body, currBody: body, progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0 }
+
+function draw(lookPatch: Partial<SnakeLook> = {}, motionPatch: Partial<SnakeMotion> = {}) {
+  const { canvas, draws } = recordingCanvas()
+  drawSnake(canvas as never, { ...look, ...lookPatch }, { ...motion, ...motionPatch }, metrics)
+  return draws
+}
+
+describe('drawSnake', () => {
+  it('draws the outline, fill and belly-stripe layers, then the head, its badge and the eyes', () => {
+    const draws = draw()
+    const n = BODY_SEGMENT_COUNT
+    const colors = draws.map((d) => d.color)
+    // Each layer's segments, then the growth stub's outline and fill, then the stripe's stub.
+    expect(colors.slice(0, n)).toEqual(Array(n).fill('snake'))
+    expect(colors.slice(n, 2 * n)).toEqual(Array(n).fill('fill'))
+    expect(colors.slice(2 * n, 2 * n + 2)).toEqual(['snake', 'fill'])
+    expect(colors.slice(2 * n + 2, 3 * n + 3)).toEqual(Array(n + 1).fill('accent'))
+    expect(draws.slice(0, 3 * n + 3).every((d) => d.kind === 'path' && d.style === 'stroke' && d.cap === 'round')).toBe(true)
+    // The head and its badge are fills, then each eye a black dot ringed in the snake's color.
+    const head = draws.slice(3 * n + 3)
+    expect(head.map((d) => [d.kind, d.color, d.style])).toEqual([
+      ['path', 'snake', 'fill'],
+      ['path', 'accent', 'fill'],
+      ['circle', '#000000', 'fill'],
+      ['circle', 'snake', 'stroke'],
+      ['circle', '#000000', 'fill'],
+      ['circle', 'snake', 'stroke']
+    ])
+    expect(head[1].alpha).toBeCloseTo(0.9)
+  })
+
+  it('draws the stripe at a fifth of the fill and 0.9 opacity, inside the outline', () => {
+    const draws = draw()
+    const n = BODY_SEGMENT_COUNT
+    for (let i = 0; i < n; i++) {
+      expect(draws[n + i].width).toBeLessThanOrEqual(draws[i].width)
+      expect(draws[2 * n + 2 + i].width).toBeCloseTo(draws[n + i].width * 0.2)
+      expect(draws[2 * n + 2 + i].alpha).toBeCloseTo(0.9)
+    }
+  })
+
+  it('fades a dead snake from the tail and swaps its eyes for an X', () => {
+    const alive = draw()
+    const dead = draw({ alive: false }, { deathProgress: 0.5 })
+    // Half the body is gone (its pieces skipped), the rest still drawn.
+    const outline = dead.filter((d) => d.color === 'snake' && d.kind === 'path' && d.style === 'stroke')
+    expect(outline.length).toBeLessThan(alive.filter((d) => d.color === 'snake' && d.kind === 'path' && d.style === 'stroke').length)
+    expect(outline.length).toBeGreaterThan(0)
+    // No eye dots or tongue: the X, stroked in black at the head's opacity.
+    expect(dead.some((d) => d.kind === 'circle')).toBe(false)
+    const x = dead[dead.length - 1]
+    expect([x.kind, x.color, x.style, x.cap]).toEqual(['path', '#000000', 'stroke', 'round'])
+    expect(x.ops?.filter((op) => op.startsWith('M'))).toHaveLength(4)
+  })
+
+  it('draws nothing more once the fade has passed the head', () => {
+    expect(draw({ alive: false }, { deathProgress: 2 })).toHaveLength(0)
+  })
+
+  it('draws the tongue mid-flick and the effect rings last, each a little further out', () => {
+    const draws = draw({ speedRingColor: 'speed', shieldRingColor: 'shield' }, { tongueProgress: 1, headScale: 0.5 })
+    const tongue = draws[draws.length - 3]
+    expect([tongue.color, tongue.style, tongue.cap]).toEqual(['#FF4D6D', 'stroke', 'round'])
+    const rings = draws.slice(-2)
+    expect(rings.map((d) => [d.kind, d.color, d.style, d.width])).toEqual([
+      ['circle', 'speed', 'stroke', 2],
+      ['circle', 'shield', 'stroke', 2]
+    ])
+    // headScale 0.5 on 10px cells: 0.95 and 1.35 of a 5px head.
+    expect(rings[0].r).toBeCloseTo(4.75)
+    expect(rings[1].r).toBeCloseTo(6.75)
+  })
+})
+
+// A slow phone's JS thread often commits several ticks at once (useSnakeState catches up to four),
+// so a snake can arrive several cells on from where it was drawn.
+describe('gliding through a commit', () => {
+  const grid = { cols: metrics.cols, rows: metrics.rows }
+  const advance = (cells: { x: number; y: number }[], by: number) => [...cells.slice(by), ...Array.from({ length: by }, (_, i) => ({ x: 5, y: cells[cells.length - 1].y - 1 - i }))]
+
+  it('reads one step as one step', () => {
+    expect(glidePath(body, advance(body, 1), grid)).toEqual(expect.objectContaining({ steps: 1, tailSteps: 1 }))
+  })
+
+  it('reads three steps in one commit as three steps, not a wrap', () => {
+    const glide = glidePath(body, advance(body, 3), grid)
+    expect(glide).toEqual(expect.objectContaining({ steps: 3, tailSteps: 3 }))
+    expect(glide?.path.slice(-3)).toEqual([
+      { x: 5, y: 8 },
+      { x: 5, y: 7 },
+      { x: 5, y: 6 }
+    ])
+  })
+
+  it('draws them as one connected body with the head halfway along', () => {
+    const draws = draw({}, { currBody: advance(body, 3), progress: 0.5 })
+    // No body stroke jumps across a gap (a seam is a second moveTo inside a path).
+    const strokes = draws.slice(0, 3 * BODY_SEGMENT_COUNT + 3)
+    expect(strokes.every((d) => (d.ops ?? []).slice(1).every((op) => !op.startsWith('M')))).toBe(true)
+    // The head is a cell and a half on from row 9 (y 80 on 10px cells), its nose 0.74 of a cell ahead.
+    const nose = draws[3 * BODY_SEGMENT_COUNT + 3].ops?.[0].slice(1).split(',').map(Number)
+    expect(nose?.[0]).toBeCloseTo(55)
+    expect(nose?.[1]).toBeCloseTo(80 - 7.4)
+  })
+
+  it('still unwraps a step across the edge, so the head slides off it', () => {
+    const right = Array.from({ length: 6 }, (_, i) => ({ x: metrics.cols - 6 + i, y: 4 }))
+    const wrapped = [...right.slice(1), { x: 0, y: 4 }]
+    expect(glidePath(right, wrapped, grid)?.path.at(-1)).toEqual({ x: metrics.cols, y: 4 })
+  })
+
+  it('slides the tail along with cells trimmed off it', () => {
+    // Constrict takes three cells off the tail as the snake steps once.
+    expect(glidePath(body, advance(body, 1).slice(3), grid)).toEqual(expect.objectContaining({ steps: 1, tailSteps: 4 }))
+  })
+
+  it("draws a body it can't follow where it is", () => {
+    expect(glidePath(body, [{ x: 1, y: 1 }], grid)).toBeNull()
+  })
+})
+
+describe("the snake board's per-frame work", () => {
+  const source = readFileSync(join(__dirname, '..', 'components', 'SnakeBoardCanvas.tsx'), 'utf8')
+
+  it('records each snake into one picture', () => {
+    expect(source).toMatch(/createPicture\(\(canvas\) => drawSnake\(/)
+    expect(source).toMatch(/<Picture picture=\{picture\} \/>/)
+  })
+
+  it('mounts no component or derived value per body segment', () => {
+    expect(source).not.toMatch(/BODY_SEGMENT_INDICES|BodySegment\b/)
+    // The snake's picture, the food's pulse (2) and the game-over flash.
+    expect(source.match(/useDerivedValue\(/g)).toHaveLength(4)
+  })
+})

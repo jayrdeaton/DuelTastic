@@ -16,7 +16,7 @@
 // take on "crash then animate out" than Trap's own explosion+wipe, gating PlayScreen.tsx's
 // GameOverDialog until the slowest dying snake's fade finishes.
 import { getColorRoles, useAutoPaperTheme } from '@rific/auto-paper'
-import { Canvas, Circle, Group, Path, Rect, Skia, type SkPath } from '@shopify/react-native-skia'
+import { Canvas, Circle, createPicture, Group, PaintStyle, Path, Picture, Rect, type SkCanvas, type SkColor, Skia, type SkPaint, type SkPath, StrokeCap, StrokeJoin } from '@shopify/react-native-skia'
 import { cellToPixel } from '@tastic/grid'
 import { MysteryPickup } from '@tastic/sprites/shapes'
 import { Fragment, useEffect, useMemo, useRef } from 'react'
@@ -84,7 +84,7 @@ interface Sample extends Point {
   // buildGlideBody's own wrap-snap only stops the HEAD from gliding across a wrap the instant it
   // happens; the resulting seam then stays put in the settled body array for many ticks afterward
   // as the snake keeps moving (until its tail finally passes it). This flag is what stops
-  // buildBodySegments from drawing a straight line across THAT - moveTo-ing past the gap instead of
+  // buildBodyPieces from drawing a straight line across THAT - moveTo-ing past the gap instead of
   // lineTo-ing through it.
   seam: boolean
 }
@@ -93,7 +93,7 @@ interface Sample extends Point {
 // stepsForSnake and types/index.ts's SnakeSpeedEffect (multiplier: 0 | 2): a boosted (Sidewind/
 // Frenzy) snake covers 2 cells per tick, everything else covers 1. Duplicated here as a plain
 // constant rather than importing stepsForSnake itself - several functions below are 'worklet's, and
-// calling a non-worklet function from one throws on native (see interpolatedCenters' own comment on
+// calling a non-worklet function from one throws on native (see drawSnake's own centers, which inline
 // cellCenter for the same gotcha). Any single-tick head jump bigger than this can only be a
 // wrapEdges crossing, never a real move - buildGlideBody/headingAngle/buildCenterlineSamples all
 // compare against this (not a bare `1`) so a boosted snake's genuine 2-cell step still glides/turns
@@ -136,7 +136,7 @@ const BODY_OUTLINE_THICKNESS_RATIO = 0.08
 // Step 1/2 - map a snake's already pixel-centered, tick-interpolated body samples (see
 // interpolateBody below) to densified samples with cumulative arc length and a local
 // tangent/perpendicular at each. A worklet, called fresh every animation frame from inside
-// SnakeBody's `paths` useDerivedValue - unlike a fixed grid body, the interpolated centers below
+// SnakeBody's `picture` useDerivedValue - unlike a fixed grid body, the interpolated centers below
 // move continuously between ticks (see interpolateBody's own comment), so this can no longer be
 // memoized to once-per-tick the way it used to be.
 function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
@@ -226,9 +226,75 @@ function unwrapDelta(raw: number, size: number): number {
   return raw > 0 ? raw - size : raw + size
 }
 
+// The most head cells one commit can add: MAX_STEPS_PER_TICK a tick for each of useSnakeState's
+// MAX_CATCH_UP_TICKS (4) ticks. More than that, or a body that doesn't line up, is a new round or
+// something else this can't glide through, so the snake is just drawn where it is.
+const MAX_GLIDE_STEPS = MAX_STEPS_PER_TICK * 4
+
+// How a body got from `prevBody` to `currBody` in one commit, as one path to slide along: the old
+// body, tail to head, then each new head cell (`steps` of them), unwrapped across any wrapEdges
+// crossing so the path stays continuous (a cell can land just outside the board, see wrapEcho).
+// The head moves `steps` cells along it and the tail `tailSteps` (the steps less any growth, plus
+// any cells trimmed off the tail by Constrict or a break-through). A slow phone's JS thread often
+// commits two to four ticks at once, and before 2026-11-29 the glide treated any jump of three or
+// more cells as a wrapEdges crossing, so the head was drawn off on its own and the neck cut there
+// (the "heads coming apart" seen on the emulator and on the LG Stylo 6). Null when `currBody`'s
+// head cells don't continue `prevBody`'s.
+interface GlidePath {
+  path: GridCell[]
+  steps: number
+  tailSteps: number
+}
+
+export function glidePath(prevBody: GridCell[], currBody: GridCell[], grid: GridSize): GlidePath | null {
+  'worklet'
+  const n = prevBody.length
+  const m = currBody.length
+  if (n === 0 || m === 0) return null
+  const oldHead = prevBody[n - 1]
+  let steps = -1
+  for (let k = 0; k <= Math.min(m - 1, MAX_GLIDE_STEPS); k++) {
+    const cell = currBody[m - 1 - k]
+    if (cell.x === oldHead.x && cell.y === oldHead.y) {
+      steps = k
+      break
+    }
+  }
+  if (steps < 0) return null
+  const path: GridCell[] = prevBody.slice()
+  for (let i = m - steps; i < m; i++) {
+    const last = path[path.length - 1]
+    const from = currBody[i - 1]
+    path.push({ x: last.x + unwrapDelta(currBody[i].x - from.x, grid.cols), y: last.y + unwrapDelta(currBody[i].y - from.y, grid.rows) })
+  }
+  return { path, steps, tailSteps: Math.max(0, steps + n - m) }
+}
+
+// The stretch of `path` between two fractional positions along it: an interpolated point at each
+// end, and every whole cell between, so a corner on the way is visited rather than cut.
+function subPath(path: GridCell[], from: number, to: number): GridCell[] {
+  'worklet'
+  const at = (pos: number) => {
+    const i = Math.min(Math.floor(pos), path.length - 2)
+    if (i < 0) return { x: path[0].x, y: path[0].y }
+    const t = pos - i
+    return { x: path[i].x + (path[i + 1].x - path[i].x) * t, y: path[i].y + (path[i + 1].y - path[i].y) * t }
+  }
+  const points: GridCell[] = [at(from)]
+  for (let i = Math.floor(from) + 1; i < to; i++) points.push(path[i])
+  if (to > from) points.push(at(to))
+  return points
+}
+
 function buildGlideBody(prevBody: GridCell[], currBody: GridCell[], progress: number, grid: GridSize): GridCell[] {
   'worklet'
   const n = prevBody.length
+  const glide = glidePath(prevBody, currBody, grid)
+  if (!glide) return currBody
+  // More than one cell, or a trim: slide along the whole path. One cell or none, growing or not,
+  // keeps the glide below exactly as it has always been drawn.
+  const growth = currBody.length - n
+  if (glide.steps > 1 || growth < 0 || growth > 1) return subPath(glide.path, glide.tailSteps * progress, n - 1 + glide.steps * progress)
   const oldHead = prevBody[n - 1]
   const newHead = currBody[currBody.length - 1]
   const dx = unwrapDelta(newHead.x - oldHead.x, grid.cols)
@@ -281,6 +347,18 @@ function normalizeAngleDelta(delta: number): number {
 function headingAngle(prevBody: GridCell[], currBody: GridCell[], progress: number, direction: Direction, grid: GridSize): number {
   'worklet'
   const n = prevBody.length
+  // Several cells in one commit (see glidePath): face along whichever cell of the path the head is
+  // gliding through, turning from the cell before it the same way a single step does.
+  const glide = glidePath(prevBody, currBody, grid)
+  if (glide && glide.steps > 1) {
+    const { path } = glide
+    const head = n - 1 + glide.steps * progress
+    const j = Math.min(Math.floor(head), path.length - 2)
+    const angleOf = (i: number) => Math.atan2(unwrapDelta(path[i + 1].y - path[i].y, grid.rows), unwrapDelta(path[i + 1].x - path[i].x, grid.cols))
+    const to = angleOf(j)
+    const from = j >= 1 ? angleOf(j - 1) : to
+    return from + normalizeAngleDelta(to - from) * Math.min(1, head - j)
+  }
   const oldHead = prevBody[n - 1]
   const newHead = currBody[currBody.length - 1]
   // unwrapDelta (see buildGlideBody's own identical correction) turns a wrap crossing back into
@@ -303,9 +381,9 @@ function headingAngle(prevBody: GridCell[], currBody: GridCell[], progress: numb
 // Step 3 - offset each sample perpendicular to its tangent by amplitude * sin(phase + dist *
 // frequency), ramping amplitude from 0 at the head up to full over the first few cells behind it.
 // A standalone 'worklet' function (rather than an inline arrow) since it's called from inside
-// useDerivedValue callbacks below - see Trap's GameBoard.tsx's partialTrailPath for the same
+// SnakeBody's `picture` useDerivedValue - see Trap's GameBoard.tsx's partialTrailPath for the same
 // precedent/reasoning in this codebase family. `total` is the reference the head-relative ramp
-// measures from - the body's own true arc length normally, but see `paths`' own `referenceTotal`
+// measures from - the body's own true arc length normally, but see `picture`'s own `referenceTotal`
 // for why a growing snake passes something else instead (a sample past it just reads as "beyond
 // the head," clamping its ramp to 0 - no separate growing-branch logic needed here).
 function offsetSamplesForWave(samples: Sample[], phase: number, frequency: number, amplitude: number, rampLength: number, total: number): Point[] {
@@ -322,8 +400,8 @@ function offsetSamplesForWave(samples: Sample[], phase: number, frequency: numbe
   return points
 }
 
-// The body's own half-width at a given arc-length position - shared by buildBodySegments below AND
-// the centerline accent (a thinner stroke over the same segments, see SnakeBody's own accentWidth),
+// The body's own half-width at a given arc-length position - shared by buildBodyPieces below AND
+// the centerline accent (a thinner stroke over the same pieces, see BELLY_ACCENT_WIDTH_FRACTION),
 // so the accent is geometrically guaranteed to never poke out past the body's own edge, in the
 // taper zones or anywhere else, rather than maintaining the taper math twice and risking the two
 // drifting apart.
@@ -333,9 +411,9 @@ function offsetSamplesForWave(samples: Sample[], phase: number, frequency: numbe
 // independently from their own end, then combined by taking whichever is currently more restrictive
 // (Math.min) - that's what makes a short snake's two taper zones smoothly merge into one spindle
 // instead of the neck's own far-end value leaking into a region that's also close to the tail.
-// `isOutline` picks between the two nested profiles the double-stroke trick needs (see SnakeBody's
-// own outlineSegmentsSV/fillSegmentsSV): the outer, full vivid-color segments, or the inner,
-// container-color ones drawn on top of them, BODY_OUTLINE_THICKNESS_RATIO narrower everywhere.
+// `isOutline` picks between the two nested profiles the double-stroke trick needs (see BodyPiece's
+// outlineWidth/fillWidth): the outer, full vivid-color layer, or the inner, container-color one
+// drawn on top of it, BODY_OUTLINE_THICKNESS_RATIO narrower everywhere.
 function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline: boolean): number {
   'worklet'
   const maxHalf = BODY_MAX_HALF_WIDTH_RATIO * cellPx
@@ -360,7 +438,7 @@ function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline:
 // already trusted for the constant-width body before the taper existed. So: chop the body into a
 // fixed number of short constant-width sub-strokes instead of one continuously-varying shape, each
 // width sampled from bodyHalfWidthAt at that segment's own midpoint. Adjacent segments share their
-// boundary point (see buildBodySegments) so there's no visible gap, and each one gets its own
+// boundary point (see buildBodyPieces) so there's no visible gap, and each one gets its own
 // correct round joins/caps for free.
 //
 // (The abandoned approach, for the record: adding a filled circle at every sample - sized to that
@@ -382,27 +460,25 @@ function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline:
 // snake's plateau doesn't need to be finely chopped, since its width never changes along the way.
 // High enough that the width step between adjacent segments stays small enough to read as a
 // continuous taper rather than a stack of distinct-width sections - a first cut at 8/4 was visibly
-// segmented, especially near the tail's own (now quite long) taper zone. Segments are cheap (a
-// short stroke each, and React never re-renders them - see BodySegment's own comment), so there's
-// no real cost to erring high here.
+// segmented, especially near the tail's own (now quite long) taper zone. Each segment is one short
+// stroke per layer in the snake's recorded picture (see SnakeBody's `picture`), so they're cheap.
+// Until 2026-11-29 each was a component with three derived values per layer, about 350 mappers a
+// snake that all ran every frame, which held an LG Stylo 6's UI thread at 58 ms a frame and starved
+// the JS thread for seconds at a time (see CLAUDE.md, "Android performance on the LG Stylo 6").
 const TAIL_SEGMENT_COUNT = 24
 const NECK_SEGMENT_COUNT = 10
-const BODY_SEGMENT_COUNT = TAIL_SEGMENT_COUNT + 1 + NECK_SEGMENT_COUNT
+export const BODY_SEGMENT_COUNT = TAIL_SEGMENT_COUNT + 1 + NECK_SEGMENT_COUNT
 
-interface PathSegment {
+// One piece of the body. The outline, fill and belly-stripe layers all stroke the same path and
+// differ only in width (the stripe is BELLY_ACCENT_WIDTH_FRACTION of fillWidth), so it's built once.
+interface BodyPiece {
   path: SkPath
-  width: number
-  // This segment's own midpoint arc length from the tail (index 0 of the centerline) - the death
-  // fade's tail-to-head sweep (see fadeFactorForDist) reads this to decide when this segment's own
+  outlineWidth: number
+  fillWidth: number
+  // This piece's own midpoint arc length from the tail (index 0 of the centerline) - the death
+  // fade's tail-to-head sweep (see fadeFactorForDist) reads this to decide when this piece's own
   // opacity crosses from 1 to 0.
   dist: number
-}
-
-function emptySegments(count: number): PathSegment[] {
-  'worklet'
-  const result: PathSegment[] = []
-  for (let i = 0; i < count; i++) result.push({ path: Skia.Path.Make(), width: 0, dist: 0 })
-  return result
 }
 
 // The arc-length boundary between each of BODY_SEGMENT_COUNT segments: TAIL_SEGMENT_COUNT equal
@@ -427,16 +503,16 @@ function segmentBreakpoints(total: number, cellPx: number): number[] {
 }
 
 // `total` is the reference arc length these BODY_SEGMENT_COUNT segments are chopped over - the
-// body's own true length normally, but see `paths`' own `referenceTotal` for why a growing snake
+// body's own true length normally, but see `picture`'s own `referenceTotal` for why a growing snake
 // freezes this at the pre-growth length instead: any live sample past it (the newly-growing bit)
-// is simply left uncovered by every segment here, on purpose - buildGrowthStubSegment below is
-// what draws that leftover piece.
-function buildBodySegments(points: Point[], samples: Sample[], cellPx: number, isOutline: boolean, total: number): PathSegment[] {
+// is simply left uncovered by every segment here, on purpose - buildGrowthStub below is what draws
+// that leftover piece.
+function buildBodyPieces(points: Point[], samples: Sample[], cellPx: number, total: number): BodyPiece[] {
   'worklet'
   const n = points.length
-  if (n === 0) return emptySegments(BODY_SEGMENT_COUNT)
+  if (n === 0) return []
   const breaks = segmentBreakpoints(total, cellPx)
-  const segments: PathSegment[] = []
+  const segments: BodyPiece[] = []
   for (let seg = 0; seg < BODY_SEGMENT_COUNT; seg++) {
     const fromDist = breaks[seg]
     const toDist = breaks[seg + 1]
@@ -456,13 +532,12 @@ function buildBodySegments(points: Point[], samples: Sample[], cellPx: number, i
       else path.lineTo(points[i].x, points[i].y)
     }
     const midDist = (fromDist + toDist) / 2
-    const hw = bodyHalfWidthAt(midDist, total, cellPx, isOutline)
-    segments.push({ path: path.detach(), width: hw * 2, dist: midDist })
+    segments.push({ path: path.detach(), outlineWidth: bodyHalfWidthAt(midDist, total, cellPx, true) * 2, fillWidth: bodyHalfWidthAt(midDist, total, cellPx, false) * 2, dist: midDist })
   }
   return segments
 }
 
-// Step 5b - the one bit buildBodySegments' own frozen `total` deliberately leaves uncovered while
+// Step 5b - the one bit buildBodyPieces' own frozen `total` deliberately leaves uncovered while
 // growing: whatever live samples sit past the pre-growth reference length, i.e. the newly-growing
 // piece of neck stretching out toward the live head. Rendered at ONE constant width (the neck's
 // own minimum - bodyHalfWidthAt evaluated exactly at the boundary, where distFromHead is 0) rather
@@ -472,10 +547,10 @@ function buildBodySegments(points: Point[], samples: Sample[], cellPx: number, i
 // growing (referenceTotal === the samples' own true total) collapses this to a single moveTo with
 // no lineTo after it - Skia draws nothing for that, so the stub is simply invisible outside a
 // growth tick, no separate on/off flag needed.
-function buildGrowthStubSegment(points: Point[], samples: Sample[], cellPx: number, isOutline: boolean, referenceTotal: number): PathSegment {
+function buildGrowthStub(points: Point[], samples: Sample[], cellPx: number, referenceTotal: number): BodyPiece | null {
   'worklet'
   const n = points.length
-  if (n === 0) return { path: Skia.Path.Make(), width: 0, dist: referenceTotal }
+  if (n === 0) return null
   let startIdx = 0
   while (startIdx < n - 1 && samples[startIdx + 1].dist <= referenceTotal) startIdx++
   const path = Skia.PathBuilder.Make()
@@ -484,8 +559,7 @@ function buildGrowthStubSegment(points: Point[], samples: Sample[], cellPx: numb
     if (samples[i].seam) path.moveTo(points[i].x, points[i].y)
     else path.lineTo(points[i].x, points[i].y)
   }
-  const hw = bodyHalfWidthAt(referenceTotal, referenceTotal, cellPx, isOutline)
-  return { path: path.detach(), width: hw * 2, dist: referenceTotal }
+  return { path: path.detach(), outlineWidth: bodyHalfWidthAt(referenceTotal, referenceTotal, cellPx, true) * 2, fillWidth: bodyHalfWidthAt(referenceTotal, referenceTotal, cellPx, false) * 2, dist: referenceTotal }
 }
 
 // How wide the centerline accent reads relative to the body's own current FILL width at that same
@@ -680,37 +754,170 @@ function fadeFactorForDist(dist: number, total: number, progress: number, bandPx
   return Math.min(1, Math.max(0, (dist - front) / bandPx))
 }
 
-// Renders segmentsSV[index] as its own constant-width stroke - see buildBodySegments's own comment
-// for why the body is split into a fixed number of these rather than one variable-width shape. A
-// genuine component (not a bare .map() callback calling hooks directly) so its useDerivedValue calls
-// are unconditional and stable across renders per React's own rules of hooks - index/segmentsSV
-// never change once mounted, so this itself never needs to re-render at all; only its derived
-// values update, purely on the UI thread. `baseOpacity` is this segment's own fully-alive opacity;
-// `deathProgress`/`totalDist`/`bandPx` feed fadeFactorForDist above so a dead snake's segments fade
-// out in tail-to-head order rather than all at once. `widthScale` (default 1) lets the centerline
-// accent reuse the fill layer's own segmentsSV (same paths, already correctly tapered) at a thinner
-// stroke width instead of needing its own duplicate segment build - see BELLY_ACCENT_WIDTH_FRACTION.
-interface BodySegmentProps {
-  segmentsSV: SharedValue<PathSegment[]>
-  index: number
+// What a snake looks like apart from where it is: its colors, whether it's alive, its heading (the
+// head's fallback angle, see headingAngle) and the colors of any effect rings it's wearing. Changes
+// at most once a tick, so SnakeBody memoizes it and the picture's mapper is only rebuilt then.
+export interface SnakeLook {
   color: string
-  baseOpacity: number
-  deathProgress: SharedValue<number>
-  totalDist: SharedValue<number>
+  fillColor: string
+  accentColor: string
+  alive: boolean
+  direction: Direction
+  speedRingColor: string | null
+  controlRingColor: string | null
+  shieldRingColor: string | null
+}
+
+// Where a snake is this frame and what's animating on it - every shared value the picture reads.
+export interface SnakeMotion {
+  prevBody: GridCell[]
+  currBody: GridCell[]
+  progress: number
+  wavePhase: number
+  deathProgress: number
+  headScale: number
+  tongueProgress: number
+}
+
+// The board's measurements every snake's drawing shares, fixed for the round.
+export interface SnakeMetrics {
+  cellPx: number
+  cols: number
+  rows: number
+  frequency: number
+  amplitude: number
+  rampLength: number
   bandPx: number
-  widthScale?: number
 }
 
-function BodySegment({ segmentsSV, index, color, baseOpacity, deathProgress, totalDist, bandPx, widthScale }: BodySegmentProps) {
-  const path = useDerivedValue(() => segmentsSV.value[index].path)
-  const width = useDerivedValue(() => segmentsSV.value[index].width * (widthScale ?? 1))
-  const opacity = useDerivedValue(() => baseOpacity * fadeFactorForDist(segmentsSV.value[index].dist, totalDist.value, deathProgress.value, bandPx))
-  return <Path path={path} style='stroke' strokeWidth={width} strokeCap='round' strokeJoin='round' color={color} opacity={opacity} />
+// Sets the paint to `color` with its alpha scaled by `opacity`, as Skia's declarative shapes apply
+// an `opacity` prop (see @shopify/react-native-skia's sksg Player). False when there's nothing to
+// draw, so the caller can skip a fully faded piece.
+function setPaintColor(paint: SkPaint, color: SkColor, opacity: number): boolean {
+  'worklet'
+  if (opacity <= 0) return false
+  paint.setColor(color)
+  paint.setAlphaf(paint.getAlphaf() * Math.min(1, opacity))
+  return true
 }
 
-// Fixed-length index list to .map() BodySegment instances from - a stable array reference (a module
-// constant, never recreated) so React never sees it as "new" and needlessly remounts anything.
-const BODY_SEGMENT_INDICES = Array.from({ length: BODY_SEGMENT_COUNT }, (_, i) => i)
+function strokePath(canvas: SkCanvas, paint: SkPaint, path: SkPath, color: SkColor, width: number, opacity: number) {
+  'worklet'
+  if (!setPaintColor(paint, color, opacity)) return
+  paint.setStrokeWidth(width)
+  canvas.drawPath(path, paint)
+}
+
+// Draws one snake: the body's outline, fill and belly-stripe layers (BODY_SEGMENT_COUNT strokes
+// each, plus the growth stub), then the head, its badge, the eyes (or a dead snake's X), the tongue
+// and any effect rings, in the order they've always been drawn. All of it from one set of shared
+// values in one pass, so the head can never be a frame apart from its own neck.
+export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion, metrics: SnakeMetrics) {
+  'worklet'
+  const { cellPx, frequency, amplitude, rampLength, bandPx } = metrics
+  const grid = { cols: metrics.cols, rows: metrics.rows }
+  const { prevBody, currBody, progress, deathProgress } = motion
+  const floatBody = buildGlideBody(prevBody, currBody, progress, grid)
+  if (floatBody.length === 0) return
+  const centers: Point[] = new Array(floatBody.length)
+  for (let i = 0; i < floatBody.length; i++) centers[i] = { x: floatBody[i].x * cellPx + cellPx / 2, y: floatBody[i].y * cellPx + cellPx / 2 }
+
+  const sampleSet = buildCenterlineSamples(centers, cellPx)
+  const total = sampleSet.length > 0 ? sampleSet[sampleSet.length - 1].dist : 0
+  // Growing (see buildGlideBody's own growing branch) keeps every existing point fixed in place,
+  // but `total` itself still climbs continuously over the whole tick as the new head segment
+  // extends out - and since the neck taper + wave ramp are both measured *from the head*
+  // (distFromHead = total - dist), every point within reach of either would recompute against that
+  // climbing total the whole time, even though it never actually moved: a fixed point one cell
+  // behind the head widens by roughly 40% over a single growth tick. Freezing the reference these
+  // two measure against at the PRE-growth body's own length - exactly (N-1)*cellPx, since grid
+  // steps are always exactly one cell apart, wrapEdges seams included (see buildCenterlineSamples'
+  // own seam handling) - keeps the established body looking exactly as it did the instant before
+  // eating; only the newly-growing bit (now past that frozen reference) reads as a bare, wave-less
+  // neck stub (see buildGrowthStub) until it's folded into the settled body on the NEXT tick.
+  const isGrowing = currBody.length > prevBody.length
+  const referenceTotal = isGrowing ? (prevBody.length - 1) * cellPx : total
+  const points = offsetSamplesForWave(sampleSet, motion.wavePhase, frequency, amplitude, rampLength, referenceTotal)
+  const pieces = buildBodyPieces(points, sampleSet, cellPx, referenceTotal)
+  const stub = buildGrowthStub(points, sampleSet, cellPx, referenceTotal)
+
+  const color = Skia.Color(look.color)
+  const fillColor = Skia.Color(look.fillColor)
+  const accentColor = Skia.Color(look.accentColor)
+  const paint = Skia.Paint()
+
+  // Body - the wider, vivid outline layer first, then the narrower container-fill layer on top of
+  // it, leaving a thin ring of the outline color showing around the fill everywhere along the
+  // body's own varying width. Then the centerline accent, a thin theme-tertiary line over the fill.
+  paint.setStyle(PaintStyle.Stroke)
+  paint.setStrokeCap(StrokeCap.Round)
+  paint.setStrokeJoin(StrokeJoin.Round)
+  for (let i = 0; i < pieces.length; i++) strokePath(canvas, paint, pieces[i].path, color, pieces[i].outlineWidth, fadeFactorForDist(pieces[i].dist, total, deathProgress, bandPx))
+  for (let i = 0; i < pieces.length; i++) strokePath(canvas, paint, pieces[i].path, fillColor, pieces[i].fillWidth, fadeFactorForDist(pieces[i].dist, total, deathProgress, bandPx))
+  if (stub) {
+    const stubFade = fadeFactorForDist(stub.dist, total, deathProgress, bandPx)
+    strokePath(canvas, paint, stub.path, color, stub.outlineWidth, stubFade)
+    strokePath(canvas, paint, stub.path, fillColor, stub.fillWidth, stubFade)
+  }
+  for (let i = 0; i < pieces.length; i++) strokePath(canvas, paint, pieces[i].path, accentColor, pieces[i].fillWidth * BELLY_ACCENT_WIDTH_FRACTION, BELLY_ACCENT_OPACITY * fadeFactorForDist(pieces[i].dist, total, deathProgress, bandPx))
+  if (stub) strokePath(canvas, paint, stub.path, accentColor, stub.fillWidth * BELLY_ACCENT_WIDTH_FRACTION, BELLY_ACCENT_OPACITY * fadeFactorForDist(stub.dist, total, deathProgress, bandPx))
+
+  // Step 7 - the head: unaffected by the wave, filled with the snake's own full color, its badge
+  // in the tertiary on top. It sits at exactly `dist = total`, the last point the tail-to-head
+  // sweep reaches, so it fades out right as the rest of the body finishes disappearing.
+  const head = centers[centers.length - 1]
+  const angle = headingAngle(prevBody, currBody, progress, look.direction, grid)
+  const headCellPx = cellPx * motion.headScale
+  const headOpacity = fadeFactorForDist(total, total, deathProgress, bandPx)
+  paint.setStyle(PaintStyle.Fill)
+  if (setPaintColor(paint, color, headOpacity)) canvas.drawPath(buildHeadPath(head.x, head.y, angle, headCellPx), paint)
+  if (setPaintColor(paint, accentColor, 0.9 * headOpacity)) canvas.drawPath(buildHeadAccentPath(head.x, head.y, angle, headCellPx), paint)
+
+  // Eyes: two small dots level with the head's center, either side of the heading, each ringed in
+  // the snake's color; a dead snake's swap to an X at the same spots (see buildDeadEyesPath).
+  const eyeLeft = projectFromHead(head.x, head.y, angle, EYE_FORWARD_RATIO * headCellPx, EYE_SIDE_RATIO * headCellPx)
+  const eyeRight = projectFromHead(head.x, head.y, angle, EYE_FORWARD_RATIO * headCellPx, -EYE_SIDE_RATIO * headCellPx)
+  const black = Skia.Color(EYE_COLOR)
+  if (look.alive) {
+    const eyeRadius = EYE_RADIUS_RATIO * headCellPx
+    for (const eye of [eyeLeft, eyeRight]) {
+      paint.setStyle(PaintStyle.Fill)
+      setPaintColor(paint, black, 1)
+      canvas.drawCircle(eye.x, eye.y, eyeRadius, paint)
+      paint.setStyle(PaintStyle.Stroke)
+      paint.setStrokeWidth(EYE_OUTLINE_STROKE_WIDTH_RATIO * headCellPx)
+      setPaintColor(paint, color, 1)
+      canvas.drawCircle(eye.x, eye.y, eyeRadius, paint)
+    }
+    // The tongue - drawn after the head so the head's outline can't cut a gap where it meets the
+    // nose; gone the instant the snake dies rather than fading.
+    if (motion.tongueProgress > 0) {
+      paint.setStyle(PaintStyle.Stroke)
+      paint.setStrokeCap(StrokeCap.Round)
+      paint.setStrokeWidth(TONGUE_WIDTH_RATIO * headCellPx)
+      setPaintColor(paint, Skia.Color(TONGUE_COLOR), 1)
+      canvas.drawPath(buildTonguePath(head.x, head.y, angle, headCellPx, motion.tongueProgress), paint)
+    }
+  } else if (setPaintColor(paint, black, headOpacity)) {
+    paint.setStyle(PaintStyle.Stroke)
+    paint.setStrokeCap(StrokeCap.Round)
+    paint.setStrokeWidth(EYE_X_STROKE_WIDTH_RATIO * headCellPx)
+    canvas.drawPath(buildDeadEyesPath(eyeLeft.x, eyeLeft.y, eyeRight.x, eyeRight.y, angle, EYE_X_ARM_RATIO * headCellPx), paint)
+  }
+
+  // Effect tell rings last of all, so an active effect is never buried under the head or tongue.
+  // Each is independent - a snake can be, say, both Frenzied and Scaled at once.
+  paint.setStyle(PaintStyle.Stroke)
+  paint.setStrokeWidth(2)
+  const rings: [string | null, number][] = [
+    [look.speedRingColor, 0.95],
+    [look.controlRingColor, 1.15],
+    [look.shieldRingColor, 1.35]
+  ]
+  for (const [ringColor, scale] of rings) {
+    if (ringColor && setPaintColor(paint, Skia.Color(ringColor), headOpacity)) canvas.drawCircle(head.x, head.y, headCellPx * scale, paint)
+  }
+}
 
 interface SnakeBodyProps {
   snake: SnakeEntity
@@ -774,7 +981,7 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
   const deathProgress = useSharedValue(0)
   const deathAnimStartedRef = useRef(false)
   // The wave's own raw phase input, snapshotted the instant this snake dies - see wavePhase below
-  // (inside `paths`), which reads this instead of the live, still-advancing `phase` shared value
+  // (inside `picture`), which reads this instead of the live, still-advancing `phase` shared value
   // once dead. Freezing the PHASE (not the amplitude - see `amplitude`'s own comment above) is what
   // lets a corpse hold its last-committed S-curve.
   const deathPhaseSV = useSharedValue(0)
@@ -786,7 +993,14 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
     deathProgress.value = withTiming(1, { duration: snakeDeathFadeMs(snake.body.length), easing: Easing.linear })
   }, [snake.alive, snake.body.length, deathProgress, phase, deathPhaseSV])
 
+  // The tick this snake's glide last started on: a slow phone's JS thread can commit several ticks
+  // at once, and those cells glide over as many tick intervals, not one, so the snake keeps its
+  // pace instead of darting ahead and waiting.
+  const lastGlideTickRef = useRef(tick)
+
   useEffect(() => {
+    const ticks = Math.max(1, Math.min(tick - lastGlideTickRef.current, MAX_GLIDE_STEPS))
+    lastGlideTickRef.current = tick
     if (tick === 0) {
       // A fresh round (retry) reuses this same snake id/component instance rather than remounting
       // it - without this branch, the very next real tick would try to glide clear across the
@@ -817,7 +1031,7 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
     currBodySV.value = snake.body
     lastCommittedBodyRef.current = snake.body
     bodyProgress.value = 0
-    bodyProgress.value = withTiming(1, { duration: tickIntervalMs, easing: Easing.linear })
+    bodyProgress.value = withTiming(1, { duration: tickIntervalMs * ticks, easing: Easing.linear })
   }, [tick, tickIntervalMs, snake.body, prevBodySV, currBodySV, bodyProgress, deathProgress, deathPhaseSV])
 
   // Non-null for exactly the one render where a new, just-arrived `snake.body` is a wrapEdges
@@ -846,20 +1060,16 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
     // directly).
     // eslint-disable-next-line react-hooks/refs -- ref is only mutated post-commit, safe to read here; see comment above
     if (tick === 0 || snake.body === lastCommittedBodyRef.current) return null
+    // The glide's path (see glidePath) ends on the head unwrapped, just outside the board after a
+    // wrapEdges crossing; the echo is shifted by the whole board it overshot, so it slides in from
+    // the opposite edge. Any number of cells in one commit, wrapped or not, reads the same way.
     // eslint-disable-next-line react-hooks/refs -- ref is only mutated post-commit, safe to read here; see comment above
-    const oldHead = lastCommittedBodyRef.current[lastCommittedBodyRef.current.length - 1]
+    const glide = glidePath(lastCommittedBodyRef.current, snake.body, grid)
+    if (!glide) return null
+    const drawnHead = glide.path[glide.path.length - 1]
     const newHead = snake.body[snake.body.length - 1]
-    // eslint-disable-next-line react-hooks/refs -- oldHead is derived from the ref read above, same false positive
-    const rawDx = newHead.x - oldHead.x
-    // eslint-disable-next-line react-hooks/refs -- oldHead is derived from the ref read above, same false positive
-    const rawDy = newHead.y - oldHead.y
-    // Sign comes from the UNWRAPPED delta (the real step direction), not the raw one - a wrap's
-    // raw delta always swings to the opposite extreme of the actual step (e.g. a genuine +1
-    // rightward step reads as a huge -19 raw delta on a 20-wide grid), so building the echo's
-    // offset straight off the raw sign would shift it the wrong way entirely.
-    if (Math.abs(rawDx) > MAX_STEPS_PER_TICK) return { dx: -Math.sign(unwrapDelta(rawDx, grid.cols)) * grid.cols * cellPx, dy: 0 }
-    if (Math.abs(rawDy) > MAX_STEPS_PER_TICK) return { dx: 0, dy: -Math.sign(unwrapDelta(rawDy, grid.rows)) * grid.rows * cellPx }
-    return null
+    if (drawnHead.x === newHead.x && drawnHead.y === newHead.y) return null
+    return { dx: (newHead.x - drawnHead.x) * cellPx, dy: (newHead.y - drawnHead.y) * cellPx }
   })()
 
   // Ties the wave's own temporal speed to the snake's actual forward pace rather than the fixed,
@@ -873,66 +1083,6 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
   const bodyWaveSpeed = (2 * Math.PI * forwardCellsPerSecond) / WAVE_WAVELENGTH_CELLS
   const wavePhaseScale = bodyWaveSpeed / WAVE_SPEED
 
-  // Re-evaluated every frame off bodyProgress.value - the one shared source both `paths` (the
-  // undulating body/belly) and the head marker below derive their positions from, so the two never
-  // drift apart mid-glide. Inlines cellCenter's own pixel math rather than calling it directly -
-  // that helper isn't a 'worklet', so calling it from here would work by accident on web (no real
-  // UI-thread boundary there) but throw on native, where worklets can't call plain JS functions.
-  const interpolatedCenters = useDerivedValue(() => {
-    const floatBody = buildGlideBody(prevBodySV.value, currBodySV.value, bodyProgress.value, grid)
-    return floatBody.map((cell) => ({ x: cell.x * cellPx + cellPx / 2, y: cell.y * cellPx + cellPx / 2 }))
-  })
-
-  const paths = useDerivedValue(() => {
-    const centers = interpolatedCenters.value
-    const sampleSet = buildCenterlineSamples(centers, cellPx)
-    // Alive: ride the live, still-advancing `phase` shared value like every other snake's wave.
-    // Dead: hold at deathPhaseSV's own snapshot instead - otherwise the phase (which keeps
-    // advancing for the whole board regardless of any one snake's state) would keep sliding the
-    // sine underneath a corpse's now-static centers, reading as it gently slithering in place.
-    const wavePhase = (snake.alive ? phase.value : deathPhaseSV.value) * wavePhaseScale + phaseOffset
-    const total = sampleSet.length > 0 ? sampleSet[sampleSet.length - 1].dist : 0
-    // Growing (see buildGlideBody's own growing branch) keeps every existing point fixed in place,
-    // but `total` itself still climbs continuously over the whole tick as the new head segment
-    // extends out - and since the neck taper + wave ramp are both measured *from the head*
-    // (distFromHead = total - dist), every point within reach of either recomputes against that
-    // climbing total the whole time, even though it never actually moved: a fixed point one cell
-    // behind the head widens by roughly 40% over a single growth tick, and the wave ramp shifts
-    // with it - the established body visibly "reconfiguring" the instant its length changes,
-    // worse the more a turn happens to sit in the reflowing stretch. Freezing the reference these
-    // two measure against at the PRE-growth body's own length - exactly (N-1)*cellPx, since grid
-    // steps are always exactly one cell apart, wrapEdges seams included (see buildCenterlineSamples'
-    // own seam handling) - keeps the established body looking exactly as it did the instant before
-    // eating; only the newly-growing bit (now past that frozen reference) reads as a bare, wave-
-    // less neck stub (see buildGrowthStubSegment) until it's folded into the settled body on the
-    // NEXT tick, when this all recomputes fresh against the new, longer total. Matches the classic
-    // "grows at the neck, body doesn't reflow" look rather than the whole taper rescaling live.
-    const isGrowing = currBodySV.value.length > prevBodySV.value.length
-    const referenceTotal = isGrowing ? (prevBodySV.value.length - 1) * cellPx : total
-    const points = offsetSamplesForWave(sampleSet, wavePhase, frequency, amplitude, rampLength, referenceTotal)
-    const outlineSegments = buildBodySegments(points, sampleSet, cellPx, true, referenceTotal)
-    const fillSegments = buildBodySegments(points, sampleSet, cellPx, false, referenceTotal)
-    const outlineStub = buildGrowthStubSegment(points, sampleSet, cellPx, true, referenceTotal)
-    const fillStub = buildGrowthStubSegment(points, sampleSet, cellPx, false, referenceTotal)
-    return { outlineSegments, fillSegments, outlineStub, fillStub, total }
-  })
-  const outlineSegmentsSV = useDerivedValue(() => paths.value.outlineSegments)
-  const fillSegmentsSV = useDerivedValue(() => paths.value.fillSegments)
-  const outlineStubSV = useDerivedValue(() => [paths.value.outlineStub])
-  const fillStubSV = useDerivedValue(() => [paths.value.fillStub])
-  // The body's own total arc length (tail to head) this frame - the death fade's tail-to-head sweep
-  // (see fadeFactorForDist) needs this both per-segment (via BodySegment's own totalDist prop) and
-  // once more for the head/eyes below, which sit at exactly `dist = total`.
-  const totalDistSV = useDerivedValue(() => paths.value.total)
-
-  // Step 7 - the head: a triangle facing headAngle (see that function's own comment), unaffected by
-  // the wave offset above, drawn on top so it stays legible regardless of how the body behind it
-  // undulates. Filled with the snake's own full, vivid color - unblended, unlike the body's own
-  // muted fill below - so the head reads as the "business end" rather than blending into the body.
-  const headX = useDerivedValue(() => interpolatedCenters.value[interpolatedCenters.value.length - 1].x)
-  const headY = useDerivedValue(() => interpolatedCenters.value[interpolatedCenters.value.length - 1].y)
-  const headAngle = useDerivedValue(() => headingAngle(prevBodySV.value, currBodySV.value, bodyProgress.value, snake.direction, grid))
-
   // The head's own size - starts at HEAD_START_SCALE and animates up to full size (1) over the
   // first HEAD_GROWTH_APPLES points scored, then holds - see headScaleForScore's own comment. A
   // slight overshoot easing (Easing.back) on the way up reads as a little satisfied "growth pop"
@@ -942,39 +1092,13 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
     headScale.value = withTiming(headScaleForScore(snake.score), { duration: HEAD_GROWTH_ANIM_MS, easing: Easing.out(Easing.back(1.5)) })
   }, [snake.score, headScale])
 
-  const headPath = useDerivedValue(() => buildHeadPath(headX.value, headY.value, headAngle.value, cellPx * headScale.value))
-  const headAccentPath = useDerivedValue(() => buildHeadAccentPath(headX.value, headY.value, headAngle.value, cellPx * headScale.value))
-  // The head sits at exactly `dist = total` on the centerline - mathematically the very last point
-  // the tail-to-head sweep reaches, so feeding fadeFactorForDist(total, total, ...) here fades the
-  // head (and its eyes) out right as the rest of the body finishes disappearing, rather than the
-  // instant `alive` flips as it used to.
-  const headOpacity = useDerivedValue(() => fadeFactorForDist(totalDistSV.value, totalDistSV.value, deathProgress.value, deathFadeBandPx))
-  const headAccentOpacity = useDerivedValue(() => 0.9 * headOpacity.value)
   // The body's own fill: auto-paper's standard "container" tint (mostly the theme's own surface
   // color, with just a hint of the snake's hue mixed in - see getColorRoles, the same helper the
   // rest of this app's own tonal-container UI already uses) rather than the snake's full color.
-  // Paired with a thin full-color outline drawn just underneath it (see bodyOutlineWidth/
-  // bodyFillWidth below) so the vivid color reads as an accent ring around a soft body rather than
-  // covering it entirely - the same vivid/muted split the head/body pairing above uses.
+  // Drawn over a slightly wider full-color outline (see BodyPiece) so the vivid color reads as an
+  // accent ring around a soft body rather than covering it entirely - the same vivid/muted split
+  // the head/body pairing uses.
   const bodyFillColor = useMemo(() => getColorRoles(snake.color, surfaceColor).container, [snake.color, surfaceColor])
-
-  // Eyes: two small dots forward of center, offset either side of the heading - see
-  // projectFromHead's own `side` param, which already handles the left/right split.
-  const eyeCenters = useDerivedValue(() => {
-    const headCellPx = cellPx * headScale.value
-    return {
-      left: projectFromHead(headX.value, headY.value, headAngle.value, EYE_FORWARD_RATIO * headCellPx, EYE_SIDE_RATIO * headCellPx),
-      right: projectFromHead(headX.value, headY.value, headAngle.value, EYE_FORWARD_RATIO * headCellPx, -EYE_SIDE_RATIO * headCellPx)
-    }
-  })
-  const eyeLeftX = useDerivedValue(() => eyeCenters.value.left.x)
-  const eyeLeftY = useDerivedValue(() => eyeCenters.value.left.y)
-  const eyeRightX = useDerivedValue(() => eyeCenters.value.right.x)
-  const eyeRightY = useDerivedValue(() => eyeCenters.value.right.y)
-  // A dead snake's eyes swap to an X at each of the same eyeCenters positions - see
-  // buildDeadEyesPath's own comment.
-  const deadEyesPath = useDerivedValue(() => buildDeadEyesPath(eyeCenters.value.left.x, eyeCenters.value.left.y, eyeCenters.value.right.x, eyeCenters.value.right.y, headAngle.value, EYE_X_ARM_RATIO * cellPx * headScale.value))
-  const eyeXStrokeWidth = useDerivedValue(() => EYE_X_STROKE_WIDTH_RATIO * cellPx * headScale.value)
 
   // The occasional tongue flick - a per-snake JS-thread timer (not the shared, continuously-cycling
   // `phase` driver every other animation on this board rides) since it's a one-off event with its
@@ -1000,110 +1124,63 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
       clearTimeout(timeoutId)
     }
   }, [snake.alive, tongueProgress])
-  const tonguePath = useDerivedValue(() => buildTonguePath(headX.value, headY.value, headAngle.value, cellPx * headScale.value, tongueProgress.value))
-
-  // All three read headScale.value every frame too, alongside the shapes above - otherwise the
-  // stroke widths would snap straight to their final size instead of animating in step with the
-  // path they're drawn on.
-  const eyeRadius = useDerivedValue(() => EYE_RADIUS_RATIO * cellPx * headScale.value)
-  const eyeOutlineWidth = useDerivedValue(() => EYE_OUTLINE_STROKE_WIDTH_RATIO * cellPx * headScale.value)
-  const tongueWidth = useDerivedValue(() => TONGUE_WIDTH_RATIO * cellPx * headScale.value)
-  // Fully-alive opacity for the body layer - the death fade itself (see BodySegment's own opacity
-  // derivation) now carries the entire dead-state visual, so this is no longer a snake.alive-gated
-  // dim/bright pair the way it used to be.
-  const bodyBaseOpacity = 1
 
   // Head-effect tell rings - up to three independent, concentric stroked circles (one per
-  // PlayerEffects axis: speed/control/shield), keyed on `snake.effects` itself rather than
-  // animated via a worklet the way the head shape is: effects only ever change once per whole
-  // tick (a JS-thread state update), never mid-frame, so a plain render-time read is exactly as
-  // responsive here as a shared value would be, with far less machinery. Colored per the specific
-  // type driving each axis (see SNAKE_POWERUP_EFFECT_COLORS' own comment on why Sidewind and
-  // Frenzy - same 2x multiplier, opposite "who benefits" framing - need visually distinct
-  // colors, not just one generic "boosted" ring) so a player can tell "I did this to myself" from
-  // "my opponent did this to me" at a glance, same as the held-item HUD badge does once collected.
+  // PlayerEffects axis: speed/control/shield), read off `snake.effects` at render time: effects
+  // only ever change once per whole tick, never mid-frame. Colored per the specific type driving
+  // each axis (see SNAKE_POWERUP_EFFECT_COLORS' own comment on why Sidewind and Frenzy - same 2x
+  // multiplier, opposite "who benefits" framing - need visually distinct colors, not just one
+  // generic "boosted" ring) so a player can tell "I did this to myself" from "my opponent did this
+  // to me" at a glance, same as the held-item HUD badge does once collected.
   const speedRingColor = snake.effects.speed ? SNAKE_POWERUP_EFFECT_COLORS[snake.effects.speed.type] : null
   const controlRingColor = snake.effects.control ? SNAKE_POWERUP_EFFECT_COLORS[snake.effects.control.type] : null
   const shieldRingColor = snake.effects.shield ? SNAKE_POWERUP_EFFECT_COLORS.scales : null
-  const speedRingRadius = useDerivedValue(() => cellPx * headScale.value * 0.95)
-  const controlRingRadius = useDerivedValue(() => cellPx * headScale.value * 1.15)
-  const shieldRingRadius = useDerivedValue(() => cellPx * headScale.value * 1.35)
 
-  // Everything this snake draws, as one reusable element tree - rendered once normally, and a
-  // second time (unchanged, just translated) inside the wrapEcho Group below during the one tick
-  // a wrapEdges crossing is animating through. Rendering the exact same elements twice like this is
-  // safe: each occurrence sits under its own parent (this fragment vs. the Group), so the `key`s
-  // inside only need to stay unique within THEIR OWN copy, not globally.
-  const bodyContent = (
-    <>
-      {/* Body - BODY_SEGMENT_COUNT constant-width stroke segments per layer (see buildBodySegments),
-      not one variable-width shape: the wider, vivid outline layer drawn first, then the narrower
-      container-fill layer on top of it, leaving a thin ring of the outline color showing around the
-      fill everywhere along the body's own varying width. */}
-      {BODY_SEGMENT_INDICES.map((i) => (
-        <BodySegment key={`outline-${i}`} segmentsSV={outlineSegmentsSV} index={i} color={snake.color} baseOpacity={bodyBaseOpacity} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} />
-      ))}
-      {BODY_SEGMENT_INDICES.map((i) => (
-        <BodySegment key={`fill-${i}`} segmentsSV={fillSegmentsSV} index={i} color={bodyFillColor} baseOpacity={bodyBaseOpacity} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} />
-      ))}
-      {/* Step 5b - the growth stub (see buildGrowthStubSegment): empty, and so invisible, outside a
-      growth tick. Drawn right after the main layers it shares a color/width convention with. */}
-      <BodySegment segmentsSV={outlineStubSV} index={0} color={snake.color} baseOpacity={bodyBaseOpacity} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} />
-      <BodySegment segmentsSV={fillStubSV} index={0} color={bodyFillColor} baseOpacity={bodyBaseOpacity} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} />
-      {/* Step 6 - centerline accent: a thin theme-tertiary line traced right over the fill layer's
-      own already-tapered, already-undulating segments (just narrower, see
-      BELLY_ACCENT_WIDTH_FRACTION), rather than a second duplicate segment build - same technique
-      HeroSnakeTrailCanvas.tsx's own centerline accent uses. */}
-      {BODY_SEGMENT_INDICES.map((i) => (
-        <BodySegment key={`accent-${i}`} segmentsSV={fillSegmentsSV} index={i} color={tertiaryColor} baseOpacity={BELLY_ACCENT_OPACITY} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} widthScale={BELLY_ACCENT_WIDTH_FRACTION} />
-      ))}
-      <BodySegment segmentsSV={fillStubSV} index={0} color={tertiaryColor} baseOpacity={BELLY_ACCENT_OPACITY} deathProgress={deathProgress} totalDist={totalDistSV} bandPx={deathFadeBandPx} widthScale={BELLY_ACCENT_WIDTH_FRACTION} />
-      {/* The head/eyes/accent used to vanish the instant snake.alive went false - now they stay
-      drawn and fade via headOpacity (see that derivation's own comment: the head sits at the very
-      end of the tail-to-head sweep, so it's the last thing to disappear, right as the fade
-      completes). Eyes swap from the two live circles to buildDeadEyesPath's X the instant the
-      snake dies, riding the same headOpacity fade out. The tongue is the one exception - gated
-      strictly on snake.alive, so it vanishes instantly on death rather than fading. */}
-      <Path path={headPath} color={snake.color} opacity={headOpacity} />
-      <Path path={headAccentPath} color={tertiaryColor} opacity={headAccentOpacity} />
-      {snake.alive ? (
-        <>
-          <Circle cx={eyeLeftX} cy={eyeLeftY} r={eyeRadius} color={EYE_COLOR} />
-          <Circle cx={eyeLeftX} cy={eyeLeftY} r={eyeRadius} style='stroke' strokeWidth={eyeOutlineWidth} color={snake.color} />
-          <Circle cx={eyeRightX} cy={eyeRightY} r={eyeRadius} color={EYE_COLOR} />
-          <Circle cx={eyeRightX} cy={eyeRightY} r={eyeRadius} style='stroke' strokeWidth={eyeOutlineWidth} color={snake.color} />
-        </>
-      ) : (
-        <Path path={deadEyesPath} style='stroke' strokeWidth={eyeXStrokeWidth} strokeCap='round' color={EYE_COLOR} opacity={headOpacity} />
-      )}
-      {/* Tongue drawn last so it sits on top of the head's own fill/outline (and the body,
-      drawn even earlier) with no seam - a lower z-order let the outline ring cut a visible gap
-      right where the tongue meets the nose. */}
-      {snake.alive && <Path path={tonguePath} style='stroke' strokeWidth={tongueWidth} strokeCap='round' color={TONGUE_COLOR} />}
-      {/* Effect tell rings drawn last of all, on top of everything else about this snake, so an
-      active effect is never visually buried under the head/tongue. Each is independent - a snake
-      can be, say, both Frenzied and Scaled at once, and both rings show simultaneously. */}
-      {speedRingColor && <Circle cx={headX} cy={headY} r={speedRingRadius} style='stroke' strokeWidth={2} color={speedRingColor} opacity={headOpacity} />}
-      {controlRingColor && <Circle cx={headX} cy={headY} r={controlRingRadius} style='stroke' strokeWidth={2} color={controlRingColor} opacity={headOpacity} />}
-      {shieldRingColor && <Circle cx={headX} cy={headY} r={shieldRingRadius} style='stroke' strokeWidth={2} color={shieldRingColor} opacity={headOpacity} />}
-    </>
-  )
+  // Plain values only, memoized, so the picture's mapper below is only rebuilt when one of them
+  // really changes (its closure is compared value by value), not on every tick's render.
+  const look = useMemo<SnakeLook>(() => ({ color: snake.color, fillColor: bodyFillColor, accentColor: tertiaryColor, alive: snake.alive, direction: snake.direction, speedRingColor, controlRingColor, shieldRingColor }), [snake.color, bodyFillColor, tertiaryColor, snake.alive, snake.direction, speedRingColor, controlRingColor, shieldRingColor])
+  const metrics = useMemo<SnakeMetrics>(() => ({ cellPx, cols: grid.cols, rows: grid.rows, frequency, amplitude, rampLength, bandPx: deathFadeBandPx }), [cellPx, grid.cols, grid.rows, frequency, amplitude, rampLength, deathFadeBandPx])
+  const alive = snake.alive
+  // Wide enough to keep what a wrapEdges glide draws just past an edge (see wrapEcho below): a
+  // picture recorded without bounds starts at (0, 0) and would cull it.
+  const boardWidth = grid.cols * cellPx
+  const boardHeight = grid.rows * cellPx
+
+  // Everything this snake draws, recorded every frame into one picture from one pass over its
+  // shared values (see drawSnake). Alive: the wave rides the live, still-advancing `phase`. Dead:
+  // it holds at deathPhaseSV's own snapshot instead - otherwise the phase (which keeps advancing
+  // for the whole board regardless of any one snake's state) would keep sliding the sine
+  // underneath a corpse's now-static centers, reading as it gently slithering in place.
+  const picture = useDerivedValue(() => {
+    const motion: SnakeMotion = {
+      prevBody: prevBodySV.value,
+      currBody: currBodySV.value,
+      progress: bodyProgress.value,
+      wavePhase: (alive ? phase.value : deathPhaseSV.value) * wavePhaseScale + phaseOffset,
+      deathProgress: deathProgress.value,
+      headScale: headScale.value,
+      tongueProgress: tongueProgress.value
+    }
+    return createPicture((canvas) => drawSnake(canvas, look, motion, metrics), Skia.XYWHRect(-boardWidth, -boardHeight, boardWidth * 3, boardHeight * 3))
+  })
 
   // wrapEcho (see its own declaration above) is only ever non-null for the single tick a wrapEdges
   // crossing is animating through - buildGlideBody's own unwrapDelta already lets the primary copy
-  // above glide legitimately just outside [0, grid.cols/rows) instead of snapping, so the canvas
-  // (sized to exactly grid.cols*cellPx by grid.rows*cellPx - see PlayScreen.tsx's designWidth/designHeight)
+  // glide legitimately just outside [0, grid.cols/rows) instead of snapping, so the canvas (sized to
+  // exactly grid.cols*cellPx by grid.rows*cellPx - see PlayScreen.tsx's designWidth/designHeight)
   // already clips that overhang into a natural "sliding off the edge" look on its own. This second,
   // translated copy is what completes the illusion: shifted by one whole grid dimension, it's the
   // same snake re-drawn on the OPPOSITE side, so the same overhanging bit that got clipped off the
   // primary copy is exactly what's now poking INTO the canvas here - the classic wraparound-screen
   // "exits one edge, enters the other" look, not the old instant snap. Every other, non-wrapping
   // tick this stays unmounted entirely (not just hidden), so there's no ongoing cost to it.
-  if (!wrapEcho) return bodyContent
+  if (!wrapEcho) return <Picture picture={picture} />
   return (
     <>
-      {bodyContent}
-      <Group transform={[{ translateX: wrapEcho.dx }, { translateY: wrapEcho.dy }]}>{bodyContent}</Group>
+      <Picture picture={picture} />
+      <Group transform={[{ translateX: wrapEcho.dx }, { translateY: wrapEcho.dy }]}>
+        <Picture picture={picture} />
+      </Group>
     </>
   )
 }
