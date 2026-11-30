@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useDispatch } from 'react-redux'
 
 import { SeatToasters } from '@/shared/SeatToasters'
+import { useGameSound } from '@/shared/useGameSound'
 import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
 import { GameOverDialog, type GameOverOutcome, type GameOverSeatResult } from './components/GameOverDialog'
@@ -24,8 +25,8 @@ import { SnakeBoard } from './components/SnakeBoard'
 import { SnakePowerupHud } from './components/SnakePowerupHud'
 import TouchInputLayer, { TouchInputMode } from './components/TouchInputLayer'
 import { MAX_BOARD_CONTENT_WIDTH, SNAKE_CELL_PX, SNAKE_GAME_OVER_DIALOG_HOLD_MS, snakeDeathFadeMs } from './constants/snake'
+import { SNAKE_SOUNDS } from './constants/sounds'
 import { useSeatSplit } from './hooks/useSeatSplit'
-import { useSnakeSounds } from './hooks/useSnakeSounds'
 import { SnakeMode, useSnakeState } from './hooks/useSnakeState'
 import { DEFAULT_SETTINGS } from './settings'
 import { snakeStats } from './stats'
@@ -191,9 +192,11 @@ export default function PlayScreen() {
     [mode, turn]
   )
 
-  // Hoisted above handleActivate (which needs playActivate and selection); see the later,
-  // single-declaration comment near playGameOver's own usage for what each function maps to.
-  const { playGameOver, playActivate, playPickup } = useSnakeSounds()
+  // Hoisted above handleActivate (which needs playActivate and selection). Only the clips this screen
+  // plays: the turn and countdown sounds belong to the layers that play them (constants/sounds.ts).
+  const playGameOver = useGameSound(SNAKE_SOUNDS.gameOver)
+  const playActivate = useGameSound(SNAKE_SOUNDS.activate)
+  const playPickup = useGameSound(SNAKE_SOUNDS.pickup)
   const { notification, selection } = useVibration()
 
   // Same vsCpu seat-gating as handleTurn above, for the identical reason: the CPU splice inside
@@ -346,9 +349,9 @@ export default function PlayScreen() {
   // Crash sound + haptic - fires once, the instant the engine's own state.phase (not the derived,
   // onboarding-aware `phase` above) flips into 'roundOver', mirroring Trap's own immediate
   // crash sound+haptic (its play screen fires on the identical transition, independent of any dialog
-  // delay). useSnakeSounds/useVibration each already gate themselves on the user's own sound/haptics
+  // delay). useGameSound/useVibration each already gate themselves on the user's own sound/haptics
   // settings, so no extra enabled-check is needed here. playGameOver and notification come from the
-  // single useSnakeSounds()/useVibration() calls hoisted up near handleActivate above.
+  // useGameSound/useVibration calls hoisted up near handleActivate above.
   const hasFiredCrashFeedbackRef = useRef(false)
 
   useEffect(() => {

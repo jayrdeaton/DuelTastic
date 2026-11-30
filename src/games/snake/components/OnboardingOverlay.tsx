@@ -5,10 +5,11 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { ONBOARDING_COUNTDOWN_STEP_MS, ONBOARDING_FADE_MS, ONBOARDING_GO_HOLD_MS } from '@/games/snake/constants/snake'
+import { SNAKE_SOUNDS } from '@/games/snake/constants/sounds'
 import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { useSnakeSounds } from '@/games/snake/hooks/useSnakeSounds'
 import { SnakeId } from '@/games/snake/types'
 import type { SeatToastSpot } from '@/shared/SeatToasters'
+import { useGameSound } from '@/shared/useGameSound'
 
 export interface OnboardingOverlayProps {
   onComplete: () => void
@@ -46,7 +47,8 @@ export default function OnboardingOverlay({ onComplete, humanPlayers, colors, se
   const [stageIndex, setStageIndex] = useState(0)
   const split = useSeatSplit()
 
-  const { playCountdownTick, playCountdownGo } = useSnakeSounds()
+  const playCountdownTick = useGameSound(SNAKE_SOUNDS.countdownTick)
+  const playCountdownGo = useGameSound(SNAKE_SOUNDS.countdownGo)
   const soundRef = useRef({ playCountdownTick, playCountdownGo })
   useEffect(() => {
     soundRef.current = { playCountdownTick, playCountdownGo }

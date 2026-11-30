@@ -7,10 +7,11 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { SharedValue, useSharedValue } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { SNAKE_SOUNDS } from '@/games/snake/constants/sounds'
 import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { useSnakeSounds } from '@/games/snake/hooks/useSnakeSounds'
 import { Direction, SnakeId } from '@/games/snake/types'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/games/snake/utils/turnIntent'
+import { useGameSound } from '@/shared/useGameSound'
 
 export type TouchInputMode = 'solo' | 'dual'
 
@@ -47,7 +48,7 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
   const solo = mode === 'solo'
   const { orientationMode, p1OnRight } = useSeatSplit()
 
-  const { playTurn } = useSnakeSounds()
+  const playTurn = useGameSound(SNAKE_SOUNDS.turn)
   const { selection } = useVibration()
 
   // Everything handleTurn/handleActivate need, kept in a ref rather than closed over directly, so

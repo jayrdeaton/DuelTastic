@@ -3,9 +3,10 @@ import { applyControlInversion, isEffectiveTurn } from '@tastic/input'
 import { memo, useEffect } from 'react'
 import { Platform } from 'react-native'
 
-import { useSnakeSounds } from '@/games/snake/hooks/useSnakeSounds'
+import { SNAKE_SOUNDS } from '@/games/snake/constants/sounds'
 import { ControlScheme, Direction, SnakeId } from '@/games/snake/types'
 import { resolveControlSchemeActivate, resolveControlSchemeDirection } from '@/games/snake/utils/keyboardControls'
+import { useGameSound } from '@/shared/useGameSound'
 
 export interface KeyboardInputLayerProps {
   enabled: boolean
@@ -43,7 +44,8 @@ export interface KeyboardInputLayerProps {
 // regardless - exactly mirroring Trap's TouchInputLayer.web.tsx, which carries no touch-primary
 // check of its own either.
 function KeyboardInputLayer({ enabled, humanPlayers, controlScheme, onTurn, onActivate, controlInverted, currentDirections }: KeyboardInputLayerProps) {
-  const { playTurn } = useSnakeSounds()
+  // Web only, like the listener below: on a phone this layer makes no player for a sound it never plays.
+  const playTurn = useGameSound(SNAKE_SOUNDS.turn, { enabled: Platform.OS === 'web' })
   const { selection } = useVibration()
 
   useEffect(() => {

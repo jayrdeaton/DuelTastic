@@ -27,7 +27,7 @@ jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: ({ children }: { children?: React.ReactNode }) => children
 }))
 
-jest.mock('@/games/snake/hooks/useSnakeSounds', () => ({ useSnakeSounds: () => ({ playTurn: jest.fn() }) }))
+jest.mock('@/shared/useGameSound', () => ({ useGameSound: () => jest.fn() }))
 
 jest.mock('@rific/feedback-press', () => ({ useVibration: () => ({ selection: jest.fn() }) }))
 
