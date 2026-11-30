@@ -154,58 +154,73 @@ function pickupId(tick: number, cell: GridCell): string {
   return `pu-${tick}-${cell.x}-${cell.y}`
 }
 
-// A pickup's full collection footprint - its own cell plus every neighbor within
-// POWERUP_COLLECT_RADIUS_CELLS - must be clear of any trail, not just its own cell, so a player
-// can actually approach it from an open direction rather than finding part of that footprint
-// boxed in behind a wall of trail. The grid edge doesn't count as blocking - a footprint spilling
-// off the board there is fine, since there's no trail to be unreachable behind.
-function hasClearCollectionArea(cell: GridCell, grid: GridSize, occupied: ReadonlySet<string>): boolean {
-  for (let dx = -POWERUP_COLLECT_RADIUS_CELLS; dx <= POWERUP_COLLECT_RADIUS_CELLS; dx++) {
-    for (let dy = -POWERUP_COLLECT_RADIUS_CELLS; dy <= POWERUP_COLLECT_RADIUS_CELLS; dy++) {
-      const neighbor = { x: cell.x + dx, y: cell.y + dy }
-      if (!isInBounds(neighbor, grid)) continue
-      if (occupied.has(cellKey(neighbor))) return false
+// Where a box can't land: one byte a cell, 1 for taken. A box's full collection footprint - its own
+// cell plus every neighbor within POWERUP_COLLECT_RADIUS_CELLS - must be clear of any trail, not just
+// its own cell, so a player can actually approach it from an open direction rather than finding part
+// of that footprint boxed in behind a wall of trail. So each occupied cell takes every cell within that
+// radius of it (the grid edge doesn't: a footprint spilling off the board there is fine, since there's
+// no trail to be unreachable behind). A portal cell is never itself in `occupied` (see
+// buildPortalLookup's own comment), and a crossing cell is keyed by level there (see buildOccupiedSet),
+// so without taking those too a pickup could land on a portal mouth or on the bridge: the crossing plus
+// a ring around it (overpassFootprint), so a box never hangs over the bridge's edge either. And the
+// device's safe-area margin (`unsafeCells`, see buildUnsafeAreaCells): still fully traversable board,
+// just not somewhere a pickup should ever land.
+//
+// Marked out from what's taken rather than asked of every cell on the board: checking each cell's nine
+// neighbors by string key held the JS thread for a quarter of a second on an LG Stylo 6, each time a
+// box was due.
+function cellsNoPickup(grid: GridSize, occupied: readonly ReadonlySet<string>[], portalLookup: ReadonlyMap<string, GridCell>, overpass: Overpass | null, unsafeCells: readonly GridCell[]): Uint8Array {
+  const { cols, rows } = grid
+  const taken = new Uint8Array(cols * rows)
+  const take = (x: number, y: number, radius: number) => {
+    for (let ty = Math.max(0, y - radius); ty <= Math.min(rows - 1, y + radius); ty++) {
+      for (let tx = Math.max(0, x - radius); tx <= Math.min(cols - 1, x + radius); tx++) taken[ty * cols + tx] = 1
     }
   }
-  return true
+  const takeKey = (key: string, radius: number) => {
+    const comma = key.indexOf(',')
+    take(Number(key.slice(0, comma)), Number(key.slice(comma + 1)), radius)
+  }
+  for (const keys of occupied) {
+    // A crossing cell's key carries its level; the cell is inside the crossing's footprint.
+    for (const key of keys) if (!key.includes('|')) takeKey(key, POWERUP_COLLECT_RADIUS_CELLS)
+  }
+  for (const key of portalLookup.keys()) takeKey(key, 0)
+  for (const key of overpassFootprint(overpass, POWERUP_COLLECT_RADIUS_CELLS)) takeKey(key, 0)
+  for (const { x, y } of unsafeCells) take(x, y, 0)
+  return taken
 }
 
-// Only ever called with an empty `pickups` (see maybeSpawnPickup's own guard), so there's no
-// "avoid the other live pickup's cell" case to account for here. `portalCells`/`overpassCells`/
-// `unsafeCells` all default to empty so every existing call site/test (predating portals/the
-// Overpass/safe-area avoidance) stays byte-identical - a portal cell is never itself in `occupied`
-// (see buildPortalLookup's own comment), and a crossing cell is keyed by level there (see
-// buildOccupiedSet), so without this a pickup could otherwise spawn directly on a portal mouth or on
-// the bridge. `overpassCells` is the crossing plus a ring around it (overpassFootprint), so a box
-// never hangs over the bridge's edge either. `unsafeCells` (see buildUnsafeAreaCells) is the device safe-area margin - same
-// treatment, since a cell inside it is still fully traversable board, just not somewhere a pickup
-// should ever land. The outer POWERUP_EDGE_MARGIN_CELLS along every edge are skipped too, where the
-// glyph would hang over the wall.
-function pickRandomEmptyCell(grid: GridSize, occupied: ReadonlySet<string>, random: () => number, portalCells: ReadonlySet<string> = new Set(), overpassCells: ReadonlySet<string> = new Set(), unsafeCells: ReadonlySet<string> = new Set()): GridCell | null {
-  const candidates: GridCell[] = []
+// A cell for a new box, or null when nowhere is clear. Only ever called with an empty `pickups` (see
+// maybeSpawnPickup's own guard), so there's no "avoid the other live pickup's cell" case to account for
+// here. The outer POWERUP_EDGE_MARGIN_CELLS along every edge are skipped too, where the glyph would hang
+// over the wall.
+function pickRandomEmptyCell(grid: GridSize, taken: Uint8Array, random: () => number): GridCell | null {
   const m = POWERUP_EDGE_MARGIN_CELLS
+  const clear: number[] = []
   for (let x = m; x < grid.cols - m; x++) {
     for (let y = m; y < grid.rows - m; y++) {
-      const cell = { x, y }
-      if (portalCells.has(cellKey(cell)) || overpassCells.has(cellKey(cell)) || unsafeCells.has(cellKey(cell))) continue
-      if (hasClearCollectionArea(cell, grid, occupied)) candidates.push(cell)
+      const index = y * grid.cols + x
+      if (taken[index] === 0) clear.push(index)
     }
   }
-  if (candidates.length === 0) return null
-  return candidates[Math.floor(random() * candidates.length)]
+  if (clear.length === 0) return null
+  const index = clear[Math.floor(random() * clear.length)]
+  const x = index % grid.cols
+  return { x, y: (index - x) / grid.cols }
 }
 
 // Exactly one pickup on the board at a time, like a single apple in Snake - the instant it's
 // collected (or none has spawned yet this round) a replacement appears immediately, on the very
 // next tick, with no interval/cooldown to wait out. `occupied` here should already reflect every
-// cell committed this tick (see tickGame's own `working` set) so a pickup never spawns under a
+// cell committed this tick (what was taken as it began, and tickGame's own `laid`) so a pickup never spawns under a
 // cycle that just moved there. `enabledPowerups` is the per-round selection from Settings - an
 // empty list (the "powerups off" case, see Settings' own comment) means this never spawns
 // anything at all.
-function maybeSpawnPickup(grid: GridSize, tick: number, pickups: PowerupPickup[], occupied: ReadonlySet<string>, enabledPowerups: PowerupType[], random: () => number, portalCells: ReadonlySet<string> = new Set(), overpassCells: ReadonlySet<string> = new Set(), unsafeCells: ReadonlySet<string> = new Set()): PowerupPickup[] {
+function maybeSpawnPickup(state: GameState, tick: number, pickups: PowerupPickup[], occupied: readonly ReadonlySet<string>[], enabledPowerups: PowerupType[], random: () => number, portalLookup: ReadonlyMap<string, GridCell>): PowerupPickup[] {
   if (enabledPowerups.length === 0) return pickups
   if (pickups.length > 0) return pickups
-  const cell = pickRandomEmptyCell(grid, occupied, random, portalCells, overpassCells, unsafeCells)
+  const cell = pickRandomEmptyCell(state.grid, cellsNoPickup(state.grid, occupied, portalLookup, state.overpass, state.unsafeCells), random)
   if (!cell) return pickups
   const type = enabledPowerups[Math.floor(random() * enabledPowerups.length)]
   return [...pickups, { id: pickupId(tick, cell), type, cell }]
@@ -286,7 +301,7 @@ function nextTurns(p: PlayerState, tookTurn: boolean): TurnQueue {
 // in it, not two independent turns. Sub-steps are checked one at a time (rather than computing
 // both players' full 2-cell paths up front) so a mid-tick crash - including one player's second
 // step crossing where either player just landed on the first - is caught exactly when it happens,
-// against a working occupancy set that includes every cell committed earlier this same tick.
+// against what was occupied plus every cell committed earlier this same tick.
 //
 // `occupied` defaults to a fresh build from `state.players` (correct for every existing call
 // site/test), but a caller that's already built one from this same state can pass it in to skip
@@ -331,7 +346,10 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
   const effects1 = p1.effects
   const effects2 = p2.effects
   let pickups = state.pickups
-  const working = new Set(occupied)
+  // What's been laid so far this tick, on top of `occupied`: a set of its own, since copying every
+  // occupied key to add two was a good part of a tick.
+  const laid = new Set<string>()
+  const isTaken = (key: string) => occupied.has(key) || laid.has(key)
 
   let crash1 = false
   let crash2 = false
@@ -374,8 +392,8 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
     const oob1 = stepping1 && !isInBounds(next1!, grid)
     const oob2 = stepping2 && !isInBounds(next2!, grid)
 
-    const rawHit1 = stepping1 && !headOn && !oob1 && working.has(key1)
-    const rawHit2 = stepping2 && !headOn && !oob2 && working.has(key2)
+    const rawHit1 = stepping1 && !headOn && !oob1 && isTaken(key1)
+    const rawHit2 = stepping2 && !headOn && !oob2 && isTaken(key2)
 
     const shield1Active = effects1.shield !== null && tick <= effects1.shield.expiresAtTick
     const shield2Active = effects2.shield !== null && tick <= effects2.shield.expiresAtTick
@@ -424,11 +442,11 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
 
     if (stepping1) {
       trail1 = [...trail1, next1!]
-      working.add(key1)
+      laid.add(key1)
     }
     if (stepping2) {
       trail2 = [...trail2, next2!]
-      working.add(key2)
+      laid.add(key2)
     }
 
     // Pickup collection - per sub-step, so a boosted player can't glide past a pickup on an
@@ -488,7 +506,7 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
   if (trimDue && steps1 > 0 && trail1.length > MIN_TRAIL_LENGTH_BEFORE_TRIM) trail1 = trimTrailFront(trail1, 1)
   if (trimDue && steps2 > 0 && trail2.length > MIN_TRAIL_LENGTH_BEFORE_TRIM) trail2 = trimTrailFront(trail2, 1)
 
-  const spawnedPickups = maybeSpawnPickup(grid, tick, pickups, working, enabledPowerups, random, new Set(portalLookup.keys()), overpassFootprint(overpass, POWERUP_COLLECT_RADIUS_CELLS), new Set(state.unsafeCells.map(cellKey)))
+  const spawnedPickups = maybeSpawnPickup(state, tick, pickups, [occupied, laid], enabledPowerups, random, portalLookup)
 
   // Effect expiry - cleared once `tick` has fully consumed the effect's own expiresAtTick.
   const expire = (effects: PlayerEffects): PlayerEffects => ({

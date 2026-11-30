@@ -85,9 +85,11 @@ export interface TurfPlayer {
 
 // A rider flying home after a crash (the 'home' rule). It's already home (its head), and stands still
 // there through tick `landsAtTick` while the board draws it flying in from `from`, the cell it crashed
-// at on tick `startTick` (off the board for the edge).
+// at on tick `startTick` (off the board for the edge). `trail` is the trail it lost, from the cell of its
+// ground it left, for the board to wipe out.
 export interface TurfFlight {
   from: GridCell
+  trail: GridCell[]
   startTick: number
   landsAtTick: number
 }

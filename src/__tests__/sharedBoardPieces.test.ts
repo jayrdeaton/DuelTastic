@@ -24,7 +24,7 @@ describe("every board's shared pieces", () => {
     expect(board).toMatch(/<Gates\b/)
     expect(board).toMatch(/<ArenaBlocks\b/)
     expect(board).toMatch(/<RiderHead\b/)
-    expect(board).toMatch(/\b(trailPath|leadingTrailPath|tailTrailPath)\(/)
+    expect(board).toMatch(/\b(drawTrail|trailBarsPath|tailTrailPath)\(/)
     // No board draws its own box, gate or block.
     expect(board).not.toMatch(/MysteryPickup|ObstacleRect|RoundedRect|addCircle/)
   })
@@ -42,7 +42,7 @@ describe("every board's shared pieces", () => {
   // every step) until 2026-11-05. Each is one path now, built from the gliding head.
   it.each(['turf', 'tag'] as const)('%s draws its trail as one path, with no separate line on to the head', (game) => {
     const board = source(game)
-    expect(board).toMatch(game === 'tag' ? /\btailTrailPath\(/ : /\bleadingTrailPath\(/)
+    expect(board).toMatch(game === 'tag' ? /\btailTrailPath\(/ : /\btrailBarsPath\(/)
     expect(board).not.toMatch(/<Line\b/)
   })
 

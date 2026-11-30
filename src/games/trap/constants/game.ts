@@ -63,7 +63,7 @@ export const MAX_TICK_DT_MS = 250
 export const CPU_NORMAL_SUBOPTIMAL_CHANCE = 0.05
 export const CPU_EASY_RANDOM_CHANCE = 0.5
 
-// Caps countReachableCells' flood fill (see cpuAi.ts/floodFill.ts) at this many cells. Once a
+// Caps countReachableCells' flood fill (see cpuAi.ts and shared/searchBoard.ts) at this many cells. Once a
 // candidate direction has this much open room, it reads as "plenty of space" regardless of the
 // board's actual size - the bot only needs to compare candidates against each other, not know the
 // exact count, and without a cap a large/maximized board would re-flood-fill most of the grid up

@@ -92,13 +92,6 @@ export const isFlying = (p: TurfPlayer, tick: number) => p.flight !== null && ti
 // Ticks a rider still has to stand still after tick `tick` before it lands home; 0 when it isn't flying.
 export const flightTicksLeft = (p: TurfPlayer, tick: number) => (p.flight ? Math.max(0, p.flight.landsAtTick - tick) : 0)
 
-const SIDES: readonly [number, number][] = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1]
-]
-
 // Where 'home' puts a crashed rider: the middle of their biggest patch of ground (cells joined side to
 // side), so they never land on a sliver the other rider has nearly closed off. The middle is a cell of
 // the patch, not its centroid (an L or a ring has its centroid outside it): the cell furthest in from
@@ -107,75 +100,100 @@ const SIDES: readonly [number, number][] = [
 // while the patch has another. Null when they own nothing.
 export function homeCell(owner: Uint8Array, grid: GridSize, seat: TurfSeat, avoid: ReadonlySet<number> = new Set()): GridCell | null {
   const { cols, rows } = grid
-  const onBoard = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows
+  // Cells are numbered on a board with a spare column and a spare row above and below, none of them
+  // theirs, so a step off the board lands on one of those (as in distanceField).
+  const width = cols + 1
+  const spare = (i: number) => {
+    const x = i % cols
+    return ((i - x) / cols + 1) * width + x
+  }
+  const theirs = new Uint8Array(width * (rows + 2))
+  for (let y = 0, i = 0; y < rows; y++) {
+    let p = (y + 1) * width
+    for (let x = 0; x < cols; x++, i++, p++) if (owner[i] === seat) theirs[p] = 1
+  }
 
-  // Each of their patches, filled out from its first cell row by row; the biggest kept (the first of
-  // two the same size).
-  const patchOf = new Int32Array(owner.length).fill(-1)
-  let biggest: number[] = []
-  for (let start = 0; start < owner.length; start++) {
-    if (owner[start] !== seat || patchOf[start] >= 0) continue
-    const patch = [start]
-    patchOf[start] = start
-    for (let k = 0; k < patch.length; k++) {
-      const x = patch[k] % cols
-      const y = (patch[k] - x) / cols
-      for (const [dx, dy] of SIDES) {
-        if (!onBoard(x + dx, y + dy)) continue
-        const j = (y + dy) * cols + x + dx
-        if (owner[j] !== seat || patchOf[j] >= 0) continue
-        patchOf[j] = start
-        patch.push(j)
+  // Each of their patches, filled out from its first cell row by row, one after another in `cells`; the
+  // biggest kept (the first of two the same size).
+  const left = theirs.slice()
+  const cells = new Int32Array(theirs.length)
+  let filled = 0
+  let from = 0
+  let to = 0
+  for (let start = width; start < left.length - width; start++) {
+    if (left[start] === 0) continue
+    const first = filled
+    left[start] = 0
+    cells[filled++] = start
+    for (let k = first; k < filled; k++) {
+      const p = cells[k]
+      for (let side = 0; side < 4; side++) {
+        const n = side === 0 ? p + 1 : side === 1 ? p - 1 : side === 2 ? p + width : p - width
+        if (left[n] === 0) continue
+        left[n] = 0
+        cells[filled++] = n
       }
     }
-    if (patch.length > biggest.length) biggest = patch
-  }
-  if (biggest.length === 0) return null
-  const id = biggest[0]
-  const inPatch = (x: number, y: number) => onBoard(x, y) && patchOf[y * cols + x] === id
-
-  // Steps in from the patch's edge: 0 on a cell beside anything that isn't the patch, counting in.
-  const depth = new Int32Array(owner.length).fill(-1)
-  const queue: number[] = []
-  for (const i of biggest) {
-    const x = i % cols
-    const y = (i - x) / cols
-    if (SIDES.some(([dx, dy]) => !inPatch(x + dx, y + dy))) {
-      depth[i] = 0
-      queue.push(i)
+    if (filled - first > to - from) {
+      from = first
+      to = filled
     }
   }
-  for (let k = 0; k < queue.length; k++) {
-    const x = queue[k] % cols
-    const y = (queue[k] - x) / cols
-    for (const [dx, dy] of SIDES) {
-      if (!inPatch(x + dx, y + dy)) continue
-      const j = (y + dy) * cols + x + dx
-      if (depth[j] >= 0) continue
-      depth[j] = depth[queue[k]] + 1
-      queue.push(j)
+  if (to === from) return null
+  const patch = cells.subarray(from, to)
+
+  // Steps in from the patch's edge, one more each: 1 on a cell beside anything that isn't the patch
+  // (no other patch of theirs touches it), counting in.
+  const depth = new Int32Array(theirs.length)
+  const queue = new Int32Array(patch.length)
+  let queued = 0
+  for (let k = 0; k < patch.length; k++) {
+    const p = patch[k]
+    if (theirs[p + 1] === 1 && theirs[p - 1] === 1 && theirs[p + width] === 1 && theirs[p - width] === 1) continue
+    depth[p] = 1
+    queue[queued++] = p
+  }
+  for (let k = 0; k < queued; k++) {
+    const p = queue[k]
+    for (let side = 0; side < 4; side++) {
+      const n = side === 0 ? p + 1 : side === 1 ? p - 1 : side === 2 ? p + width : p - width
+      if (theirs[n] === 0 || depth[n] !== 0) continue
+      depth[n] = depth[p] + 1
+      queue[queued++] = n
     }
   }
 
   let cx = 0
   let cy = 0
-  for (const i of biggest) {
-    cx += i % cols
-    cy += Math.floor(i / cols)
+  for (let k = 0; k < patch.length; k++) {
+    const x = patch[k] % width
+    cx += x
+    cy += (patch[k] - x) / width - 1
   }
-  cx /= biggest.length
-  cy /= biggest.length
-  const open = biggest.filter((i) => !avoid.has(i))
-  let best = -1
-  let bestDistance = Infinity
-  for (const i of open.length > 0 ? open : biggest) {
-    const distance = ((i % cols) - cx) ** 2 + (Math.floor(i / cols) - cy) ** 2
-    if (best < 0 || depth[i] > depth[best] || (depth[i] === depth[best] && (distance < bestDistance || (distance === bestDistance && i < best)))) {
-      best = i
-      bestDistance = distance
+  cx /= patch.length
+  cy /= patch.length
+  const kept = new Set<number>()
+  for (const i of avoid) kept.add(spare(i))
+  // The deepest cell there is, then the nearest the middle, then the first row by row.
+  const pick = (allowed: (p: number) => boolean) => {
+    let best = -1
+    let bestDistance = Infinity
+    for (let k = 0; k < patch.length; k++) {
+      const p = patch[k]
+      if ((best >= 0 && depth[p] < depth[best]) || !allowed(p)) continue
+      const x = p % width
+      const distance = (x - cx) ** 2 + ((p - x) / width - 1 - cy) ** 2
+      if (best < 0 || depth[p] > depth[best] || distance < bestDistance || (distance === bestDistance && p < best)) {
+        best = p
+        bestDistance = distance
+      }
     }
+    return best
   }
-  return { x: best % cols, y: Math.floor(best / cols) }
+  const clear = pick((p) => !kept.has(p))
+  const best = clear >= 0 ? clear : pick(() => true)
+  const x = best % width
+  return { x, y: (best - x) / width - 1 }
 }
 
 // Back home, the rider heads the way with the most of its own ground straight ahead, so it has the
@@ -403,7 +421,7 @@ export function tickTurf(state: TurfState, rules: TurfRules = DEFAULT_TURF_RULES
       if (!cell) continue
       clearTrail(seat)
       const from = crashCell(seat)
-      players[seat] = { ...p, head: cell, direction: homeDirection(owner, grid, seat, cell, p.direction), ...NO_TURNS, trail: [], leftFrom: null, crashCell: from, flight: { from, startTick: tick, landsAtTick: tick + TURF_FLIGHT_TICKS } }
+      players[seat] = { ...p, head: cell, direction: homeDirection(owner, grid, seat, cell, p.direction), ...NO_TURNS, trail: [], leftFrom: null, crashCell: from, flight: { from, trail: p.leftFrom ? [p.leftFrom, ...p.trail] : p.trail, startTick: tick, landsAtTick: tick + TURF_FLIGHT_TICKS } }
       events.sentHome.push(seat)
     }
 

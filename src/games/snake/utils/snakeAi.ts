@@ -8,25 +8,25 @@ import { applyControlInversion } from '@tastic/input'
 
 import { Direction, GridCell, GridSize, SnakeEntity, SnakeGameState, SnakeId, SnakePowerupPickup, SnakePowerupType } from '@/games/snake/types'
 import { NO_TURNS } from '@/shared/match/turnQueue'
+import { countFrom, distanceFrom, isBlocked, makeSearchBoard, type SearchBoard, setBlocked } from '@/shared/searchBoard'
 
-import { countReachableCells, distanceToNearestTarget } from './floodFill'
 import { applySnakePowerupActivation, applySnakeTurnIntent, buildPortalLookup, buildSnakeOccupiedSet, buildTunnelCellSet, stepsForSnake } from './snakeEngine'
 
 export type CpuDifficulty = 'easy' | 'normal' | 'hard'
 
-// Caps countReachableCells' flood fill at this many cells, same role as Trap's
-// CPU_FLOOD_FILL_CAP (see floodFill.ts's own comment): once a candidate direction has this much
+// Caps the room-counting walk (shared/searchBoard.ts's countFrom) at this many cells, same role as
+// Trap's CPU_FLOOD_FILL_CAP: once a candidate direction has this much
 // open room it reads as "plenty of space" regardless of the board's actual size, so the CPU only
 // needs to compare candidates against each other, not know the exact count. This file keeps its
 // own constant (rather than importing Trap's) per the plan's decision to give Snake's AI its
 // own tuning home instead of a cross-project shared constants module.
 //
-// Only the space-scoring fill is capped. The food/pickup distance search (distanceToNearestTarget
-// in chooseCpuSnakeDirection) runs uncapped: capped, any target more than ~900 cells away was
+// Only the space-scoring walk is capped. The food/pickup distance search (distanceFrom in
+// chooseCpuSnakeDirection) runs uncapped: capped, any target more than ~900 cells away was
 // invisible, so on a big board (an iPad 13" at the Large grid is about 43 x 57, desktop web more)
 // every direction read as "no food reachable" and the CPU wandered around one corner forever. That
 // search stops at the first target it reaches, so it only walks the whole board when the food is
-// far or walled off, and even then a full desktop board is a few milliseconds per tick.
+// far or walled off.
 export const CPU_FLOOD_FILL_CAP = 900
 
 // Difficulty degrades decision QUALITY only, never reaction speed - the CPU always ticks in step
@@ -113,47 +113,69 @@ export interface ChooseCpuSnakeDirectionParams {
   shielded?: boolean
 }
 
+// The board a tick's searches share (shared/searchBoard.ts), read off what's taken. A tunnel's cells
+// are never in anyone's way (see types.ts's SnakeTunnel), so whatever is in one is left off it.
+export function snakeSearchBoard(grid: GridSize, occupied: ReadonlySet<string>, portals: ReadonlyMap<string, GridCell>, tunnelCellSet: ReadonlySet<string>, wrapEdges: boolean): SearchBoard {
+  const inTheWay = tunnelCellSet.size === 0 ? occupied : new Set([...occupied].filter((key) => !tunnelCellSet.has(key)))
+  return makeSearchBoard(grid, inTheWay, portals, wrapEdges)
+}
+
 // Walks `ownSteps` cells ahead in `direction` from `head`, treating each intermediate cell as
 // occupied for the next step's own check (mirroring snakeEngine.ts's tickSnake sub-step
-// semantics), then flood-fills from wherever that lands. Unsafe (space -1, cell null) if any of
-// those steps would be out of bounds or already occupied. A tunnel-member landing cell is never
-// itself a hazard (see types/index.ts's own SnakeTunnel comment - mirrored here by simply never
-// adding a tunnel cell to `working`, so a later step through the same cell also reads it as clear),
-// matching tickSnake's own "tunnel cells never block" rule exactly. `shielded` (default false) lets
-// every step through an occupied cell, as Scales does, and counts the space from wherever it lands
-// as if that cell were open, so riding through a body scores the room on its far side.
-function candidateSnakeSafety(head: GridCell, direction: Direction, grid: GridSize, occupied: ReadonlySet<string>, ownSteps: number, cap: number, portals: ReadonlyMap<string, GridCell> = new Map(), tunnelCellSet: ReadonlySet<string> = new Set(), wrapEdges: boolean = false, shielded: boolean = false): { space: number; cell: GridCell | null } {
+// semantics), then counts the room from wherever that lands. Unsafe (space -1, cell null) if any of
+// those steps would be out of bounds or already occupied. `board` is the tick's (snakeSearchBoard, from
+// the same portals, tunnels and wrapEdges), and is as it was once this returns. A tunnel cell is never a
+// hazard, its own included (a later step through the same one reads it as clear), matching tickSnake's
+// own "tunnel cells never block" rule exactly. `shielded` lets every step through an occupied cell, as
+// Scales does, and counts the space from wherever it lands as if that cell were open, so riding through a
+// body scores the room on its far side.
+interface CandidateParams {
+  head: GridCell
+  grid: GridSize
+  board: SearchBoard
+  ownSteps: number
+  cap: number
+  portals: ReadonlyMap<string, GridCell>
+  tunnelCellSet: ReadonlySet<string>
+  wrapEdges: boolean
+  shielded?: boolean
+}
+function candidateSnakeSafety(direction: Direction, { head, grid, board, ownSteps, cap, portals, tunnelCellSet, wrapEdges, shielded = false }: CandidateParams): { space: number; cell: GridCell | null } {
+  const laid: GridCell[] = []
   let cell = head
-  let working: ReadonlySet<string> = occupied
+  let safe = true
   const steps = Math.max(1, ownSteps)
-  for (let i = 0; i < steps; i++) {
+  for (let i = 0; i < steps && safe; i++) {
     cell = stepCell(cell, direction)
     if (wrapEdges && !isInBounds(cell, grid)) cell = wrapCell(cell, grid)
-    const key = cellKey(cell)
-    if (portals.has(key)) cell = portals.get(key)!
-    const landedKey = cellKey(cell)
-    const isTunnelCell = tunnelCellSet.has(landedKey)
-    if (!isInBounds(cell, grid) || (!shielded && !isTunnelCell && working.has(landedKey))) return { space: -1, cell: null }
-    if (i < steps - 1 && !isTunnelCell) working = new Set(working).add(landedKey)
+    if (portals.size > 0) cell = portals.get(cellKey(cell)) ?? cell
+    if (!isInBounds(cell, grid) || (!shielded && isBlocked(board, cell))) safe = false
+    else if (i < steps - 1 && !isBlocked(board, cell) && !(tunnelCellSet.size > 0 && tunnelCellSet.has(cellKey(cell)))) {
+      setBlocked(board, cell, true)
+      laid.push(cell)
+    }
   }
-  if (shielded && working.has(cellKey(cell))) {
-    const open = new Set(working)
-    open.delete(cellKey(cell))
-    working = open
+  let space = -1
+  if (safe) {
+    const opened = shielded && isBlocked(board, cell)
+    if (opened) setBlocked(board, cell, false)
+    space = countFrom(board, cell, cap)
+    if (opened) setBlocked(board, cell, true)
   }
-  // tunnelOccupied is always empty here (never passed) since a tunnel cell never blocks anyone in
-  // Snake's model - passing an always-empty set is what makes floodFill.ts's own isBlocked routing
-  // agree with that (see this file's own header comment on why no tunnelOccupied builder exists).
-  return { space: countReachableCells(cell, grid, working, cap, portals, tunnelCellSet, new Set(), wrapEdges), cell }
+  for (const each of laid) setBlocked(board, each, false)
+  return { space, cell: safe ? cell : null }
+}
+
+// The ways a snake can go next tick: any but straight back.
+function legalDirections(snake: SnakeEntity): Direction[] {
+  return ALL_DIRECTIONS.filter((direction) => !isOppositeDirection(direction, snake.direction))
 }
 
 // True only when every legal (non-180°) direction is unsafe within the snake's own lookahead -
 // used to decide when a held Scales is worth popping preemptively (see shouldCpuActivateSnakePowerup)
 // rather than accepting a move that's about to crash anyway.
-function isCornered(snake: SnakeEntity, grid: GridSize, occupied: ReadonlySet<string>, ownSteps: number, portals: ReadonlyMap<string, GridCell>, tunnelCellSet: ReadonlySet<string>, wrapEdges: boolean): boolean {
-  const head = snake.body[snake.body.length - 1]
-  const candidates = ALL_DIRECTIONS.filter((direction) => !isOppositeDirection(direction, snake.direction))
-  return candidates.every((direction) => candidateSnakeSafety(head, direction, grid, occupied, ownSteps, CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapEdges).space < 0)
+function isCornered(snake: SnakeEntity, params: CandidateParams): boolean {
+  return legalDirections(snake).every((direction) => candidateSnakeSafety(direction, params).space < 0)
 }
 
 // Scores each legal turn (i.e. not a 180° reversal - the same rule applySnakeTurnIntent enforces
@@ -172,14 +194,17 @@ function isCornered(snake: SnakeEntity, grid: GridSize, occupied: ReadonlySet<st
 // target at the cost of a genuinely safer option.
 export function chooseCpuSnakeDirection({ snake, grid, occupied, difficulty, random = Math.random, food, ownSteps = 1, pickups = [], heldPowerup = null, portals = new Map(), tunnelCellSet = new Set(), wrapEdges = false, shielded = false }: ChooseCpuSnakeDirectionParams): Direction {
   const head = snake.body[snake.body.length - 1]
-  const candidates = ALL_DIRECTIONS.filter((direction) => !isOppositeDirection(direction, snake.direction))
+  const candidates = legalDirections(snake)
 
   // Deliberately gated to 'hard' only, matching Trap's identical reasoning - easy/normal keep
   // treating the edge as a wall even when it isn't, which reads as in-character weakness for those
   // tiers rather than an unfinished feature.
   const wrapAware = wrapEdges && difficulty === 'hard'
 
-  const scored: ScoredDirection[] = candidates.map((direction) => ({ direction, ...candidateSnakeSafety(head, direction, grid, occupied, ownSteps, CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapAware, shielded) })).sort((a, b) => b.space - a.space)
+  // The tick's searches all run on one board, read off `occupied` once.
+  const board = snakeSearchBoard(grid, occupied, portals, tunnelCellSet, wrapAware)
+  const params: CandidateParams = { head, grid, board, ownSteps, cap: CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapEdges: wrapAware, shielded }
+  const scored: ScoredDirection[] = candidates.map((direction) => ({ direction, ...candidateSnakeSafety(direction, params) })).sort((a, b) => b.space - a.space)
 
   const maxSpace = scored[0].space
   const tiedForBest = scored.filter((s) => s.space === maxSpace)
@@ -199,7 +224,7 @@ export function chooseCpuSnakeDirection({ snake, grid, occupied, difficulty, ran
     const tied = scored.filter((s) => s.space >= 0 && maxSpace - s.space <= tolerance)
     if (tied.length > 1) {
       const ranked = tied
-        .map((s) => ({ direction: s.direction, dist: s.cell ? distanceToNearestTarget(s.cell, grid, occupied, targets, Infinity, portals, tunnelCellSet, new Set(), wrapAware) : null }))
+        .map((s) => ({ direction: s.direction, dist: s.cell ? distanceFrom(board, s.cell, targets) : null }))
         .filter((s): s is { direction: Direction; dist: number } => s.dist !== null)
         .sort((a, b) => a.dist - b.dist)
       if (ranked.length > 0) best = ranked[0].direction
@@ -246,12 +271,12 @@ function shouldCompensateForMesmerize(difficulty: CpuDifficulty, random: () => n
 // just cancel out); if it doesn't "notice," the flip lands exactly as it would against unaware
 // human input (see @tastic/input's applyControlInversion, already a dependency via
 // keyboardControls.ts).
-export function applyCpuSnakeTurn(state: SnakeGameState, cpuSnakeId: SnakeId, difficulty: CpuDifficulty, random: () => number = Math.random): SnakeGameState {
+// `occupied` is what's taken (playSnakeCpu hands it the tick's, built once).
+export function applyCpuSnakeTurn(state: SnakeGameState, cpuSnakeId: SnakeId, difficulty: CpuDifficulty, random: () => number = Math.random, occupied: ReadonlySet<string> = buildSnakeOccupiedSet(state.snakes, state.obstacles)): SnakeGameState {
   if (state.phase !== 'playing') return state
   const snake = state.snakes.find((s) => s.id === cpuSnakeId)
   if (!snake || !snake.alive) return state
 
-  const occupied = buildSnakeOccupiedSet(state.snakes, state.obstacles)
   const portals = buildPortalLookup(state.portals)
   const tunnelCellSet = buildTunnelCellSet(state.tunnels)
   const rawDirection = chooseCpuSnakeDirection({
@@ -290,27 +315,25 @@ export function shouldCpuActivateSnakePowerup(state: SnakeGameState, cpuSnakeId:
   const held = cpu.heldPowerup
   if (!held) return false
 
-  const portals = buildPortalLookup(state.portals)
-  const tunnelCellSet = buildTunnelCellSet(state.tunnels)
   const awareness = CPU_POWERUP_AWARENESS[difficulty]
   // Same hard-only gate as chooseCpuSnakeDirection's own wrapAware - see that comment.
   const wrapAware = state.wrapEdges && difficulty === 'hard'
-  const cpuOwnSteps = stepsForSnake(cpu.effects)
-
-  if (held === 'scales' && awareness.defensiveCounters) {
-    return isCornered(cpu, state.grid, occupied, cpuOwnSteps, portals, tunnelCellSet, wrapAware)
+  // What the snake's own searches run on, made only for the powerups that search.
+  const paramsFor = (snake: SnakeEntity): CandidateParams => {
+    const portals = buildPortalLookup(state.portals)
+    const tunnelCellSet = buildTunnelCellSet(state.tunnels)
+    return { head: snake.body[snake.body.length - 1], grid: state.grid, board: snakeSearchBoard(state.grid, occupied, portals, tunnelCellSet, wrapAware), ownSteps: stepsForSnake(snake.effects), cap: CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapEdges: wrapAware }
   }
 
+  if (held === 'scales' && awareness.defensiveCounters) return isCornered(cpu, paramsFor(cpu))
+
   if (held === 'sidewind' && awareness.opportunisticSelfUse) {
-    const cpuHead = cpu.body[cpu.body.length - 1]
-    const ownSpace = candidateSnakeSafety(cpuHead, cpu.pendingDirection ?? cpu.direction, state.grid, occupied, cpuOwnSteps, CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapAware).space
-    return !cpu.effects.speed && ownSpace > POWERUP_CPU_SIDEWIND_MIN_SPACE
+    return !cpu.effects.speed && candidateSnakeSafety(cpu.pendingDirection ?? cpu.direction, paramsFor(cpu)).space > POWERUP_CPU_SIDEWIND_MIN_SPACE
   }
 
   const opponent = state.snakes.find((s) => s.id !== cpuSnakeId) ?? null
   if ((held === 'mesmerize' || held === 'frenzy' || held === 'coldblood' || held === 'constrict') && awareness.offensiveUse && opponent) {
-    const opponentHead = opponent.body[opponent.body.length - 1]
-    const opponentSpace = candidateSnakeSafety(opponentHead, opponent.pendingDirection ?? opponent.direction, state.grid, occupied, stepsForSnake(opponent.effects), CPU_FLOOD_FILL_CAP, portals, tunnelCellSet, wrapAware).space
+    const opponentSpace = candidateSnakeSafety(opponent.pendingDirection ?? opponent.direction, paramsFor(opponent)).space
     return (opponentSpace >= 0 && opponentSpace < POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD) || random() < POWERUP_CPU_OFFENSIVE_FALLBACK_CHANCE
   }
 
@@ -320,9 +343,18 @@ export function shouldCpuActivateSnakePowerup(state: SnakeGameState, cpuSnakeId:
 // Delegates to the exact same applySnakePowerupActivation a human's tap goes through -
 // CPU-awareness is purely a decision layer on top (see shouldCpuActivateSnakePowerup), mirroring
 // how applyCpuSnakeTurn above delegates to applySnakeTurnIntent.
-export function applyCpuSnakePowerupActivation(state: SnakeGameState, cpuSnakeId: SnakeId, difficulty: CpuDifficulty, random: () => number = Math.random): SnakeGameState {
+export function applyCpuSnakePowerupActivation(state: SnakeGameState, cpuSnakeId: SnakeId, difficulty: CpuDifficulty, random: () => number = Math.random, occupied: ReadonlySet<string> = buildSnakeOccupiedSet(state.snakes, state.obstacles)): SnakeGameState {
   if (state.phase !== 'playing') return state
-  const occupied = buildSnakeOccupiedSet(state.snakes, state.obstacles)
   if (!shouldCpuActivateSnakePowerup(state, cpuSnakeId, difficulty, occupied, random)) return state
   return applySnakePowerupActivation(state, cpuSnakeId)
+}
+
+// The CPU's whole tick, as the round hook plays it (useSnakeState.ts): its powerup first (if there are
+// any this round), then its turn, so its activation, its move and the tick that plays them all commit
+// together. What's taken is built once, again only when the powerup changed it (a Constrict).
+export function playSnakeCpu(state: SnakeGameState, cpuSnakeId: SnakeId, difficulty: CpuDifficulty, powerups: boolean, random: () => number = Math.random): SnakeGameState {
+  if (state.phase !== 'playing') return state
+  const before = buildSnakeOccupiedSet(state.snakes, state.obstacles)
+  const activated = powerups ? applyCpuSnakePowerupActivation(state, cpuSnakeId, difficulty, random, before) : state
+  return applyCpuSnakeTurn(activated, cpuSnakeId, difficulty, random, activated === state ? before : undefined)
 }

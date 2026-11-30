@@ -34,7 +34,9 @@ const Animated = {
     in: passthrough,
     out: passthrough,
     inOut: passthrough,
-    bezier: () => passthrough
+    back: () => passthrough,
+    bezier: () => passthrough,
+    quad: passthrough
   },
   Extrapolation: {
     CLAMP: 'clamp',

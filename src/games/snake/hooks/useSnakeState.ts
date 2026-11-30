@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { SNAKE_SPEED_TIER_INTERVAL_MS } from '@/games/snake/constants/snake'
-import { Direction, GamePhase, GridSize, SnakeId, SnakeRoundSettings } from '@/games/snake/types'
-import { applyCpuSnakePowerupActivation, applyCpuSnakeTurn, CpuDifficulty } from '@/games/snake/utils/snakeAi'
+import { Direction, GamePhase, GridSize, SnakeGameState, SnakeId, SnakeRoundSettings } from '@/games/snake/types'
+import { CpuDifficulty, playSnakeCpu } from '@/games/snake/utils/snakeAi'
 import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeState, tickSnake } from '@/games/snake/utils/snakeEngine'
 
 // The three ways to play (see the plan's Context section) - lives here rather than in
@@ -25,6 +25,9 @@ function snakeCountForMode(mode: SnakeMode): 1 | 2 {
 // `CPU_PLAYER: Player = 2` and snakeAi.ts's own module comment.
 const CPU_SNAKE_ID: SnakeId = 2
 
+// The most ticks one frame catches up before the rest are dropped.
+const MAX_CATCH_UP_TICKS = 4
+
 // Wraps snakeEngine.ts's own SnakeGameState with an outer phase Trap's analogous
 // useGameState.ts doesn't need (Trap's own GameState starts life already 'playing' with no
 // separate pre-round wrapper at the hook layer - its onboarding countdown is purely a screen-level
@@ -42,7 +45,24 @@ const CPU_SNAKE_ID: SnakeId = 2
 export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRoundSettings, cpuDifficulty: CpuDifficulty, colors?: Partial<Record<SnakeId, string>>, cellPx: number = 1, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, paused: boolean = false) {
   const snakeCount = snakeCountForMode(mode)
 
-  const [state, setState] = useState(() => createInitialSnakeState(grid, snakeCount, settings, colors, Math.random, cellPx, safeAreaInsetsPx))
+  const fresh = useCallback(() => createInitialSnakeState(grid, snakeCount, settings, colors, Math.random, cellPx, safeAreaInsetsPx), [grid, snakeCount, settings, colors, cellPx, safeAreaInsetsPx])
+  const [state, setState] = useState(fresh)
+  // The round as played: ticks run in the frame loop against this, and React gets the result once a
+  // frame. They used to run in setState updaters, inside React's render of the round, so the screen's
+  // render held every tick it was catching up and the CPU's searches with them: 95ms a render on an LG
+  // Stylo 6 (CLAUDE.md, "Android performance on the LG Stylo 6"). Trap's useGameState does the same.
+  const liveRef = useRef(state)
+  const commit = useCallback((next: SnakeGameState) => {
+    liveRef.current = next
+    setState(next)
+  }, [])
+  const update = useCallback(
+    (change: (round: SnakeGameState) => SnakeGameState) => {
+      const next = change(liveRef.current)
+      if (next !== liveRef.current) commit(next)
+    },
+    [commit]
+  )
 
   // Only the two transitions this hook actually decides on its own - 'onboarding' (beginPlaying
   // not yet called) vs 'playing' (it has). Whether the outer phase has further moved on to
@@ -96,18 +116,16 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
   // Human powerup activation (tap/activate-key - see TouchInputLayer.tsx/KeyboardInputLayer.tsx) -
   // same dumb, always-available choke point as `turn` above, and the same "wiring, not this
   // function, decides who can reach it" responsibility split.
-  const activate = useCallback((snakeId: SnakeId) => {
-    setState((s) => applySnakePowerupActivation(s, snakeId))
-  }, [])
+  const activate = useCallback((snakeId: SnakeId) => update((s) => applySnakePowerupActivation(s, snakeId)), [update])
 
   const beginPlaying = useCallback(() => {
     setPhaseIntent((p) => (p === 'onboarding' ? 'playing' : p))
   }, [])
 
   const retry = useCallback(() => {
-    setState(createInitialSnakeState(grid, snakeCount, settings, colors, Math.random, cellPx, safeAreaInsetsPx))
+    commit(fresh())
     setPhaseIntent('onboarding')
-  }, [grid, snakeCount, settings, colors, cellPx, safeAreaInsetsPx])
+  }, [commit, fresh])
 
   // ─── Tick loop ──────────────────────────────────────────────────────────
   // Same rAF variable-tick-rate loop structure as Trap's useGameState.ts: runs only while the
@@ -120,7 +138,6 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
   const rafRef = useRef<number | null>(null)
   const lastTickRef = useRef<number | null>(null)
   const accumulatorRef = useRef(0)
-  const MAX_CATCH_UP_TICKS = 4
 
   const tickIntervalMs = SNAKE_SPEED_TIER_INTERVAL_MS[settings.speedTier]
   const hasPowerups = settings.enabledPowerups.length > 0
@@ -133,6 +150,11 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
     accumulatorRef.current = 0
     turnsRef.current = []
 
+    // One tick of the round. In Vs CPU the CPU decides its powerup and its turn for THIS tick
+    // immediately before it's played, the same cadence a human's queued tap-then-swipe would land at.
+    // Every other mode (solo, twoPlayer) has no CPU seat.
+    const playTick = (before: SnakeGameState): SnakeGameState => tickSnake(mode === 'vsCpu' ? playSnakeCpu(before, CPU_SNAKE_ID, cpuDifficulty, hasPowerups) : before, Math.random)
+
     const loop = (timestamp: number) => {
       if (!active) return
       if (lastTickRef.current === null) lastTickRef.current = timestamp
@@ -141,32 +163,18 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
       lastTickRef.current = timestamp
       accumulatorRef.current += frameDt
 
-      let catchUpTicks = 0
-      while (accumulatorRef.current >= tickIntervalMs && catchUpTicks < MAX_CATCH_UP_TICKS) {
+      let round = liveRef.current
+      let ticks = 0
+      while (accumulatorRef.current >= tickIntervalMs && ticks < MAX_CATCH_UP_TICKS && round.phase === 'playing') {
         accumulatorRef.current -= tickIntervalMs
-        // Taken out here, not inside the updater (which React may run twice): a catch-up frame's
-        // first tick gets every swipe since the last one, in the order they were made.
+        // A catch-up frame's first tick gets every swipe since the last one, in the order they were made.
         const turns = turnsRef.current
         turnsRef.current = []
-        setState((before) => {
-          const s = turns.reduce((acc, t) => applySnakeTurnIntent(acc, t.snakeId, t.direction), before)
-          // Mirrors Trap's useGameState.ts inline CPU-turn-injection splice exactly: for
-          // vsCpu, the CPU's activation decision (if any powerups are even enabled) is made and
-          // applied FIRST, immediately before its move for THIS tick is decided and queued - same
-          // cadence a human's queued tap-then-swipe would land at, so the bot's activation, its
-          // move, and the tick that consumes them all commit together. Every other mode (solo,
-          // twoPlayer) has no CPU seat, so it's just a plain tickSnake call.
-          if (mode === 'vsCpu') {
-            const afterActivation = hasPowerups ? applyCpuSnakePowerupActivation(s, CPU_SNAKE_ID, cpuDifficulty, Math.random) : s
-            return tickSnake(applyCpuSnakeTurn(afterActivation, CPU_SNAKE_ID, cpuDifficulty, Math.random), Math.random)
-          }
-          return tickSnake(s, Math.random)
-        })
-        catchUpTicks += 1
+        round = playTick(turns.reduce((acc, t) => applySnakeTurnIntent(acc, t.snakeId, t.direction), round))
+        ticks += 1
       }
-      if (catchUpTicks === MAX_CATCH_UP_TICKS) {
-        accumulatorRef.current = 0
-      }
+      if (ticks === MAX_CATCH_UP_TICKS) accumulatorRef.current = 0
+      if (ticks > 0) commit(round)
 
       rafRef.current = requestAnimationFrame(loop)
     }
@@ -180,7 +188,7 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
         rafRef.current = null
       }
     }
-  }, [phase, paused, mode, cpuDifficulty, tickIntervalMs, hasPowerups])
+  }, [phase, paused, mode, cpuDifficulty, tickIntervalMs, hasPowerups, commit])
 
   return { state, turn, activate, beginPlaying, retry, tickIntervalMs }
 }

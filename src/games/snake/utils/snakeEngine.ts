@@ -51,21 +51,13 @@ function buildSnake(id: SnakeId, spawn: { head: GridCell; direction: Direction }
   }
 }
 
-// Every cell any snake currently occupies, plus the round's static arena obstacles - the shared
-// "what's blocked" set food/pickup-spawning reads from (see pickRandomEmptyCell below) and CPU
-// pathing reads from (see snakeAi.ts). `obstacles` defaults to [] so any existing call site/test
+// Every cell any snake currently occupies, plus the round's static arena obstacles - the "what's
+// blocked" set CPU pathing reads from (see snakeAi.ts). `obstacles` defaults to [] so any existing call site/test
 // that only ever passed `snakes` keeps compiling and behaves exactly as before (an 'open' round has
 // none anyway).
 export function buildSnakeOccupiedSet(snakes: SnakeEntity[], obstacles: GridCell[] = []): Set<string> {
-  return occupiedFromBodies(
-    snakes.map((s) => s.body),
-    obstacles
-  )
-}
-
-function occupiedFromBodies(bodies: GridCell[][], obstacles: GridCell[]): Set<string> {
   const occupied = new Set<string>()
-  for (const body of bodies) for (const cell of body) occupied.add(cellKey(cell))
+  for (const { body } of snakes) for (const cell of body) occupied.add(cellKey(cell))
   for (const cell of obstacles) occupied.add(cellKey(cell))
   return occupied
 }
@@ -93,25 +85,42 @@ export function buildTunnelCellSet(tunnels: SnakeTunnel[]): Set<string> {
   return cells
 }
 
-// Uniformly-random empty-cell scan for food/pickup placement - no clearance-radius check needed,
-// unlike Trap's powerup spawn: Snake's collectibles are a single exact-cell target a snake
-// either lands on or doesn't. `excludeCells` covers cells that are technically "empty" (no body/
-// obstacle) but still shouldn't host a collectible - portal/tunnel cells (a collectible could never
-// actually be landed on there, see buildArenaPortals' own redirect-before-any-check behavior) and,
-// new since powerups, the OTHER live collectible's own cell (food and a pickup can now be on the
-// board at once, something this app never had to keep apart before).
-function pickRandomEmptyCell(grid: GridSize, occupied: ReadonlySet<string>, random: () => number, excludeCells: ReadonlySet<string> = new Set()): GridCell | null {
-  const candidates: GridCell[] = []
-  for (let x = 0; x < grid.cols; x++) {
-    for (let y = 0; y < grid.rows; y++) {
-      const cell = { x, y }
-      const key = cellKey(cell)
-      if (occupied.has(key) || excludeCells.has(key)) continue
-      candidates.push(cell)
+// A uniformly random empty cell for food or a pickup - no clearance-radius check needed, unlike Trap's
+// powerup spawn: Snake's collectibles are a single exact-cell target a snake either lands on or doesn't.
+// `taken` is every list of cells it can't be: bodies and obstacles, and cells that are technically empty
+// but still shouldn't host a collectible - portal and tunnel cells (one could never be landed on in a
+// portal, see buildArenaPortals' own redirect-before-any-check behavior), cells under a cutout, and the
+// OTHER live collectible's own cell (food and a pickup are on the board at once). By number rather than
+// by a key a cell, and only for a collectible that's due: the board is scanned a column at a time.
+function pickRandomEmptyCell(grid: GridSize, taken: readonly (readonly GridCell[])[], random: () => number): GridCell | null {
+  const { cols, rows } = grid
+  const isTaken = new Uint8Array(cols * rows)
+  let empty = cols * rows
+  for (const cells of taken) {
+    for (const cell of cells) {
+      if (!isInBounds(cell, grid)) continue
+      const index = cell.x * rows + cell.y
+      if (isTaken[index] === 0) empty--
+      isTaken[index] = 1
     }
   }
-  if (candidates.length === 0) return null
-  return candidates[Math.floor(random() * candidates.length)]
+  if (empty === 0) return null
+  let left = Math.floor(random() * empty)
+  for (let index = 0; index < isTaken.length; index++) {
+    if (isTaken[index] === 1) continue
+    if (left === 0) return { x: Math.floor(index / rows), y: index % rows }
+    left--
+  }
+  return null
+}
+
+// The cells no collectible turns up on, whatever's on the board (see pickRandomEmptyCell).
+function keptClear(state: Pick<SnakeGameState, 'portals' | 'tunnels' | 'unsafeCells'>): (readonly GridCell[])[] {
+  return [...state.tunnels.map((tunnel) => tunnel.cells), ...state.portals.map(({ a, b }) => [a, b]), state.unsafeCells]
+}
+
+function isAmong(cell: GridCell, cells: readonly GridCell[]): boolean {
+  return cells.some((each) => each.x === cell.x && each.y === cell.y)
 }
 
 function pickupId(tick: number, cell: GridCell): string {
@@ -156,7 +165,6 @@ export function createInitialSnakeState(grid: GridSize, snakeCount: 1 | 2, setti
   const portals = buildArenaPortals(settings.arenaVariant, grid, snakeCount)
   const tunnels = buildArenaTunnels(settings.arenaVariant, grid, snakeCount)
   const unsafeCells = buildUnsafeAreaCells(grid, cellPx, safeAreaInsetsPx)
-  const arenaCellSet = new Set<string>([...buildTunnelCellSet(tunnels), ...buildPortalLookup(portals).keys(), ...unsafeCells.map(cellKey)])
 
   // Solo has no opponent, so the four opponent-targeted powerups (coldblood/constrict/mesmerize/
   // frenzy) would never do anything - see types/index.ts's own SnakePowerupType comment. Filtered
@@ -166,7 +174,7 @@ export function createInitialSnakeState(grid: GridSize, snakeCount: 1 | 2, setti
 
   // Falls back to the origin cell only if the board is so small every cell is already blocked -
   // never expected on any real playable grid, but keeps this total rather than throwing.
-  const food = pickRandomEmptyCell(grid, buildSnakeOccupiedSet(snakes, obstacles), random, arenaCellSet) ?? { x: 0, y: 0 }
+  const food = pickRandomEmptyCell(grid, [...snakes.map((s) => s.body), obstacles, ...keptClear({ portals, tunnels, unsafeCells })], random) ?? { x: 0, y: 0 }
 
   return { phase: 'playing', grid, snakes, food, wrapEdges: settings.wrapEdges, outcome: null, tick: 0, obstacles, portals, tunnels, enabledPowerups, pickups: [], unsafeCells }
 }
@@ -304,7 +312,7 @@ export function applySnakePowerupActivation(state: SnakeGameState, snakeId: Snak
 //
 // Resolution per sub-step: compute the raw next cell → wrap-edges redirect (if still off-grid) →
 // portal redirect (unconditional, before any check below ever sees the raw destination) → wall/
-// out-of-bounds check on the FINAL cell → food-landing check → build the `vacating` set (current
+// out-of-bounds check on the FINAL cell → food-landing check → build the `vacating` list (current
 // tails of snakes stepping-and-surviving-and-not-growing this sub-step) → head-to-head among
 // snakes actually stepping this sub-step → body/obstacle collision against every not-already-dead
 // snake's CURRENT body minus `vacating`, with a tunnel-member destination exempted from this check
@@ -330,8 +338,6 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
 
   const portalLookup = buildPortalLookup(state.portals)
   const tunnelCellSet = buildTunnelCellSet(state.tunnels)
-  const obstacleSet = new Set(obstacles.map(cellKey))
-  const arenaCellSet = new Set<string>([...tunnelCellSet, ...portalLookup.keys(), ...state.unsafeCells.map(cellKey)])
 
   const aliveBefore = snakes.map((s) => s.alive)
   const direction = snakes.map((s) => s.pendingDirection ?? s.direction)
@@ -356,17 +362,15 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
       if (!stepping[i]) return null
       let cell = stepCell(body[body.length - 1], direction[i])
       if (wrapEdges && !isInBounds(cell, grid)) cell = wrapCell(cell, grid)
-      return portalLookup.get(cellKey(cell)) ?? cell
+      return portalLookup.size > 0 ? (portalLookup.get(cellKey(cell)) ?? cell) : cell
     })
 
     const outOfBounds = nextCell.map((cell, i) => stepping[i] && !isInBounds(cell!, grid))
     const wallDeath = outOfBounds.map((oob, i) => stepping[i] && oob)
     const growing = nextCell.map((cell, i) => stepping[i] && !wallDeath[i] && cell!.x === food.x && cell!.y === food.y)
 
-    const vacating = new Set<string>()
-    for (let i = 0; i < count; i++) {
-      if (stepping[i] && !wallDeath[i] && !growing[i]) vacating.add(cellKey(bodies[i][0]))
-    }
+    // The tails of snakes stepping, surviving and not growing this sub-step: cells about to be empty.
+    const vacating = bodies.filter((_, i) => stepping[i] && !wallDeath[i] && !growing[i]).map((body) => body[0])
 
     const shieldActive = snakes.map((s) => s.effects.shield !== null && tick <= s.effects.shield.expiresAtTick)
     const headOn = snakes.map(() => false)
@@ -388,15 +392,11 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
       }
     }
 
-    const bodyUnion = new Set<string>()
-    for (let i = 0; i < count; i++) {
-      if (!dead[i]) for (const cell of bodies[i]) bodyUnion.add(cellKey(cell))
-    }
     for (let i = 0; i < count; i++) {
       if (stepDead[i] || !stepping[i] || headOn[i]) continue
-      const key = cellKey(nextCell[i]!)
-      if (tunnelCellSet.has(key)) continue
-      if (obstacleSet.has(key) || (bodyUnion.has(key) && !vacating.has(key))) {
+      const cell = nextCell[i]!
+      if (tunnelCellSet.size > 0 && tunnelCellSet.has(cellKey(cell))) continue
+      if (isAmong(cell, obstacles) || (bodies.some((body, k) => !dead[k] && isAmong(cell, body)) && !isAmong(cell, vacating))) {
         if (shieldActive[i]) brokeThrough[i] = true
         else stepDead[i] = true
       }
@@ -489,19 +489,13 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
 
   const ateFood = foodEaten.some((n) => n > 0)
   if (ateFood) {
-    const occupied = occupiedFromBodies(bodies, obstacles)
-    const exclude = new Set(arenaCellSet)
-    if (pickups.length > 0) exclude.add(cellKey(pickups[0].cell))
-    food = pickRandomEmptyCell(grid, occupied, random, exclude) ?? food
+    food = pickRandomEmptyCell(grid, [...bodies, obstacles, ...keptClear(state), pickups.slice(0, 1).map((pu) => pu.cell)], random) ?? food
   }
 
   // Exactly one pickup on the board at a time, like the one apple - the instant it's collected (or
   // none has spawned yet this round) a replacement appears immediately, next tick.
   if (enabledPowerups.length > 0 && pickups.length === 0) {
-    const occupied = occupiedFromBodies(bodies, obstacles)
-    const exclude = new Set(arenaCellSet)
-    exclude.add(cellKey(food))
-    const cell = pickRandomEmptyCell(grid, occupied, random, exclude)
+    const cell = pickRandomEmptyCell(grid, [...bodies, obstacles, ...keptClear(state), [food]], random)
     if (cell) {
       const type = enabledPowerups[Math.floor(random() * enabledPowerups.length)]
       pickups = [...pickups, { id: pickupId(tick, cell), type, cell }]

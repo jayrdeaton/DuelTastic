@@ -31,8 +31,7 @@ export interface UseTurfStateParams {
 
 interface RoundState {
   round: TurfState
-  // The CPU's current loop, kept next to the round so each step's update stays a plain function of
-  // the previous state.
+  // The CPU's current loop, kept next to the round it's riding in.
   plan: TurfCpuPlan | null
   // Round time played so far, for the clock.
   elapsedMs: number
@@ -47,9 +46,25 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
     return { round: createTurfState({ grid, layout, p1OnRight, arena: options.arena, unsafe: safeAreaMask(grid, cellPx, safeAreaInsetsPx) }), plan: null, elapsedMs: 0 }
   }, [width, height, cellPx, layout, p1OnRight, options.arena, safeAreaInsetsPx])
   const [state, setState] = useState(fresh)
+  // The round as played, in the frame loop below: React gets a new state when something on screen
+  // changes (a tick, the clock's second). Ticks used to run inside setState updaters, so inside
+  // React's render of the round, the CPU's turn with them (as in Trap's useGameState).
+  const liveRef = useRef(state)
+  const commit = useCallback((next: RoundState) => {
+    liveRef.current = next
+    setState(next)
+  }, [])
+  const update = useCallback(
+    (change: (round: TurfState) => TurfState) => {
+      const live = liveRef.current
+      const round = change(live.round)
+      if (round !== live.round) commit({ ...live, round })
+    },
+    [commit]
+  )
 
   // A swipe waits here for the next tick, which queues it (applyTurfTurn) before stepping, rather than
-  // going through setState itself: nothing on screen shows a queued turn, and rendering the round for
+  // rendering the round itself: nothing on screen shows a queued turn, and rendering the round for
   // each swipe kept a slower phone's JS thread busy right when the next tick was due (Trap's
   // useGameState does the same). Emptied when the loop starts: the input layers are off during the
   // countdown and a pause, so anything still here then landed as a round ended or a pause began.
@@ -59,78 +74,61 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
   }, [])
 
   // A person using their powerup (a tap or their powerup key).
-  const activate = useCallback((seat: TurfSeat) => {
-    setState((s) => ({ ...s, round: applyTurfActivation(s.round, seat) }))
-  }, [])
+  const activate = useCallback((seat: TurfSeat) => update((round) => applyTurfActivation(round, seat)), [update])
 
-  const beginPlaying = useCallback(() => {
-    setState((s) => ({ ...s, round: startTurf(s.round) }))
-  }, [])
+  const beginPlaying = useCallback(() => update(startTurf), [update])
 
-  const rematch = useCallback(() => setState(fresh()), [fresh])
+  const rematch = useCallback(() => commit(fresh()), [commit, fresh])
 
   const phase = state.round.phase
-  const lastFrameRef = useRef<number | null>(null)
   const sinceStepRef = useRef(0)
-  const elapsedRef = useRef(0)
-  useEffect(() => {
-    elapsedRef.current = state.elapsedMs
-  }, [state.elapsedMs])
 
   useEffect(() => {
     if (phase !== 'playing' || paused) return
     let active = true
     let frame: number | null = null
-    lastFrameRef.current = null
+    let lastFrame: number | null = null
     turnsRef.current = []
     const roundMs = options.roundSeconds * 1000
+    const secondsLeft = (elapsedMs: number) => Math.ceil((roundMs - elapsedMs) / 1000)
 
     const loop = (timestamp: number) => {
       if (!active) return
-      const dt = lastFrameRef.current === null ? 0 : Math.min(timestamp - lastFrameRef.current, TURF_MAX_CLOCK_STEP_MS)
-      lastFrameRef.current = timestamp
-      sinceStepRef.current += dt
-      const steps = Math.floor(sinceStepRef.current / intervalMs)
-      sinceStepRef.current -= steps * intervalMs
-      if (dt > 0) {
-        const prevElapsedMs = elapsedRef.current
-        const nextElapsedMs = Math.min(roundMs, prevElapsedMs + dt)
-        elapsedRef.current = nextElapsedMs
-        const prevLeft = Math.ceil((roundMs - prevElapsedMs) / 1000)
-        const nextLeft = Math.ceil((roundMs - nextElapsedMs) / 1000)
-        const shouldTick = steps > 0
-        const shouldUpdateClock = nextLeft !== prevLeft
-        const shouldFinishOnTime = prevElapsedMs < roundMs && nextElapsedMs >= roundMs
-        if (shouldTick || shouldUpdateClock || shouldFinishOnTime) {
-          // Taken out here, not inside the updater (which React may run twice).
-          const turns = shouldTick ? turnsRef.current : []
-          if (shouldTick) turnsRef.current = []
-          setState((s) => {
-            let { round, plan } = s
-            round = turns.reduce((r, t) => applyTurfTurn(r, t.seat, t.direction), round)
-            if (shouldTick) {
-              // Every tick's events, when a slow frame plays more than one, so a crash in the first
-              // still sounds.
-              const events: TurfEvents = { captured: { 1: 0, 2: 0 }, crashed: [], sentHome: [], collected: [] }
-              for (let i = 0; i < steps && round.phase === 'playing'; i++) {
-                if (cpu) {
-                  const decided = applyTurfCpu(round, 2, cpu, plan, options)
-                  round = decided.state
-                  plan = decided.plan
-                }
-                round = tickTurf(round, options)
-                events.captured[1] += round.events.captured[1]
-                events.captured[2] += round.events.captured[2]
-                events.crashed.push(...round.events.crashed)
-                events.sentHome.push(...round.events.sentHome)
-                events.collected.push(...round.events.collected)
-              }
-              round = { ...round, events }
+      const dt = lastFrame === null ? 0 : Math.min(timestamp - lastFrame, TURF_MAX_CLOCK_STEP_MS)
+      lastFrame = timestamp
+      const live = liveRef.current
+      if (dt > 0 && live.round.phase === 'playing') {
+        sinceStepRef.current += dt
+        const steps = Math.floor(sinceStepRef.current / intervalMs)
+        sinceStepRef.current -= steps * intervalMs
+        const elapsedMs = Math.min(roundMs, live.elapsedMs + dt)
+        let { round, plan } = live
+        if (steps > 0) {
+          const turns = turnsRef.current
+          turnsRef.current = []
+          round = turns.reduce((r, t) => applyTurfTurn(r, t.seat, t.direction), round)
+          // Every tick's events, when a slow frame plays more than one, so a crash in the first
+          // still sounds.
+          const events: TurfEvents = { captured: { 1: 0, 2: 0 }, crashed: [], sentHome: [], collected: [] }
+          for (let i = 0; i < steps && round.phase === 'playing'; i++) {
+            if (cpu) {
+              const decided = applyTurfCpu(round, 2, cpu, plan, options)
+              round = decided.state
+              plan = decided.plan
             }
-            if (round.phase === 'playing' && nextElapsedMs >= roundMs) round = finishTurfOnTime(round)
-            return { round, plan, elapsedMs: nextElapsedMs }
-          })
+            round = tickTurf(round, options)
+            events.captured[1] += round.events.captured[1]
+            events.captured[2] += round.events.captured[2]
+            events.crashed.push(...round.events.crashed)
+            events.sentHome.push(...round.events.sentHome)
+            events.collected.push(...round.events.collected)
+          }
+          round = { ...round, events }
         }
+        if (round.phase === 'playing' && elapsedMs >= roundMs) round = finishTurfOnTime(round)
+        const next = { round, plan, elapsedMs }
+        if (round !== live.round || secondsLeft(elapsedMs) !== secondsLeft(live.elapsedMs)) commit(next)
+        else liveRef.current = next
       }
       frame = requestAnimationFrame(loop)
     }
@@ -139,7 +137,7 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
       active = false
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [phase, paused, intervalMs, options, cpu])
+  }, [phase, paused, intervalMs, options, cpu, commit])
 
   const timeLeftMs = Math.max(0, options.roundSeconds * 1000 - state.elapsedMs)
   return { state: state.round, turn, activate, beginPlaying, rematch, timeLeftMs }

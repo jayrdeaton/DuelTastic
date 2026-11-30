@@ -1,4 +1,5 @@
 import { MONO_FONT } from '@tastic/hud'
+import { memo } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 
 import { HeldPowerup } from '@/shared/HeldPowerup'
@@ -8,18 +9,20 @@ import type { TagPowerup, TagRule, TagSeat } from './types'
 
 export interface TagHudProps {
   it: TagSeat
-  // Ticks each seat has spent as It, and how long a tick is, for Least Time It's running totals.
-  itTicks: Record<TagSeat, number>
-  intervalMs: number
+  // Whole seconds each seat has spent as It, for Least Time It's running totals.
+  itSeconds1: number
+  itSeconds2: number
   rule: TagRule
-  timeLeftMs: number
+  // Whole seconds left, so the badges only change when the clock does.
+  secondsLeft: number
   colors: Record<TagSeat, string>
   // The seats with a person in them: each gets a badge at its own edge of the board, seat 2's turned
   // to face it across the table. Against the CPU only seat 1 has one.
   humanPlayers: TagSeat[]
   // What each rider is holding, shown while powerups are on: in a person's badge, and on its own at
   // the CPU's edge.
-  held: Record<TagSeat, TagPowerup | null>
+  held1: TagPowerup | null
+  held2: TagPowerup | null
   powerupsOn: boolean
   // MatchScreen's safe-area insets: all zero unless the round plays under them (Full Screen), when each
   // badge moves in by them, clear of the Dynamic Island, notch and home indicator.
@@ -33,14 +36,14 @@ const SEATS: readonly TagSeat[] = [1, 2]
 
 const Held = ({ powerup }: { powerup: TagPowerup | null }) => <HeldPowerup icon={powerup && TAG_POWERUP_ICONS[powerup]} />
 
-function clock(ms: number) {
-  const seconds = Math.ceil(ms / 1000)
+function clock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-function Badge({ seat, it, itTicks, intervalMs, rule, timeLeftMs, colors, held, powerupsOn }: Omit<TagHudProps, 'humanPlayers' | 'insets'> & { seat: TagSeat }) {
+function Badge({ seat, it, itSeconds1, itSeconds2, rule, secondsLeft, colors, held1, held2, powerupsOn }: Omit<TagHudProps, 'humanPlayers' | 'insets'> & { seat: TagSeat }) {
   const them: TagSeat = seat === 1 ? 2 : 1
-  const seconds = (s: TagSeat) => `${Math.round((itTicks[s] * intervalMs) / 1000)}s`
+  const seconds = (s: TagSeat) => `${s === 1 ? itSeconds1 : itSeconds2}s`
+  const held = seat === 1 ? held1 : held2
   const isIt = seat === it
   return (
     <View style={styles.badge}>
@@ -55,15 +58,17 @@ function Badge({ seat, it, itTicks, intervalMs, rule, timeLeftMs, colors, held, 
           <Text style={styles.text}>{seconds(them)}</Text>
         </>
       )}
-      <Text style={[styles.text, styles.clock]}>{clock(timeLeftMs)}</Text>
-      {powerupsOn && <Held powerup={held[seat]} />}
+      <Text style={[styles.text, styles.clock]}>{clock(secondsLeft)}</Text>
+      {powerupsOn && <Held powerup={held} />}
     </View>
   )
 }
 
 // Whether each player is It or running, the clock, on Least Time It each one's time as It, and what
 // they're holding, at the player's own edge. Drawn over the board but never in the way of a swipe.
-export function TagHud({ humanPlayers, insets, ...rest }: TagHudProps) {
+//
+// Memoized, and handed only what it shows: the round renders on every step.
+export const TagHud = memo(function TagHud({ humanPlayers, insets, ...rest }: TagHudProps) {
   return (
     <>
       {SEATS.map((seat) => {
@@ -76,7 +81,7 @@ export function TagHud({ humanPlayers, insets, ...rest }: TagHudProps) {
             ) : (
               <View style={styles.badge}>
                 <View style={[styles.dot, { backgroundColor: rest.colors[seat] }]} />
-                <Held powerup={rest.held[seat]} />
+                <Held powerup={seat === 1 ? rest.held1 : rest.held2} />
               </View>
             )}
           </View>
@@ -84,7 +89,7 @@ export function TagHud({ humanPlayers, insets, ...rest }: TagHudProps) {
       })}
     </>
   )
-}
+})
 
 const styles = StyleSheet.create({
   // The same translucent chip as Turf's and Trap's badges.

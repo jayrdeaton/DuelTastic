@@ -1,6 +1,7 @@
 import { POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD, POWERUP_CPU_OVERDRIVE_MIN_SPACE } from '@/games/trap/constants/game'
 import { GameState, PlayerState } from '@/games/trap/types'
-import { applyCpuActivation, applyCpuTurn, chooseCpuDirection, shouldCpuActivate } from '@/games/trap/utils/cpuAi'
+import { applyCpuActivation, applyCpuTurn, chooseCpuDirection, playCpu, shouldCpuActivate } from '@/games/trap/utils/cpuAi'
+import { buildOccupiedSet, buildPortalLookup, createInitialGameState, startPlaying, tickGame } from '@/games/trap/utils/gameEngine'
 
 function ps(overrides: Partial<PlayerState> & Pick<PlayerState, 'trail' | 'direction'>): PlayerState {
   return { pendingDirection: null, queuedDirection: null, alive: true, color: '#000', heldPowerup: null, effects: { speed: null, control: null, shield: null }, crashCell: null, ...overrides }
@@ -529,6 +530,46 @@ describe('shouldCpuActivate', () => {
 })
 
 // Sanity check that the threshold constants used above are what the test math assumes.
+// The CPU's whole tick in one call, as the round plays it: its powerup, then its turn on the board as it
+// is after that, with what's occupied then for the tick that follows.
+describe('playCpu', () => {
+  const COLORS = { 1: '#3B82F6', 2: '#EF4444' }
+  const options = { powerups: true, portals: new Map(), wrapEdges: false }
+
+  it.each(['open', 'pillars', 'gauntlet', 'portals', 'underpass'] as const)('decides as its powerup and its turn do, tick by tick, on %s', (arena) => {
+    let state = startPlaying(createInitialGameState(393, 720, 'faceToFace', COLORS, 8, true, arena))
+    const portals = buildPortalLookup(state.portals)
+    for (let i = 0; i < 40 && state.phase === 'playing'; i++) {
+      const activated = applyCpuActivation(state, 'hard', undefined, undefined, portals)
+      const turned = applyCpuTurn(activated, 'hard', undefined, undefined, portals)
+      const played = playCpu(state, 'hard', { ...options, portals })
+      expect(played.state).toEqual(turned)
+      expect(played.occupied).toEqual(buildOccupiedSet(activated.players, activated.obstacles, activated.overpass))
+      state = tickGame(played.state, played.occupied, 1, ['shield'], () => 0.3, portals)
+    }
+    expect(state.tick).toBeGreaterThan(10)
+  })
+
+  it('turns on the board its Prune has just cut back', () => {
+    const base = startPlaying(createInitialGameState(393, 720, 'faceToFace', COLORS, 8, true))
+    const wall = Array.from({ length: 20 }, (_, i) => ({ x: 10 + i, y: 40 }))
+    const state: GameState = { ...base, players: { 1: ps({ ...base.players[1], trail: wall, direction: 'right' }), 2: ps({ ...base.players[2], trail: [{ x: 30, y: 39 }], direction: 'up', heldPowerup: 'prune' }) } }
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0)
+    const { state: played, occupied } = playCpu(state, 'hard', options)
+    random.mockRestore()
+    expect(played.players[1].trail.length).toBeLessThan(wall.length)
+    expect(occupied.has('10,40')).toBe(false)
+    expect(occupied.has('29,40')).toBe(true)
+  })
+
+  it('leaves its powerup alone with powerups off', () => {
+    const base = startPlaying(createInitialGameState(393, 720, 'faceToFace', COLORS, 8, true))
+    const state: GameState = { ...base, players: { ...base.players, 2: { ...base.players[2], heldPowerup: 'overdrive' } } }
+    expect(playCpu(state, 'hard', options).state.players[2].heldPowerup).toBeNull()
+    expect(playCpu(state, 'hard', { ...options, powerups: false }).state.players[2].heldPowerup).toBe('overdrive')
+  })
+})
+
 describe('powerup CPU awareness thresholds', () => {
   it('are positive, sane bounds', () => {
     expect(POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD).toBeGreaterThan(0)

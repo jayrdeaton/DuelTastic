@@ -19,12 +19,12 @@ import { getColorRoles, useAutoPaperTheme } from '@rific/auto-paper'
 import { Canvas, Circle, createPicture, Group, PaintStyle, Path, Picture, Rect, type SkCanvas, type SkColor, Skia, type SkPaint, type SkPath, StrokeCap, StrokeJoin } from '@shopify/react-native-skia'
 import { cellToPixel } from '@tastic/grid'
 import { MysteryPickup } from '@tastic/sprites/shapes'
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
-import { Easing, type SharedValue, useDerivedValue, useFrameCallback, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
+import { Easing, type FrameInfo, type SharedValue, useDerivedValue, useFrameCallback, useSharedValue, withSequence, withTiming } from 'react-native-reanimated'
 
 import { SNAKE_DEATH_FADE_BAND_CELLS, SNAKE_POWERUP_EFFECT_COLORS, SNAKE_POWERUP_PICKUP_RADIUS_RATIO, SNAKE_POWERUP_PULSE_DURATION_MS, SNAKE_POWERUP_PULSE_SCALE, SNAKE_POWERUP_SPAWN_FADE_MS, snakeDeathFadeMs } from '@/games/snake/constants/snake'
-import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
+import { type SeatSplit, useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
 import { Direction, GridCell, GridSize, SnakeEntity, SnakeGameState, SnakePortal, SnakePowerupPickup, SnakeTunnel } from '@/games/snake/types'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
 import { Gates, useGateColors } from '@/shared/match/Gates'
@@ -46,7 +46,7 @@ export interface SnakeBoardProps {
   phase: SnakeGameState['phase']
   cellPx: number
   grid: GridSize
-  // Drives every snake's between-tick glide (see SnakeBody) - `tick` resets to 0 on a fresh round
+  // Drives every snake's between-tick glide (see useSnake) - `tick` resets to 0 on a fresh round
   // so retry snaps instead of gliding across the board, `tickIntervalMs` is the glide's duration.
   tick: number
   tickIntervalMs: number
@@ -136,7 +136,7 @@ const BODY_OUTLINE_THICKNESS_RATIO = 0.08
 // Step 1/2 - map a snake's already pixel-centered, tick-interpolated body samples (see
 // interpolateBody below) to densified samples with cumulative arc length and a local
 // tangent/perpendicular at each. A worklet, called fresh every animation frame from inside
-// SnakeBody's `picture` useDerivedValue - unlike a fixed grid body, the interpolated centers below
+// SnakePicture's `picture` useDerivedValue - unlike a fixed grid body, the interpolated centers below
 // move continuously between ticks (see interpolateBody's own comment), so this can no longer be
 // memoized to once-per-tick the way it used to be.
 function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
@@ -218,7 +218,7 @@ function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
 // step is left untouched. Correcting it back to the real small step (rather than the previous
 // approach of just snapping the whole tick's glide to its settled, no-motion shape) is what lets
 // buildGlideBody/headingAngle glide THROUGH a wrap exactly like any other step - see buildGlideBody
-// and SnakeBody's own wrapEcho for how the result (now legitimately just outside [0, size)) gets
+// and wrapEcho for how the result (now legitimately just outside [0, size)) gets
 // rendered as a body sliding off one edge while a translated echo enters the other.
 function unwrapDelta(raw: number, size: number): number {
   'worklet'
@@ -381,7 +381,7 @@ function headingAngle(prevBody: GridCell[], currBody: GridCell[], progress: numb
 // Step 3 - offset each sample perpendicular to its tangent by amplitude * sin(phase + dist *
 // frequency), ramping amplitude from 0 at the head up to full over the first few cells behind it.
 // A standalone 'worklet' function (rather than an inline arrow) since it's called from inside
-// SnakeBody's `picture` useDerivedValue - see Trap's GameBoard.tsx's partialTrailPath for the same
+// SnakePicture's `picture` useDerivedValue - see Trap's GameBoard.tsx's partialTrailPath for the same
 // precedent/reasoning in this codebase family. `total` is the reference the head-relative ramp
 // measures from - the body's own true arc length normally, but see `picture`'s own `referenceTotal`
 // for why a growing snake passes something else instead (a sample past it just reads as "beyond
@@ -461,7 +461,7 @@ function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline:
 // High enough that the width step between adjacent segments stays small enough to read as a
 // continuous taper rather than a stack of distinct-width sections - a first cut at 8/4 was visibly
 // segmented, especially near the tail's own (now quite long) taper zone. Each segment is one short
-// stroke per layer in the snake's recorded picture (see SnakeBody's `picture`), so they're cheap.
+// stroke per layer in the snake's recorded picture (see SnakePicture's `picture`), so they're cheap.
 // Until 2026-11-29 each was a component with three derived values per layer, about 350 mappers a
 // snake that all ran every frame, which held an LG Stylo 6's UI thread at 58 ms a frame and starved
 // the JS thread for seconds at a time (see CLAUDE.md, "Android performance on the LG Stylo 6").
@@ -578,11 +578,16 @@ const BELLY_ACCENT_OPACITY = 0.9
 // undulation/pulse visibly in sync with the same clock.
 function useContinuousPhase(): SharedValue<number> {
   const phase = useSharedValue(0)
-  useFrameCallback((frameInfo) => {
-    'worklet'
-    const dtSeconds = (frameInfo.timeSincePreviousFrame ?? 16.67) / 1000
-    phase.value += dtSeconds * WAVE_SPEED
-  })
+  // One callback for the board's life: useFrameCallback registers a changed one again, every step.
+  const advance = useCallback(
+    (frameInfo: FrameInfo) => {
+      'worklet'
+      const dtSeconds = (frameInfo.timeSincePreviousFrame ?? 16.67) / 1000
+      phase.set(phase.get() + dtSeconds * WAVE_SPEED)
+    },
+    [phase]
+  )
+  useFrameCallback(advance)
   return phase
 }
 
@@ -624,7 +629,7 @@ const TONGUE_WIDTH_RATIO = 0.05
 const TONGUE_COLOR = '#FF4D6D'
 // Occasional flick timing - randomized within a range (rather than a fixed period) so two snakes on
 // the same board don't flick in lockstep, and it reads as an idle tic rather than a metronome. A
-// one-off event like this gets its own per-snake JS-thread timer (see SnakeBody's own effect) rather
+// one-off event like this gets its own per-snake JS-thread timer (see useSnake's own effect) rather
 // than riding the shared, continuously-cycling `phase` clock the wave/pulse use.
 const TONGUE_FLICK_MIN_MS = 2200
 const TONGUE_FLICK_MAX_MS = 4200
@@ -636,7 +641,7 @@ const TONGUE_BACK_MS = 170
 // over the first HEAD_GROWTH_APPLES eaten, then holding there - the same "baby, then grown" beat
 // the body's own length-relative taper zones already give a fresh spawn (see bodyHalfWidthAt), just
 // tied to score/apples eaten instead of the snake's current length. Scales every head-relative
-// dimension uniformly (see SnakeBody's own headScale) rather than the body, which already reads
+// dimension uniformly (see useSnake's own headScale) rather than the body, which already reads
 // small on a short snake purely from its own taper.
 const HEAD_START_SCALE = 0.5
 const HEAD_GROWTH_APPLES = 6
@@ -692,7 +697,7 @@ function buildHeadAccentPath(cx: number, cy: number, angle: number, cellPx: numb
   return buildHeadPath(cx, cy, angle, cellPx * HEAD_ACCENT_SCALE_RATIO)
 }
 
-// A dead snake's eyes: an X centered at each eye position (see SnakeBody's own eyeCenters) instead
+// A dead snake's eyes: an X centered at each eye position (see drawSnake) instead
 // of the two solid circles drawn while alive. Both eyes drawn into one shared path - arms angled
 // +-45 degrees off `angle` (the head's own heading), following the same rotate-with-heading
 // convention every other head-relative decoration (accent, tongue) already uses, rather than a
@@ -719,7 +724,7 @@ function buildDeadEyesPath(leftX: number, leftY: number, rightX: number, rightY:
 }
 
 // The tongue: a line from the nose that extends and forks as `progress` goes 0->1 (flicked out) and
-// reverses coming back down to 0 - see SnakeBody's own per-snake flick timer. Two short strokes
+// reverses coming back down to 0 - see useSnake's own per-snake flick timer. Two short strokes
 // from a shared tip, rather than one stroke that splits, since SkPath has no native "fork"
 // primitive and this is simpler than one V-shaped polyline sharing a vertex.
 function buildTonguePath(cx: number, cy: number, angle: number, cellPx: number, progress: number): SkPath {
@@ -740,7 +745,7 @@ function buildTonguePath(cx: number, cy: number, angle: number, cellPx: number, 
   return path.detach()
 }
 
-// The death fade's tail-to-head sweep: `progress` (0->1, see SnakeBody's own deathProgress) is a
+// The death fade's tail-to-head sweep: `progress` (0->1, see useSnake's own deathProgress) is a
 // "wipe front" advancing from the tail (dist=0) to the head (dist=total). A point at `dist` is
 // still fully opaque while the front hasn't reached it yet, transitions through `bandPx` worth of
 // arc length as the front crosses it (a soft edge, rather than every segment popping off at once),
@@ -754,24 +759,24 @@ function fadeFactorForDist(dist: number, total: number, progress: number, bandPx
   return Math.min(1, Math.max(0, (dist - front) / bandPx))
 }
 
-// What a snake looks like apart from where it is: its colors, whether it's alive, its heading (the
-// head's fallback angle, see headingAngle) and the colors of any effect rings it's wearing. Changes
-// at most once a tick, so SnakeBody memoizes it and the picture's mapper is only rebuilt then.
+// What a snake looks like apart from where it is: its colors, whether it's alive and the colors of any
+// effect rings it's wearing. Nothing a step changes is in here: see useSnake.
 export interface SnakeLook {
   color: string
   fillColor: string
   accentColor: string
   alive: boolean
-  direction: Direction
   speedRingColor: string | null
   controlRingColor: string | null
   shieldRingColor: string | null
 }
 
 // Where a snake is this frame and what's animating on it - every shared value the picture reads.
+// `direction` is its heading, the head's fallback angle (see headingAngle).
 export interface SnakeMotion {
   prevBody: GridCell[]
   currBody: GridCell[]
+  direction: Direction
   progress: number
   wavePhase: number
   deathProgress: number
@@ -779,7 +784,7 @@ export interface SnakeMotion {
   tongueProgress: number
 }
 
-// The board's measurements every snake's drawing shares, fixed for the round.
+// The board's measurements, fixed for the round.
 export interface SnakeMetrics {
   cellPx: number
   cols: number
@@ -866,7 +871,7 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   // in the tertiary on top. It sits at exactly `dist = total`, the last point the tail-to-head
   // sweep reaches, so it fades out right as the rest of the body finishes disappearing.
   const head = centers[centers.length - 1]
-  const angle = headingAngle(prevBody, currBody, progress, look.direction, grid)
+  const angle = headingAngle(prevBody, currBody, progress, motion.direction, grid)
   const headCellPx = cellPx * motion.headScale
   const headOpacity = fadeFactorForDist(total, total, deathProgress, bandPx)
   paint.setStyle(PaintStyle.Fill)
@@ -919,106 +924,120 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   }
 }
 
-interface SnakeBodyProps {
-  snake: SnakeEntity
-  cellPx: number
-  phase: SharedValue<number>
-  tertiaryColor: string
-  // The theme's own surface color - the "background" half of the body's own container-tint blend
-  // (see bodyFillColor below), same role auto-paper's getColorRoles gives it everywhere else.
-  surfaceColor: string
-  // The engine's own tick counter and fixed tick duration - both needed purely to drive the glide
-  // below (see bodyProgress); nothing else in this component cares which tick it is.
-  tick: number
-  tickIntervalMs: number
-  // Needed only for unwrapDelta (see buildGlideBody/headingAngle/wrapEcho) to know how far past an
-  // edge a wrapEdges crossing's raw delta needs correcting back by - not used for anything else
-  // here, since every other measurement in this component is already purely pixel/cellPx-based.
-  grid: GridSize
+// The pixel offset of a second copy of the snake, or null (the ordinary case) when none is needed. A
+// glide across a wrapped edge (or through a gate) ends with the head just outside the board, where the
+// canvas cuts it off (see unwrapDelta): the same snake drawn again, shifted by the whole board it
+// overshot, slides in from the opposite edge, the classic "exits one edge, enters the other" look. Any
+// number of cells in one commit reads the same way.
+export function wrapEcho(prevBody: GridCell[], currBody: GridCell[], grid: GridSize, cellPx: number): { dx: number; dy: number } | null {
+  'worklet'
+  const glide = glidePath(prevBody, currBody, grid)
+  if (!glide) return null
+  const drawnHead = glide.path[glide.path.length - 1]
+  const newHead = currBody[currBody.length - 1]
+  if (drawnHead.x === newHead.x && drawnHead.y === newHead.y) return null
+  return { dx: (newHead.x - drawnHead.x) * cellPx, dy: (newHead.y - drawnHead.y) * cellPx }
 }
 
-function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, tickIntervalMs, grid }: SnakeBodyProps) {
-  const frequency = (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx)
-  // A dead snake's body no longer undulates - its amplitude stays exactly what a live snake's is
-  // (see wavePhase below, which freezes the PHASE instead) so the corpse holds its last-committed
-  // S-curve while it fades, rather than either still gently slithering in place (an unfrozen phase)
-  // or instantly snapping flat to the raw centerline (a zeroed amplitude - the bug this replaced:
-  // the body visibly lost its wave and went ramrod straight the instant the snake died).
-  const amplitude = WAVE_AMPLITUDE_RATIO * cellPx
-  const rampLength = WAVE_RAMP_CELLS * cellPx
-  const deathFadeBandPx = SNAKE_DEATH_FADE_BAND_CELLS * cellPx
-  // A small fixed per-snake phase offset (id-based, not random) so two snakes on the same board
-  // don't undulate in perfect lockstep - purely cosmetic variety, not called for by the plan but
-  // harmless and cheap since it's just an additive constant on the shared driver.
-  const phaseOffset = (snake.id - 1) * 1.3
+// How a snake's body was changed since it was last sent to the UI thread: how many cells came off its
+// tail, and which were added at its head (two numbers each). `after` is always `before` without its
+// first `dropped` cells and with `added` on the end, whatever the two are: a body that isn't the other
+// carried on (a new round's) drops it all and adds it all.
+export function bodyChange(before: readonly GridCell[], after: readonly GridCell[]): { dropped: number; added: number[] } {
+  const same = (a: GridCell, b: GridCell) => a.x === b.x && a.y === b.y
+  let dropped = 0
+  // Every kept cell is checked: a body can cross itself in a tunnel, so its tail's cell may be in it twice.
+  while (before.length - dropped > after.length || !before.every((cell, i) => i < dropped || same(cell, after[i - dropped]))) dropped++
+  const added: number[] = []
+  for (const { x, y } of after.slice(before.length - dropped)) added.push(x, y)
+  return { dropped, added }
+}
 
-  // The glide: prevBodySV/currBodySV bracket the body's last two tick positions, and bodyProgress
-  // animates 0->1 across exactly one tick's duration, linearly (matching the tick loop's own fixed
-  // cadence - see constants/snake.ts's "no speed ramp" comment). All three only ever move together,
-  // inside the effect below, keyed on `tick` rather than `snake.body` itself so a dead snake (whose
-  // body reference stops changing, but whose id keeps ticking alongside a still-alive rival) still
-  // settles cleanly rather than being left mid-glide.
-  const prevBodySV = useSharedValue<GridCell[]>(snake.body)
-  const currBodySV = useSharedValue<GridCell[]>(snake.body)
-  const bodyProgress = useSharedValue(1)
-  // Mirrors currBodySV.value one commit behind, as a plain ref rather than a second shared value
-  // - wrapEcho below needs this exact value at render time (see its own comment), and reading a
-  // SharedValue's `.value` synchronously during render is what trips Reanimated's own strict-mode
-  // "Reading from `value` during component render" advisory. A plain ref gets a related but purely
-  // static warning of its own (eslint-plugin-react-hooks' react-hooks/refs - see wrapEcho's own
-  // comment for why that one's suppressed rather than designed around): unlike the Reanimated
-  // advisory, which is a genuine runtime UI/JS-thread hazard with no safe opt-out, that rule's
-  // general "a ref can change between render attempts" concern doesn't apply to a ref that's only
-  // ever written post-commit, inside the tick effect below - kept in lockstep with currBodySV.value
-  // at both of that effect's assignment points.
-  const lastCommittedBodyRef = useRef(snake.body)
+// A snake's body as drawn: its last two commits, which the glide goes between, and its heading.
+interface SnakeBodies {
+  prev: GridCell[]
+  curr: GridCell[]
+  direction: Direction
+}
 
-  // The death fade: 0 while alive (or not yet started), animating to 1 once over
-  // snakeDeathFadeMs(bodyLength) the instant `alive` flips false - see fadeFactorForDist's own
-  // comment for how this drives every segment's tail-to-head opacity. deathAnimStartedRef guards
-  // against retriggering the animation on an unrelated re-render once it's already begun (mirrors
-  // GameOverFlash's own prevPhaseRef pattern, and Trap's identical per-entity death effect).
+// What a snake is drawn from, on the UI thread.
+interface SnakeValues {
+  bodies: SharedValue<SnakeBodies>
+  progress: SharedValue<number>
+  headScale: SharedValue<number>
+  tongue: SharedValue<number>
+  deathProgress: SharedValue<number>
+  // The wave's own phase input the instant the snake died, or null while it's alive.
+  deathPhase: SharedValue<number | null>
+}
+
+interface DrawnSnake {
+  values: SnakeValues
+  look: SnakeLook
+  phaseOffset: number
+}
+
+// A snake's drawing, moved on as the round is. Everything a step changes goes to the UI thread from
+// here, through shared values, so the board's Skia tree is only rendered again for something that isn't
+// a step (a box, an effect, a crash): see SnakeBoard. And nothing here reads a shared value back on the
+// JS thread, which waits for the UI thread to be done with its frame, most of 50 ms on an LG Stylo 6.
+function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColor }: { snake: SnakeEntity; tick: number; tickIntervalMs: number; phase: SharedValue<number>; accentColor: string; surfaceColor: string }): DrawnSnake {
+  const { body, direction, alive, score, color, effects } = snake
+
+  // The glide: `bodies` brackets the body's last two commits, and `progress` animates 0->1 across
+  // exactly one tick's duration, linearly (matching the tick loop's own fixed cadence - see
+  // constants/snake.ts's "no speed ramp" comment). They only ever move together, in the effect below.
+  const bodies = useSharedValue<SnakeBodies>({ prev: body, curr: body, direction })
+  const progress = useSharedValue(1)
+  // The death fade: 0 while alive, animating to 1 once over snakeDeathFadeMs(bodyLength) the instant
+  // `alive` flips false - see fadeFactorForDist's own comment for how this drives every segment's
+  // tail-to-head opacity.
   const deathProgress = useSharedValue(0)
-  const deathAnimStartedRef = useRef(false)
-  // The wave's own raw phase input, snapshotted the instant this snake dies - see wavePhase below
-  // (inside `picture`), which reads this instead of the live, still-advancing `phase` shared value
-  // once dead. Freezing the PHASE (not the amplitude - see `amplitude`'s own comment above) is what
-  // lets a corpse hold its last-committed S-curve.
-  const deathPhaseSV = useSharedValue(0)
+  const deathPhase = useSharedValue<number | null>(null)
 
+  // Guards against starting the fade again on an unrelated re-render once it's already begun.
+  const fadingRef = useRef(false)
   useEffect(() => {
-    if (snake.alive || deathAnimStartedRef.current) return
-    deathAnimStartedRef.current = true
-    deathPhaseSV.value = phase.value
-    deathProgress.value = withTiming(1, { duration: snakeDeathFadeMs(snake.body.length), easing: Easing.linear })
-  }, [snake.alive, snake.body.length, deathProgress, phase, deathPhaseSV])
+    if (alive || fadingRef.current) return
+    fadingRef.current = true
+    // Read on the UI thread, where the phase is.
+    deathPhase.modify(() => {
+      'worklet'
+      return phase.value
+    })
+    deathProgress.value = withTiming(1, { duration: snakeDeathFadeMs(body.length), easing: Easing.linear })
+  }, [alive, body.length, deathProgress, phase, deathPhase])
 
-  // The tick this snake's glide last started on: a slow phone's JS thread can commit several ticks
-  // at once, and those cells glide over as many tick intervals, not one, so the snake keeps its
-  // pace instead of darting ahead and waiting.
-  const lastGlideTickRef = useRef(tick)
-
+  // What was last sent to the UI thread, read and written only in the effect below.
+  const sentRef = useRef({ body, tick, direction })
   useEffect(() => {
-    const ticks = Math.max(1, Math.min(tick - lastGlideTickRef.current, MAX_GLIDE_STEPS))
-    lastGlideTickRef.current = tick
+    const sent = sentRef.current
+    sentRef.current = { body, tick, direction }
+    const { dropped, added } = bodyChange(sent.body, body)
+    const moved = (current: GridCell[]): GridCell[] => {
+      'worklet'
+      const next = current.slice(dropped)
+      for (let i = 0; i < added.length; i += 2) next.push({ x: added[i], y: added[i + 1] })
+      return next
+    }
     if (tick === 0) {
-      // A fresh round (retry) reuses this same snake id/component instance rather than remounting
-      // it - without this branch, the very next real tick would try to glide clear across the
-      // board from wherever last round's body ended up to the new spawn point.
-      prevBodySV.value = snake.body
-      currBodySV.value = snake.body
-      lastCommittedBodyRef.current = snake.body
-      bodyProgress.value = 1
-      // deathProgress is a stable Reanimated SharedValue ref (like bodyProgress above), not
-      // reactive state - same false-positive category TouchInputLayer.tsx's own SharedValue
-      // mutations already disable react-hooks/refs for. Resetting it here on retry is what lets a
-      // reused snake id/component instance fade again on its next death, instead of staying stuck
-      // at progress=1 from the previous round.
-      // eslint-disable-next-line react-hooks/immutability -- SharedValue.value mutation, not reactive state; see comment above
+      // First paint, or a fresh round (retry), which reuses this same snake id/component instance
+      // rather than remounting it - without this branch, the very next real tick would try to glide
+      // clear across the board from wherever last round's body ended up to the new spawn point.
+      bodies.modify(({ curr }) => {
+        'worklet'
+        const next = moved(curr)
+        return { prev: next, curr: next, direction }
+      })
+      // These are stable Reanimated SharedValue refs, not reactive state. Resetting the fade here on
+      // retry is what lets a reused snake id/component instance fade again on its next death, instead
+      // of staying stuck at 1 from the previous round.
+      /* eslint-disable react-hooks/immutability */
+      progress.value = 1
       deathProgress.value = 0
-      // eslint-disable-next-line react-hooks/immutability -- SharedValue.value mutation, not reactive state; see comment above
-      deathPhaseSV.value = 0
-      deathAnimStartedRef.current = false
+      deathPhase.value = null
+      /* eslint-enable react-hooks/immutability */
+      fadingRef.current = false
       return
     }
     // A dead snake's body is the exact same array every subsequent tick (tickSnake passes it
@@ -1026,95 +1045,50 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
     // so without this check a dead snake would restart a pointless (and, worse, wrong - see
     // buildGlideBody's tail-retraction branch, which assumes any non-growing change is a real move)
     // glide every tick for the rest of the round.
-    if (snake.body === currBodySV.value) return
-    prevBodySV.value = currBodySV.value
-    currBodySV.value = snake.body
-    lastCommittedBodyRef.current = snake.body
-    bodyProgress.value = 0
-    bodyProgress.value = withTiming(1, { duration: tickIntervalMs * ticks, easing: Easing.linear })
-  }, [tick, tickIntervalMs, snake.body, prevBodySV, currBodySV, bodyProgress, deathProgress, deathPhaseSV])
+    if (body === sent.body) {
+      if (direction === sent.direction) return
+      bodies.modify(({ prev, curr }) => {
+        'worklet'
+        return { prev, curr, direction }
+      })
+      return
+    }
+    bodies.modify(({ curr }) => {
+      'worklet'
+      return { prev: curr, curr: moved(curr), direction }
+    })
+    // A slow phone's JS thread can commit several ticks at once, and those cells glide over as many
+    // tick intervals, not one, so the snake keeps its pace instead of darting ahead and waiting.
+    const ticks = Math.max(1, Math.min(tick - sent.tick, MAX_GLIDE_STEPS))
 
-  // Non-null for exactly the one render where a new, just-arrived `snake.body` is a wrapEdges
-  // crossing (the same comparison buildGlideBody's own unwrapDelta makes internally, done here in
-  // plain JS instead) - the pixel offset an extra, fully-duplicate copy of this snake needs so it
-  // reads as sliding in from the OPPOSITE edge while the primary copy (now legitimately drawn
-  // slightly outside the canvas for that tick's glide - see unwrapDelta) slides off this one, the
-  // classic Asteroids/Pac-Man wraparound look instead of the old snap. A plain computed value
-  // rather than state-in-an-effect (which a first cut at this used, and which
-  // react-hooks/set-state-in-effect rightly flagged): SnakeBody only ever re-renders when `snake`
-  // itself changes (once per tick, from Redux), and lastCommittedBodyRef.current at render time
-  // still holds whatever the PREVIOUS tick's effect committed - the tick effect above hasn't run
-  // yet for THIS render - so comparing the two here already reads exactly "this tick's move," with
-  // no need to stash it in state first. Reads that plain ref rather than currBodySV.value itself -
-  // Reanimated's own strict-mode logger flags any `.value` read made synchronously during render,
-  // and this computation runs directly in the render body (not inside a worklet or
-  // useDerivedValue), so it would otherwise qualify even though the value read is identical either
-  // way. Naturally null again on the very next render once the head is no longer jumping (the
-  // ordinary case), so the echo is OMITTED from the tree entirely (not just hidden) outside the one
-  // tick it's actually needed for.
-  const wrapEcho = ((): { dx: number; dy: number } | null => {
-    // lastCommittedBodyRef is only ever written post-commit, inside the tick effect above - every
-    // render attempt for a given commit observes the same stable value, so the "a ref can change
-    // between render attempts" hazard react-hooks/refs otherwise guards against doesn't apply here
-    // (see the ref's own declaration comment for why it exists instead of reading currBodySV.value
-    // directly).
-    // eslint-disable-next-line react-hooks/refs -- ref is only mutated post-commit, safe to read here; see comment above
-    if (tick === 0 || snake.body === lastCommittedBodyRef.current) return null
-    // The glide's path (see glidePath) ends on the head unwrapped, just outside the board after a
-    // wrapEdges crossing; the echo is shifted by the whole board it overshot, so it slides in from
-    // the opposite edge. Any number of cells in one commit, wrapped or not, reads the same way.
-    // eslint-disable-next-line react-hooks/refs -- ref is only mutated post-commit, safe to read here; see comment above
-    const glide = glidePath(lastCommittedBodyRef.current, snake.body, grid)
-    if (!glide) return null
-    const drawnHead = glide.path[glide.path.length - 1]
-    const newHead = snake.body[snake.body.length - 1]
-    if (drawnHead.x === newHead.x && drawnHead.y === newHead.y) return null
-    return { dx: (newHead.x - drawnHead.x) * cellPx, dy: (newHead.y - drawnHead.y) * cellPx }
-  })()
-
-  // Ties the wave's own temporal speed to the snake's actual forward pace rather than the fixed,
-  // independent WAVE_SPEED constant useContinuousPhase's driver runs at (that constant is tuned for
-  // the food dot's own slow ambient pulse instead - see FoodDot). Scaled so the pattern completes
-  // exactly one cycle for every WAVE_WAVELENGTH_CELLS the snake travels - i.e. the same pace the
-  // snake is visibly advancing at, not drifting slower/faster underneath it. Multiplying the shared
-  // driver rather than replacing it keeps both perfectly correlated off the one clock, no separate
-  // timer to desync.
-  const forwardCellsPerSecond = 1000 / tickIntervalMs
-  const bodyWaveSpeed = (2 * Math.PI * forwardCellsPerSecond) / WAVE_WAVELENGTH_CELLS
-  const wavePhaseScale = bodyWaveSpeed / WAVE_SPEED
+    progress.value = 0
+    progress.value = withTiming(1, { duration: tickIntervalMs * ticks, easing: Easing.linear })
+  }, [tick, tickIntervalMs, body, direction, bodies, progress, deathProgress, deathPhase])
 
   // The head's own size - starts at HEAD_START_SCALE and animates up to full size (1) over the
   // first HEAD_GROWTH_APPLES points scored, then holds - see headScaleForScore's own comment. A
   // slight overshoot easing (Easing.back) on the way up reads as a little satisfied "growth pop"
   // each time it bumps up a notch, rather than a flat linear resize.
-  const headScale = useSharedValue(headScaleForScore(snake.score))
+  const headScale = useSharedValue(headScaleForScore(score))
   useEffect(() => {
-    headScale.value = withTiming(headScaleForScore(snake.score), { duration: HEAD_GROWTH_ANIM_MS, easing: Easing.out(Easing.back(1.5)) })
-  }, [snake.score, headScale])
-
-  // The body's own fill: auto-paper's standard "container" tint (mostly the theme's own surface
-  // color, with just a hint of the snake's hue mixed in - see getColorRoles, the same helper the
-  // rest of this app's own tonal-container UI already uses) rather than the snake's full color.
-  // Drawn over a slightly wider full-color outline (see BodyPiece) so the vivid color reads as an
-  // accent ring around a soft body rather than covering it entirely - the same vivid/muted split
-  // the head/body pairing uses.
-  const bodyFillColor = useMemo(() => getColorRoles(snake.color, surfaceColor).container, [snake.color, surfaceColor])
+    headScale.value = withTiming(headScaleForScore(score), { duration: HEAD_GROWTH_ANIM_MS, easing: Easing.out(Easing.back(1.5)) })
+  }, [score, headScale])
 
   // The occasional tongue flick - a per-snake JS-thread timer (not the shared, continuously-cycling
   // `phase` driver every other animation on this board rides) since it's a one-off event with its
   // own randomized cadence rather than a continuous cycle. Stops rescheduling the moment the snake
   // dies (a dead snake never flicks again - the cleanup below also cancels any flick already queued
   // up for the instant this snake's `alive` flips).
-  const tongueProgress = useSharedValue(0)
+  const tongue = useSharedValue(0)
   useEffect(() => {
-    if (!snake.alive) return undefined
+    if (!alive) return undefined
     let cancelled = false
     let timeoutId: ReturnType<typeof setTimeout>
     const scheduleFlick = () => {
       const delay = TONGUE_FLICK_MIN_MS + Math.random() * (TONGUE_FLICK_MAX_MS - TONGUE_FLICK_MIN_MS)
       timeoutId = setTimeout(() => {
         if (cancelled) return
-        tongueProgress.value = withSequence(withTiming(1, { duration: TONGUE_OUT_MS, easing: Easing.out(Easing.quad) }), withTiming(1, { duration: TONGUE_HOLD_MS }), withTiming(0, { duration: TONGUE_BACK_MS, easing: Easing.in(Easing.quad) }))
+        tongue.value = withSequence(withTiming(1, { duration: TONGUE_OUT_MS, easing: Easing.out(Easing.quad) }), withTiming(1, { duration: TONGUE_HOLD_MS }), withTiming(0, { duration: TONGUE_BACK_MS, easing: Easing.in(Easing.quad) }))
         scheduleFlick()
       }, delay)
     }
@@ -1123,66 +1097,79 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
       cancelled = true
       clearTimeout(timeoutId)
     }
-  }, [snake.alive, tongueProgress])
+  }, [alive, tongue])
+
+  // The body's own fill: auto-paper's standard "container" tint (mostly the theme's own surface
+  // color, with just a hint of the snake's hue mixed in - see getColorRoles, the same helper the
+  // rest of this app's own tonal-container UI already uses) rather than the snake's full color.
+  // Drawn over a slightly wider full-color outline (see BodyPiece) so the vivid color reads as an
+  // accent ring around a soft body rather than covering it entirely - the same vivid/muted split
+  // the head/body pairing uses.
+  const fillColor = useMemo(() => getColorRoles(color, surfaceColor).container, [color, surfaceColor])
 
   // Head-effect tell rings - up to three independent, concentric stroked circles (one per
-  // PlayerEffects axis: speed/control/shield), read off `snake.effects` at render time: effects
-  // only ever change once per whole tick, never mid-frame. Colored per the specific type driving
-  // each axis (see SNAKE_POWERUP_EFFECT_COLORS' own comment on why Sidewind and Frenzy - same 2x
-  // multiplier, opposite "who benefits" framing - need visually distinct colors, not just one
-  // generic "boosted" ring) so a player can tell "I did this to myself" from "my opponent did this
-  // to me" at a glance, same as the held-item HUD badge does once collected.
-  const speedRingColor = snake.effects.speed ? SNAKE_POWERUP_EFFECT_COLORS[snake.effects.speed.type] : null
-  const controlRingColor = snake.effects.control ? SNAKE_POWERUP_EFFECT_COLORS[snake.effects.control.type] : null
-  const shieldRingColor = snake.effects.shield ? SNAKE_POWERUP_EFFECT_COLORS.scales : null
+  // PlayerEffects axis: speed/control/shield). Colored per the specific type driving each axis (see
+  // SNAKE_POWERUP_EFFECT_COLORS' own comment on why Sidewind and Frenzy - same 2x multiplier, opposite
+  // "who benefits" framing - need visually distinct colors, not just one generic "boosted" ring) so a
+  // player can tell "I did this to myself" from "my opponent did this to me" at a glance, same as the
+  // held-item HUD badge does once collected.
+  const speedRingColor = effects.speed ? SNAKE_POWERUP_EFFECT_COLORS[effects.speed.type] : null
+  const controlRingColor = effects.control ? SNAKE_POWERUP_EFFECT_COLORS[effects.control.type] : null
+  const shieldRingColor = effects.shield ? SNAKE_POWERUP_EFFECT_COLORS.scales : null
 
-  // Plain values only, memoized, so the picture's mapper below is only rebuilt when one of them
-  // really changes (its closure is compared value by value), not on every tick's render.
-  const look = useMemo<SnakeLook>(() => ({ color: snake.color, fillColor: bodyFillColor, accentColor: tertiaryColor, alive: snake.alive, direction: snake.direction, speedRingColor, controlRingColor, shieldRingColor }), [snake.color, bodyFillColor, tertiaryColor, snake.alive, snake.direction, speedRingColor, controlRingColor, shieldRingColor])
-  const metrics = useMemo<SnakeMetrics>(() => ({ cellPx, cols: grid.cols, rows: grid.rows, frequency, amplitude, rampLength, bandPx: deathFadeBandPx }), [cellPx, grid.cols, grid.rows, frequency, amplitude, rampLength, deathFadeBandPx])
-  const alive = snake.alive
-  // Wide enough to keep what a wrapEdges glide draws just past an edge (see wrapEcho below): a
-  // picture recorded without bounds starts at (0, 0) and would cull it.
-  const boardWidth = grid.cols * cellPx
-  const boardHeight = grid.rows * cellPx
+  // A small fixed per-snake phase offset (id-based, not random) so two snakes on the same board
+  // don't undulate in perfect lockstep - purely cosmetic variety, not called for by the plan but
+  // harmless and cheap since it's just an additive constant on the shared driver.
+  const phaseOffset = (snake.id - 1) * 1.3
+  return useMemo(
+    () => ({
+      values: { bodies, progress, headScale, tongue, deathProgress, deathPhase },
+      look: { color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor },
+      phaseOffset
+    }),
+    [bodies, progress, headScale, tongue, deathProgress, deathPhase, color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor, phaseOffset]
+  )
+}
 
-  // Everything this snake draws, recorded every frame into one picture from one pass over its
-  // shared values (see drawSnake). Alive: the wave rides the live, still-advancing `phase`. Dead:
-  // it holds at deathPhaseSV's own snapshot instead - otherwise the phase (which keeps advancing
-  // for the whole board regardless of any one snake's state) would keep sliding the sine
-  // underneath a corpse's now-static centers, reading as it gently slithering in place.
+// Everything a snake draws, recorded every frame into one picture from one pass over its shared values
+// (see drawSnake). `phase` is the board's wave clock and `wavePhaseScale` ties the wave's own speed to
+// the snakes' pace (see SnakeBoard).
+function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnSnake; phase: SharedValue<number>; wavePhaseScale: number; metrics: SnakeMetrics }) {
+  const { look, phaseOffset } = snake
+  const { bodies, progress, headScale, tongue, deathProgress, deathPhase } = snake.values
+  const boardWidth = metrics.cols * metrics.cellPx
+  const boardHeight = metrics.rows * metrics.cellPx
+
+  // Alive: the wave rides the live, still-advancing `phase`. Dead: it holds at deathPhase's own
+  // snapshot instead - otherwise the phase (which keeps advancing for the whole board regardless of any
+  // one snake's state) would keep sliding the sine underneath a corpse's now-static centers, reading as
+  // it gently slithering in place. Freezing the PHASE, not the amplitude, is what lets a corpse hold its
+  // last-committed S-curve while it fades (a zeroed amplitude snapped it ramrod straight).
   const picture = useDerivedValue(() => {
+    const { prev, curr, direction } = bodies.value
     const motion: SnakeMotion = {
-      prevBody: prevBodySV.value,
-      currBody: currBodySV.value,
-      progress: bodyProgress.value,
-      wavePhase: (alive ? phase.value : deathPhaseSV.value) * wavePhaseScale + phaseOffset,
+      prevBody: prev,
+      currBody: curr,
+      direction,
+      progress: progress.value,
+      wavePhase: (deathPhase.value ?? phase.value) * wavePhaseScale + phaseOffset,
       deathProgress: deathProgress.value,
       headScale: headScale.value,
-      tongueProgress: tongueProgress.value
+      tongueProgress: tongue.value
     }
-    return createPicture((canvas) => drawSnake(canvas, look, motion, metrics), Skia.XYWHRect(-boardWidth, -boardHeight, boardWidth * 3, boardHeight * 3))
+    // Wide enough to keep what a glide draws just past an edge (see wrapEcho): a picture recorded
+    // without bounds starts at (0, 0) and would cull it.
+    const bounds = Skia.XYWHRect(-boardWidth, -boardHeight, boardWidth * 3, boardHeight * 3)
+    const drawn = createPicture((canvas) => drawSnake(canvas, look, motion, metrics), bounds)
+    const echo = wrapEcho(prev, curr, metrics, metrics.cellPx)
+    if (!echo) return drawn
+    return createPicture((canvas) => {
+      canvas.drawPicture(drawn)
+      canvas.translate(echo.dx, echo.dy)
+      canvas.drawPicture(drawn)
+    }, bounds)
   })
-
-  // wrapEcho (see its own declaration above) is only ever non-null for the single tick a wrapEdges
-  // crossing is animating through - buildGlideBody's own unwrapDelta already lets the primary copy
-  // glide legitimately just outside [0, grid.cols/rows) instead of snapping, so the canvas (sized to
-  // exactly grid.cols*cellPx by grid.rows*cellPx - see PlayScreen.tsx's designWidth/designHeight)
-  // already clips that overhang into a natural "sliding off the edge" look on its own. This second,
-  // translated copy is what completes the illusion: shifted by one whole grid dimension, it's the
-  // same snake re-drawn on the OPPOSITE side, so the same overhanging bit that got clipped off the
-  // primary copy is exactly what's now poking INTO the canvas here - the classic wraparound-screen
-  // "exits one edge, enters the other" look, not the old instant snap. Every other, non-wrapping
-  // tick this stays unmounted entirely (not just hidden), so there's no ongoing cost to it.
-  if (!wrapEcho) return <Picture picture={picture} />
-  return (
-    <>
-      <Picture picture={picture} />
-      <Group transform={[{ translateX: wrapEcho.dx }, { translateY: wrapEcho.dy }]}>
-        <Picture picture={picture} />
-      </Group>
-    </>
-  )
+  return <Picture picture={picture} />
 }
 
 // Step 8 - food: a single pulsing dot, styled after Trap's GameBoard.tsx's PowerupGlyph
@@ -1192,23 +1179,24 @@ function SnakeBody({ snake, cellPx, phase, tertiaryColor, surfaceColor, tick, ti
 // undulation (rather than a second withRepeat loop) so the radius is a literal sine of that shared
 // clock, per the plan's "sine pulse" wording, and so the whole board animates off one driver.
 interface FoodDotProps {
-  food: GridCell
+  // Where it is, in px: a shared value, so eating it renders nothing on the board again.
+  at: SharedValue<{ x: number; y: number }>
   cellPx: number
   phase: SharedValue<number>
   color: string
 }
 
-function FoodDot({ food, cellPx, phase, color }: FoodDotProps) {
-  const center = cellCenter(food, cellPx)
+function FoodDot({ at, cellPx, phase, color }: FoodDotProps) {
   const baseRadius = cellPx * 0.32
+  const transform = useDerivedValue(() => [{ translateX: at.value.x }, { translateY: at.value.y }])
   const radius = useDerivedValue(() => baseRadius * (1 + 0.22 * Math.sin(phase.value * 1.6)))
   const strokeOpacity = useDerivedValue(() => 0.6 + 0.4 * (0.5 + 0.5 * Math.sin(phase.value * 1.6)))
 
   return (
-    <>
-      <Circle cx={center.x} cy={center.y} r={radius} color={color} />
-      <Circle cx={center.x} cy={center.y} r={radius} style='stroke' strokeWidth={1.5} color='#FFFFFF' opacity={strokeOpacity} />
-    </>
+    <Group transform={transform}>
+      <Circle cx={0} cy={0} r={radius} color={color} />
+      <Circle cx={0} cy={0} r={radius} style='stroke' strokeWidth={1.5} color='#FFFFFF' opacity={strokeOpacity} />
+    </Group>
   )
 }
 
@@ -1230,29 +1218,17 @@ function FoodDot({ food, cellPx, phase, color }: FoodDotProps) {
 // instead of reading straight off `phase`: the boundary marker is only meaningful once a round is
 // actually live, and it visually clutters the countdown's own player-zone overlay
 // (OnboardingOverlay.tsx).
-function Walls({ snakes, grid, cellPx, wrapEdges, onboarding }: { snakes: SnakeEntity[]; grid: GridSize; cellPx: number; wrapEdges: boolean; onboarding: boolean }) {
-  // Follows the shared orientation reading rather than a fixed layout (frozen only while Lock
-  // Orientation is on, app-wide, by the shell's OrientationBridge, same as TouchInputLayer's
-  // zones, so the two can't disagree): unlike Trap's board (always fixed 'faceToFace', see
-  // that app's own PlayScreen comment on why), Snake's genuinely supports side-by-side too and
-  // already re-renders this subtree live on every tilt sample via TouchInputLayer's own identical
-  // subscription (see that file's own header comment), so reading it here again doesn't introduce
-  // any new re-render cost this board wasn't already paying.
-  const { orientationMode, p1OnRight } = useSeatSplit()
-  if (wrapEdges || onboarding) return null
+function Walls({ color1, color2, grid, cellPx, split, hidden }: { color1: string; color2: string | null; grid: GridSize; cellPx: number; split: SeatSplit; hidden: boolean }) {
+  if (hidden) return null
 
-  const snake1 = snakes.find((s) => s.id === 1)
-  const snake2 = snakes.find((s) => s.id === 2)
-  if (!snake1) return null
-
-  if (!snake2) {
-    return <Rect x={0} y={0} width={grid.cols * cellPx} height={grid.rows * cellPx} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snake1.color} />
+  if (color2 === null) {
+    return <Rect x={0} y={0} width={grid.cols * cellPx} height={grid.rows * cellPx} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color1} />
   }
 
   return (
     <>
-      <Path path={splitWallPath(grid, cellPx, orientationMode, p1OnRight, 1)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snake1.color} />
-      <Path path={splitWallPath(grid, cellPx, orientationMode, p1OnRight, 2)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snake2.color} />
+      <Path path={splitWallPath(grid, cellPx, split.orientationMode, split.p1OnRight, 1)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color1} />
+      <Path path={splitWallPath(grid, cellPx, split.orientationMode, split.p1OnRight, 2)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color2} />
     </>
   )
 }
@@ -1346,7 +1322,7 @@ function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; ce
 // The board's own accent color for food - theme primary/secondary are now live P1/P2 seat colors
 // (see the shell's loadout and seat colors), so food reads through tertiary instead: the same
 // third color, maximally distinct from both seats', that every snake's own centerline accent below
-// already uses (see SnakeBody) - a neutral role, not either player's own. Obstacles/tunnels are the
+// already uses (see drawSnake) - a neutral role, not either player's own. Obstacles/tunnels are the
 // pack's arena gray (boardStructureColor, the same as every game's; they were the theme's outline,
 // which is tinted toward player 1's color) - distinguished from each other by shape, not color.
 // Boxes are the theme's text color (white on the dark board, near-black on the light one): no seat,
@@ -1356,24 +1332,71 @@ function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; ce
 // out), at the size of Snake's own boxes (they were rings in secondaryContainer, a shade of player 2's
 // color).
 // First-pass color choices - verify visually against the app's actual light/dark palettes.
-export function SnakeBoard({ snakes, food, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tick, tickIntervalMs, wrapEdges, onboarding }: SnakeBoardProps) {
+function useBoard({ food, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tickIntervalMs, wrapEdges, onboarding }: SnakeBoardProps, wave: SharedValue<number>, snake1: DrawnSnake, snake2: DrawnSnake | null) {
   const { colors } = useAutoPaperTheme()
-  const phaseDriver = useContinuousPhase()
+  const { tertiary, onSurface } = colors
   const structureColor = boardStructureColor(colors)
   const gateColors = useGateColors()
+  // The window's shape (or a computer), as TouchInputLayer's zones split it, so the two can't disagree.
+  const { orientationMode, p1OnRight } = useSeatSplit()
 
-  return (
-    <Canvas style={StyleSheet.absoluteFill}>
-      <Walls snakes={snakes} grid={grid} cellPx={cellPx} wrapEdges={wrapEdges} onboarding={onboarding} />
-      <Obstacles obstacles={obstacles} cellPx={cellPx} color={structureColor} />
-      <Tunnels tunnels={tunnels} cellPx={cellPx} color={structureColor} />
-      <Gates portals={portals} cellPx={cellPx} colors={gateColors} radius={cellPx * SNAKE_POWERUP_PICKUP_RADIUS_RATIO} />
-      <FoodDot food={food} cellPx={cellPx} phase={phaseDriver} color={colors.tertiary} />
-      <Pickups pickups={pickups} cellPx={cellPx} color={colors.onSurface} />
-      {snakes.map((snake) => (
-        <SnakeBody key={snake.id} snake={snake} cellPx={cellPx} phase={phaseDriver} tertiaryColor={colors.tertiary} surfaceColor={colors.surface} tick={tick} tickIntervalMs={tickIntervalMs} grid={grid} />
-      ))}
-      <GameOverFlash phase={phase} grid={grid} cellPx={cellPx} />
-    </Canvas>
-  )
+  const { x: foodX, y: foodY } = cellCenter(food, cellPx)
+  const foodAt = useSharedValue({ x: foodX, y: foodY })
+  useEffect(() => {
+    foodAt.value = { x: foodX, y: foodY }
+  }, [foodAt, foodX, foodY])
+
+  // Ties the wave's own temporal speed to the snakes' actual forward pace rather than the fixed,
+  // independent WAVE_SPEED constant useContinuousPhase's driver runs at (that constant is tuned for
+  // the food dot's own slow ambient pulse instead - see FoodDot). Scaled so the pattern completes
+  // exactly one cycle for every WAVE_WAVELENGTH_CELLS a snake travels - i.e. the same pace it's
+  // visibly advancing at, not drifting slower/faster underneath it. Multiplying the shared
+  // driver rather than replacing it keeps both perfectly correlated off the one clock, no separate
+  // timer to desync.
+  const forwardCellsPerSecond = 1000 / tickIntervalMs
+  const bodyWaveSpeed = (2 * Math.PI * forwardCellsPerSecond) / WAVE_WAVELENGTH_CELLS
+  const wavePhaseScale = bodyWaveSpeed / WAVE_SPEED
+
+  // The board's Skia tree, rendered again only when something other than a step changes: a step moves
+  // the snakes and the food through shared values (useSnake, foodAt). Rendering it re-records every
+  // piece of it, reading every animated value on it back from the UI thread, which a round's steps
+  // can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a
+  // step changes belongs in this list.
+  return useMemo(() => {
+    const metrics: SnakeMetrics = { cellPx, cols: grid.cols, rows: grid.rows, frequency: (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx), amplitude: WAVE_AMPLITUDE_RATIO * cellPx, rampLength: WAVE_RAMP_CELLS * cellPx, bandPx: SNAKE_DEATH_FADE_BAND_CELLS * cellPx }
+    return (
+      <Canvas style={StyleSheet.absoluteFill}>
+        <Walls color1={snake1.look.color} color2={snake2?.look.color ?? null} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} hidden={wrapEdges || onboarding} />
+        <Obstacles obstacles={obstacles} cellPx={cellPx} color={structureColor} />
+        <Tunnels tunnels={tunnels} cellPx={cellPx} color={structureColor} />
+        <Gates portals={portals} cellPx={cellPx} colors={gateColors} radius={cellPx * SNAKE_POWERUP_PICKUP_RADIUS_RATIO} />
+        <FoodDot at={foodAt} cellPx={cellPx} phase={wave} color={tertiary} />
+        <Pickups pickups={pickups} cellPx={cellPx} color={onSurface} />
+        <SnakePicture snake={snake1} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />
+        {snake2 && <SnakePicture snake={snake2} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />}
+        <GameOverFlash phase={phase} grid={grid} cellPx={cellPx} />
+      </Canvas>
+    )
+  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, tertiary, onSurface, foodAt, wave, wavePhaseScale, snake1, snake2, phase])
+}
+
+function SoloBoard(props: SnakeBoardProps) {
+  const { colors } = useAutoPaperTheme()
+  const wave = useContinuousPhase()
+  const round = { tick: props.tick, tickIntervalMs: props.tickIntervalMs, phase: wave, accentColor: colors.tertiary, surfaceColor: colors.surface }
+  return useBoard(props, wave, useSnake({ snake: props.snakes[0], ...round }), null)
+}
+
+function DuelBoard(props: SnakeBoardProps) {
+  const { colors } = useAutoPaperTheme()
+  const wave = useContinuousPhase()
+  const round = { tick: props.tick, tickIntervalMs: props.tickIntervalMs, phase: wave, accentColor: colors.tertiary, surfaceColor: colors.surface }
+  const snake1 = useSnake({ snake: props.snakes[0], ...round })
+  const snake2 = useSnake({ snake: props.snakes[1], ...round })
+  return useBoard(props, wave, snake1, snake2)
+}
+
+// One snake (Solo) or two, the same for a whole game.
+export function SnakeBoard(props: SnakeBoardProps) {
+  return props.snakes.length === 1 ? <SoloBoard {...props} /> : <DuelBoard {...props} />
 }

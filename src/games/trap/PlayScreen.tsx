@@ -9,7 +9,7 @@ import { TRAIL_SPEED_RATE } from '@/games/trap/constants/game'
 import { useGameState } from '@/games/trap/hooks/useGameState'
 import { DEFAULT_SETTINGS } from '@/games/trap/redux/settingsSlice'
 import { trapStats } from '@/games/trap/stats'
-import type { Direction, Player, RoundSettings, Settings } from '@/games/trap/types'
+import type { Direction, Player, PowerupType, RoundSettings, Settings } from '@/games/trap/types'
 import { deathAnimationDurationMs } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
@@ -60,7 +60,12 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   const direction2 = state.players[2].direction
   const currentDirections = useMemo<Record<Player, Direction>>(() => ({ 1: direction1, 2: direction2 }), [direction1, direction2])
 
-  // The board reacts to the round's end at once - each crashed player's own PlayerTrail (see
+  // The same for PowerupHud.
+  const held1 = state.players[1].heldPowerup
+  const held2 = state.players[2].heldPowerup
+  const held = useMemo<Record<Player, PowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
+
+  // The board reacts to the round's end at once - each crashed player's own Rider (see
   // GameBoard.tsx) starts its explosion-then-wipe death sequence the instant its `alive` flips false -
   // and the result card waits for the slower of those sequences (both, on a draw), so it never covers
   // a still-wiping trail. Read once, when the round ends: a dead player's trail never changes again
@@ -91,7 +96,7 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
       powerup's badge is UI chrome, not part of the rendered world, and needs to stay a legible,
       comfortably-tappable fixed size (see PowerupHud's own 12px corner insets) regardless of
       whatever size the board itself is currently scaled to. */}
-      {state.phase === 'playing' && settings.enabledPowerups.length > 0 && <PowerupHud players={state.players} orientationMode={orientationMode} p1OnRight={p1OnRight} atComputer={flow.atComputer} insets={safeAreaInsetsPx} />}
+      {state.phase === 'playing' && settings.enabledPowerups.length > 0 && <PowerupHud held={held} orientationMode={orientationMode} p1OnRight={p1OnRight} atComputer={flow.atComputer} insets={safeAreaInsetsPx} />}
 
       {/* Every floating dialog, and the back and settings chips, live in MatchOverlays, the board's
       sibling, so their live rotation tracking can never re-render the board/touch subtree above (see

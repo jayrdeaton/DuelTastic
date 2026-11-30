@@ -82,21 +82,6 @@ export function leadingRuns(cells: readonly { x: number; y: number }[], x: numbe
   return runs
 }
 
-// leadingRuns as a path, for a board's useDerivedValue. One path, so a see-through trail (Turf's,
-// Tag's tail) is the same strength all along: drawn as two pieces, a settled part and a line on to
-// the head, it doubled where they overlapped, a brighter patch just behind the head.
-export function leadingTrailPath(cells: readonly { x: number; y: number }[], x: number, y: number, cellPx: number): SkPath {
-  'worklet'
-  const path = Skia.PathBuilder.Make()
-  for (const run of leadingRuns(cells, x, y, cellPx)) {
-    run.forEach((point, i) => {
-      if (i === 0) path.moveTo(point.x, point.y)
-      else path.lineTo(point.x, point.y)
-    })
-  }
-  return path.detach()
-}
-
 // The last `length` px of leadingRuns, measured back from the head (a jump between runs counts for
 // nothing), oldest first: a tail of one length (Tag's) whose back end slides along with the head,
 // rather than dropping a whole cell every step.
@@ -124,7 +109,10 @@ export function trimmedRuns(runs: { x: number; y: number }[][], length: number):
   return kept
 }
 
-// A tail `length` px long behind the head at (x, y), as one path (trimmedRuns of leadingRuns).
+// A tail `length` px long behind the head at (x, y), as one path (trimmedRuns of leadingRuns), for a
+// board's useDerivedValue. One path, so a see-through tail is the same strength all along: drawn as two
+// pieces, a settled part and a line on to the head, it doubled where they overlapped, a brighter patch
+// just behind the head.
 export function tailTrailPath(cells: readonly { x: number; y: number }[], x: number, y: number, cellPx: number, length: number): SkPath {
   'worklet'
   const path = Skia.PathBuilder.Make()

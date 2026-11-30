@@ -1,11 +1,11 @@
-import { Canvas, Group, Line, Path, Skia, vec } from '@shopify/react-native-skia'
-import { cellToPixel } from '@tastic/grid'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, createPicture, Group, Path, Picture, Skia } from '@shopify/react-native-skia'
+import { cellToPixel, isAdjacent } from '@tastic/grid'
+import { useEffect, useMemo, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { Easing, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
+import { Easing, type SharedValue, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { MIN_TRAIL_LENGTH_BEFORE_TRIM, TRAIL_SEVER_EAT_MAX_MS, TRAIL_SEVER_EAT_MIN_MS, TRAIL_SEVER_EAT_MS_PER_CELL } from '@/games/trap/constants/game'
-import { Axis, GamePhase, GridCell, GridSize, OrientationMode, Overpass, Player, PlayerEffects, PlayerState, Portal, PowerupPickup, SpeedEffect } from '@/games/trap/types'
+import { Axis, GamePhase, GridCell, GridSize, OrientationMode, Overpass, Player, PlayerState, Portal, PowerupPickup, SpeedEffect } from '@/games/trap/types'
 import { shouldTrimTrailAt, stepsFor } from '@/games/trap/utils/gameEngine'
 import { EffectRings, PickupGlyph } from '@/shared/BoardPowerups'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
@@ -14,11 +14,13 @@ import { partialTrailPath, RiderCrash } from '@/shared/match/RiderCrash'
 import { RiderHead } from '@/shared/match/RiderHead'
 import { HEAD_RADIUS_CELLS } from '@/shared/match/riderSkin'
 import { SplitWalls } from '@/shared/match/SplitWalls'
-import { leadingRuns, leadingTrailPath, trailPath } from '@/shared/match/trailPath'
+import { changeTrailBars, drawTrail, flatCells, leadCells, type TrailBars, trailBarsOf, trailChange } from '@/shared/match/trailBars'
+import { leadingRuns } from '@/shared/match/trailPath'
 import { GLIDE_LAG_MS, glideCellsBehind, useRiderGlide } from '@/shared/match/useRiderGlide'
 import type { Effects, SpeedKind } from '@/shared/powerups'
+import { useShownEffects } from '@/shared/useShownEffects'
 
-import { type DeckRect, OVERPASS_DECK_Z, OVERPASS_OVER_Z, OverpassDeck, overpassRect, OverpassRoad } from './OverpassBridge'
+import { type DeckRect, OverpassDeck, overpassRect, OverpassRoad } from './OverpassBridge'
 
 export interface GameBoardProps {
   players: Record<Player, PlayerState>
@@ -30,7 +32,7 @@ export interface GameBoardProps {
   // Only meaningful when orientationMode === 'sideBySide' - see useOrientationState and
   // TouchInputLayer.tsx's identical prop.
   p1OnRight: boolean
-  // Ticks elapsed this round - see GameState's own comment. Drives PlayerTrail's tail creep
+  // Ticks elapsed this round - see GameState's own comment. Drives useRiderMotion's tail creep
   // instead of trail.length, which a laggy trailSpeedTier can leave unchanged on a tick that both
   // grows and trims the trail, and 0 holds the head on its starting cell for a new round.
   tick: number
@@ -47,12 +49,12 @@ export interface GameBoardProps {
   // own theme-derived color (useGateColors), so a rider can see where a portal comes out.
   portals: Portal[]
   // The Overpass arena's crossing (see GameState's own comment), or null - drawn by OverpassBridge
-  // in obstacleColor, with what rides over it lifted above its deck by PlayerTrail.
+  // in obstacleColor, with what rides over it drawn again above its deck by RiderOver.
   overpass: Overpass | null
   // The board's own background, the Overpass deck's color.
   deckColor: string
   // The resolved TRAIL_SPEED_RATE number for the active trailSpeedTier (see constants/game.ts) -
-  // lets PlayerTrail interpolate the tail's position continuously between trims instead of holding
+  // lets useRiderMotion interpolate the tail's position continuously between trims instead of holding
   // still and then snapping a whole cell forward. Passed as the raw rate, not the tier, so this
   // component stays as decoupled from the tier enum as gameEngine.ts's own tickGame already is.
   trailSpeedRate: number
@@ -70,8 +72,7 @@ function cellCenter(cell: GridCell, cellPx: number) {
 // trails/heads for visual weight. Flat rather than scaled with cellPx, like the head's ring
 // (riderSkin.ts).
 const WALL_STROKE_WIDTH = 1.5
-const TRAIL_OPACITY = 1
-// A trail's width, in cells: nearly the whole cell (see PlayerTrail).
+// A trail's width, in cells: nearly the whole cell (see Trail).
 const TRAIL_WIDTH_CELLS = 0.85
 
 // Every game's mystery box (BoardPowerups' PickupGlyph). The arena's blocks and gates are every
@@ -86,13 +87,13 @@ function Powerups({ pickups, cellPx, color }: { pickups: PowerupPickup[]; cellPx
   )
 }
 
-function Walls({ grid, cellPx, orientationMode, p1OnRight, players, phase, wrapEdges }: { grid: GridSize; cellPx: number; orientationMode: OrientationMode; p1OnRight: boolean; players: Record<Player, PlayerState>; phase: GamePhase; wrapEdges: boolean }) {
+function Walls({ grid, cellPx, orientationMode, p1OnRight, colors, hidden }: { grid: GridSize; cellPx: number; orientationMode: OrientationMode; p1OnRight: boolean; colors: Record<Player, string>; hidden: boolean }) {
   // Hidden during the onboarding countdown - the boundary marker is only meaningful once a round
   // is actually live, and it visually clutters the countdown's own player-zone overlay. Hidden for
   // the whole round under wrapEdges - see GameBoardProps' own comment on that prop.
-  if (phase === 'onboarding' || wrapEdges) return null
+  if (hidden) return null
 
-  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={{ 1: players[1].color, 2: players[2].color }} strokeWidth={WALL_STROKE_WIDTH} />
+  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
 }
 
 // How far the tail should have visually crept from trail[0] toward trail[1] as of `tick`, as a
@@ -128,84 +129,51 @@ function tailProgress(tick: number, growthRate: number, trailLength: number): nu
   return (tick - segmentStart + 1) / (nextTrimTick - segmentStart)
 }
 
-// The pieces of a trail that run along `axis`, as one path: on the Overpass, the ones riding over
-// the deck (PlayerTrail clips them to it). `cells` are settled cells, oldest first.
-function axisPath(cells: readonly GridCell[], axis: Axis, cellPx: number) {
-  const path = Skia.PathBuilder.Make()
-  for (let i = 1; i < cells.length; i++) {
-    const a = cells[i - 1]
-    const b = cells[i]
-    const along = axis === 'h' ? a.y === b.y && Math.abs(a.x - b.x) === 1 : a.x === b.x && Math.abs(a.y - b.y) === 1
-    if (!along) continue
-    const from = cellCenter(a, cellPx)
-    const to = cellCenter(b, cellPx)
-    path.moveTo(from.x, from.y)
-    path.lineTo(to.x, to.y)
-  }
-  return path.detach()
-}
-
-// The same for the trail's live front (leadingRuns, up to the gliding head), every frame.
-function leadingAxisPath(cells: readonly { x: number; y: number }[], x: number, y: number, cellPx: number, axis: Axis) {
-  'worklet'
-  const path = Skia.PathBuilder.Make()
-  for (const run of leadingRuns(cells, x, y, cellPx)) {
-    for (let i = 1; i < run.length; i++) {
-      const a = run[i - 1]
-      const b = run[i]
-      const along = axis === 'h' ? Math.abs(a.y - b.y) < 0.01 : Math.abs(a.x - b.x) < 0.01
-      if (!along) continue
-      path.moveTo(a.x, a.y)
-      path.lineTo(b.x, b.y)
-    }
-  }
-  return path.detach()
-}
-
 // Whether the head at (x, y) is riding over the deck: inside it and, by the last piece of the front
 // it's moved along, going the deck's way. 1 or 0, an opacity.
-function headOnDeck(cells: readonly { x: number; y: number }[], x: number, y: number, cellPx: number, deck: DeckRect, over: Axis, fallback: Axis) {
+function headOnDeck(cells: readonly { x: number; y: number }[], x: number, y: number, cellPx: number, deck: DeckRect, over: Axis) {
   'worklet'
   if (x < deck.x || x > deck.x + deck.width || y < deck.y || y > deck.y + deck.height) return 0
   const runs = leadingRuns(cells, x, y, cellPx)
-  let axis = fallback
-  for (let r = runs.length - 1; r >= 0 && axis === fallback; r--) {
+  for (let r = runs.length - 1; r >= 0; r--) {
     const run = runs[r]
     for (let i = run.length - 1; i > 0; i--) {
       const dx = Math.abs(run[i].x - run[i - 1].x)
       const dy = Math.abs(run[i].y - run[i - 1].y)
       if (dx < 0.01 && dy < 0.01) continue
-      axis = dy < 0.01 ? 'h' : 'v'
-      break
+      return (dy < 0.01 ? 'h' : 'v') === over ? 1 : 0
     }
   }
-  return axis === over ? 1 : 0
+  return 0
 }
 
 // Trap's speed effects in the shared kinds, so its rings are every game's (BoardPowerups'
 // EffectRings): Overdrive a boost, Stasis a freeze, Overclock a rush, Hack a reverse.
 const SPEED_KINDS: Record<SpeedEffect['type'], SpeedKind> = { overdrive: 'boost', stasis: 'freeze', overclock: 'rush' }
-function sharedEffects({ speed, control, shield }: PlayerEffects): Effects {
-  return { speed: speed && { kind: SPEED_KINDS[speed.type], expiresAtTick: speed.expiresAtTick }, reverse: control, shield }
+
+// What a rider's trail, head and rings are drawn from, on the UI thread: where its head and its tail's
+// end are, its trail as bars (trailBars.ts), and the chain of cells a Prune or a Shield break-through
+// just cut off, with how far it has been eaten away.
+interface RiderMotion {
+  x: SharedValue<number>
+  y: SharedValue<number>
+  tailX: SharedValue<number>
+  tailY: SharedValue<number>
+  bars: SharedValue<TrailBars>
+  severedCells: SharedValue<{ x: number; y: number }[]>
+  severedProgress: SharedValue<number>
 }
 
-function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, deck }: { player: PlayerState; tickIntervalMs: number; cellPx: number; tick: number; trailSpeedRate: number; deck: { rect: DeckRect; over: Axis } | null }) {
-  // Nearly fill their own cell on purpose - combined with a small cellPx (see constants/game.ts's
-  // GRID_CELL_PX), this makes the actual hit-detection boundary obvious at a glance: a trail or head
-  // reads as occupying essentially the whole cell it's in, so a one-cell gap between two trails
-  // looks (and is) a real, precise near-miss rather than a vague blob-to-blob distance.
-  const trailWidth = cellPx * TRAIL_WIDTH_CELLS
-  const headRadius = cellPx * HEAD_RADIUS_CELLS
-
+// Moves a rider's drawing on as the round does. Everything a step changes goes to the UI thread from
+// here, through shared values, so the board's Skia tree is only rendered again for something that
+// isn't a step (a crash, a box, an effect): see GameBoard.
+function useRiderMotion({ player, tickIntervalMs, cellPx, tick, trailSpeedRate }: { player: PlayerState; tickIntervalMs: number; cellPx: number; tick: number; trailSpeedRate: number }): RiderMotion {
   const trail = player.trail
-  const head = cellCenter(trail[trail.length - 1], cellPx)
   const tail = cellCenter(trail[0], cellPx)
-  // trail[1] doubles as two different things below: the fixed far end of the tail's own segment
-  // (once the trail is long enough that it's a distinct cell from the head), and the "next" cell
-  // the tail creeps toward between trims (see tailTarget below). Falls back to trail[0] itself -
-  // same as trail[1] would equal once trimmed all the way down - when there's nothing else yet.
-  const nextCell = trail.length > 1 ? trail[1] : trail[0]
-  const nextCenter = cellCenter(nextCell, cellPx)
+  // The cell the tail creeps toward between trims (see tailTarget), or the tail's own when there's
+  // nothing else yet, or it's across a gate (which the tail is never drawn across).
+  const creepsTo = trail.length > 1 && isAdjacent(trail[0], trail[1]) ? trail[1] : trail[0]
+  const nextCenter = cellCenter(creepsTo, cellPx)
   // Continuously interpolated toward nextCenter (see tailProgress) rather than snapping straight to
   // `tail` - the fractional creep between trims, not just the trims themselves, is what needs to
   // animate for the tail to read as *following* rather than holding still and then hopping.
@@ -220,17 +188,17 @@ function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, dec
   // finished early and stood still or was cut short and sped up, as Turf's did (CLAUDE.md, "Smooth
   // riders in Turf and Tag").
   const msPerCell = tickIntervalMs / (stepsFor(player.effects) || 1)
-  const { x: animX, y: animY } = useRiderGlide({ path: trail, cellPx, msPerCell, snap: tick === 0 })
+  const { x, y } = useRiderGlide({ path: trail, cellPx, msPerCell, snap: tick === 0 })
   // The tail end creeps too: under a laggy trailSpeedTier (see gameEngine.ts's shouldTrimTrailAt) it
   // also advances, and snapping it forward a whole cell on every trim tick read as janky as the head
   // snapping did before it glided.
-  const tailAnimX = useSharedValue(tail.x)
-  const tailAnimY = useSharedValue(tail.y)
-  // The chain of cells a Prune or Shield break-through just severed from the front, ordered from
-  // the break point (nearest the surviving trail) to the old tail (farthest) - see the severed-eat
-  // effect and severedPath below. Grid coordinates, not pixels, so cellPx changing (it never does
-  // mid-round, but nothing here should assume that) wouldn't desync it. Plain objects rather than
-  // GridCell[] directly only because a shared value's contents need to be worklet-safe/serializable.
+  const tailX = useSharedValue(tail.x)
+  const tailY = useSharedValue(tail.y)
+  // The chain of cells a Prune or Shield break-through just severed from the back, ordered from
+  // the break point (nearest the surviving trail) to the old tail (farthest) - see the effect below
+  // and severedPath. Grid coordinates, not pixels, so cellPx changing (it never does mid-round, but
+  // nothing here should assume that) wouldn't desync it. Plain objects rather than GridCell[] directly
+  // only because a shared value's contents need to be worklet-safe/serializable.
   const severedCells = useSharedValue<{ x: number; y: number }[]>([])
   // 0 = the full severed chain still visible, 1 = fully eaten away - see severedPath, which draws
   // only the suffix of severedCells still "ahead of" this progress. Starts at 1 (nothing to show)
@@ -243,8 +211,8 @@ function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, dec
       // (see createInitialGameState), which is what actually distinguishes this from a real tick:
       // rematch resets game *state* but doesn't remount this component. Jump straight to the
       // starting cell instead of creeping there from wherever the previous round ended.
-      tailAnimX.value = tailTarget.x
-      tailAnimY.value = tailTarget.y
+      tailX.value = tailTarget.x
+      tailY.value = tailTarget.y
       // A break's own eat-away can still be mid-flight the instant its round ends (see the
       // severed-eat effect's own comment on why that's fine to just let vanish) - clear it here so
       // a rematch's fresh trail doesn't inherit a stale, unrelated severed segment left over from
@@ -257,9 +225,12 @@ function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, dec
     // still under way when the next tick lands rather than stopping and setting off again. Targets
     // tailTarget (the fractional creep toward nextCenter - see tailProgress), not `tail` itself, so
     // this animates every tick under a non-static tier, not only the ones that trim a whole cell off.
-    const duration = tickIntervalMs + GLIDE_LAG_MS
-    tailAnimX.value = withTiming(tailTarget.x, { duration, easing: Easing.linear })
-    tailAnimY.value = withTiming(tailTarget.y, { duration, easing: Easing.linear })
+    // A trail that never follows has nothing to creep.
+    if (trailSpeedRate < 1) {
+      const duration = tickIntervalMs + GLIDE_LAG_MS
+      tailX.value = withTiming(tailTarget.x, { duration, easing: Easing.linear })
+      tailY.value = withTiming(tailTarget.y, { duration, easing: Easing.linear })
+    }
     // Only an actual new tick should retrigger this - tickIntervalMs changing mid-creep (speed ramp)
     // should finish the current creep at its original pace, not restart it. Keyed on `tick` rather
     // than trail.length: under a laggy trailSpeedTier, a tick that both appends and trims the trail
@@ -267,35 +238,49 @@ function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, dec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick])
 
-  // Detects a Prune/Shield-break severing more than one cell off the trail's front in one go, and
-  // kicks off severedPath's eat-away for exactly that chain of cells. Compares against the trail
-  // this component saw on its OWN last run (a plain ref is fine here - read and written only
-  // inside this effect, never during render) rather than trail.length, which can't tell "1 cell
-  // trimmed" from "40 cells severed" and wouldn't have the actual cut cells to animate through
-  // anyway. Keyed on `trail` itself, not `tick`: a Prune activation (see useGameState.ts's
-  // `activate`) trims the trail independent of the tick loop entirely, so gating this on `tick`
-  // the way the glide effect above does would miss it until the next real tick happened to land.
-  const prevTrailRef = useRef(trail)
+  // How much of the trail's front is drawn live, up to the gliding head: the head is drawn a little
+  // behind its steps (useRiderGlide), so when the next step lands it's still on its way to where the
+  // rider stood before it, further back after a stalled frame, and bars drawn up to there would run
+  // ahead of it. glideCellsBehind is as far back as it can be, and the step's own cells come on top.
+  const behind = glideCellsBehind(msPerCell) + 1
+  const bars = useSharedValue(trailBarsOf(flatCells(trail), behind))
+  // The trail as it was last sent to the UI thread, read and written only in the effect below.
+  const sentRef = useRef({ trail, tick })
+  // Sends what the step changed, and starts the eat-away of what a Prune or a Shield break cut off:
+  // more cells off the back than the ticks since could have trimmed. Keyed on `trail` itself, not
+  // `tick`: a Prune activation (see useGameState.ts's `activate`) trims the trail independent of the
+  // tick loop entirely.
   useEffect(() => {
-    const prevTrail = prevTrailRef.current
-    prevTrailRef.current = trail
-    const newFront = trail[0]
-    const cutIndex = prevTrail.findIndex((c) => c.x === newFront.x && c.y === newFront.y)
-    // 0 = nothing cut. 1 = the routine single-cell growth-tier trim, already handled smoothly by
-    // tailProgress/tailAnimX above - no jump to fix there. -1 = no relation at all to the previous
-    // trail (a fresh round's spawn cell vs. the last round's final trail), which this same check
-    // conveniently also skips correctly with no separate tick===0 case needed.
-    if (cutIndex <= 1) return
+    const sent = sentRef.current
+    sentRef.current = { trail, tick }
+    if (sent.trail === trail) return
+    const change = trailChange(sent.trail, trail)
+    if (!change) {
+      // A new round's starting cell, nothing to do with the last one's trail.
+      const cells = flatCells(trail)
+      bars.modify(() => {
+        'worklet'
+        return trailBarsOf(cells, behind)
+      })
+      return
+    }
+    const { dropped, added } = change
+    const front = behind + added.length / 2
+    bars.modify((current) => {
+      'worklet'
+      return changeTrailBars(current, dropped, added, front)
+    })
+    if (dropped === 0 || dropped <= Math.max(1, tick - sent.tick)) return
     // Order: index 0 nearest the break (surviving trail), last index the old tail - the direction
     // severedPath actually eats through, matching where a player's eye is already looking (the
     // break just happened right there) rather than starting from the far, unwatched tail end.
-    const removedCells = prevTrail.slice(0, cutIndex).reverse()
+    const removedCells = sent.trail.slice(0, dropped).reverse()
     const duration = Math.min(TRAIL_SEVER_EAT_MAX_MS, Math.max(TRAIL_SEVER_EAT_MIN_MS, removedCells.length * TRAIL_SEVER_EAT_MS_PER_CELL))
     // The surviving tail is now at `tail` (trail[0], post-break) - snapped instantly rather than
     // animated there, since the severed segment below is what now carries the "something just
     // happened" visual. Without this, the tick effect's own withTiming (see above - it runs first
     // within the same commit on a Shield break, which is tick-synchronized; this effect's plain
-    // assignment overrides it, the last write in a commit winning) would glide tailAnimX/Y from
+    // assignment overrides it, the last write in a commit winning) would glide tailX/Y from
     // wherever it was toward the new, generally
     // non-adjacent `tail` in a straight pixel-space line - the exact diagonal this whole mechanism
     // exists to get rid of. Fresh fractional creep toward the new nextCenter (see tailTarget)
@@ -303,182 +288,150 @@ function PlayerTrail({ player, tickIntervalMs, cellPx, tick, trailSpeedRate, dec
     //
     // react-hooks/immutability doesn't recognize Reanimated's SharedValue as the deliberate,
     // React-Compiler-exempt mutable escape hatch it is - every .value assignment in this file
-    // (tailAnimX above included) has this identical shape, and this project
+    // (tailX above included) has this identical shape, and this project
     // doesn't run the React Compiler itself (see eslint.config.cjs, where the rule is 'warn'-only
     // for exactly this reason: a heads-up for a future migration, not an enforced constraint now).
     /* eslint-disable react-hooks/immutability */
     severedCells.value = removedCells.map((c) => ({ x: c.x, y: c.y }))
     severedProgress.value = 0
     severedProgress.value = withTiming(1, { duration, easing: Easing.linear })
-    tailAnimX.value = tail.x
-    tailAnimY.value = tail.y
+    tailX.value = tail.x
+    tailY.value = tail.y
     /* eslint-enable react-hooks/immutability */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trail])
 
+  return useMemo(() => ({ x, y, tailX, tailY, bars, severedCells, severedProgress }), [x, y, tailX, tailY, bars, severedCells, severedProgress])
+}
+
+// What a rider looks like, apart from where it is: only what changes it changes this object.
+interface RiderLook {
+  color: string
+  effects: Effects
+  // The round's end for this rider, or null while it's alive: where its head burst, in px, and the
+  // trail it was riding.
+  crash: { x: number; y: number; trail: GridCell[] } | null
+}
+
+function useRiderLook({ color, effects, alive, crashCell, trail }: PlayerState, cellPx: number): RiderLook {
+  const { speed, control, shield } = effects
+  const shown = useShownEffects({ speed: speed && { kind: SPEED_KINDS[speed.type] }, reverse: control, shield })
+  // A dead rider's trail never changes again that round.
+  const crashTrail = alive ? null : trail
+  return useMemo(() => {
+    // `crashCell` when set (populated even for an out-of-bounds crash, whose true destination has no
+    // `trail` slot of its own - see PlayerState's own comment) so the burst centers exactly on the real
+    // collision point rather than the last valid on-grid cell short of it.
+    const crash = crashTrail && { ...cellCenter(crashCell ?? crashTrail[crashTrail.length - 1], cellPx), trail: crashTrail }
+    return { color, effects: shown, crash }
+  }, [color, shown, crashTrail, crashCell, cellPx])
+}
+
+// A rider's trail, recorded once a frame (trailBars.ts's drawTrail), or only the pieces of it running
+// `along` the Overpass's deck.
+function Trail({ motion, color, cellPx, bounds, along }: { motion: RiderMotion; color: string; cellPx: number; bounds: { width: number; height: number }; along: Axis | null }) {
+  const { x, y, tailX, tailY, bars } = motion
+  // Nearly fill their own cell on purpose - combined with a small cellPx (see constants/game.ts's
+  // GRID_CELL_PX), this makes the actual hit-detection boundary obvious at a glance: a trail or head
+  // reads as occupying essentially the whole cell it's in, so a one-cell gap between two trails
+  // looks (and is) a real, precise near-miss rather than a vague blob-to-blob distance.
+  const look = { cellPx, width: cellPx * TRAIL_WIDTH_CELLS, color, along }
+  const { width, height } = bounds
+  const picture = useDerivedValue(() => createPicture((canvas) => drawTrail(canvas, bars.value, x.value, y.value, tailX.value, tailY.value, look), Skia.XYWHRect(-width, -height, width * 3, height * 3)))
+  return <Picture picture={picture} />
+}
+
+function Rider({ motion, look, cellPx, bounds }: { motion: RiderMotion; look: RiderLook; cellPx: number; bounds: { width: number; height: number } }) {
+  const { x, y, severedCells, severedProgress } = motion
+  const trailWidth = cellPx * TRAIL_WIDTH_CELLS
+  const headRadius = cellPx * HEAD_RADIUS_CELLS
   // The severed chain's currently-visible suffix, as a Skia path - see partialTrailPath's own
   // comment for the interpolation technique. Renders nothing (Skia strokes an empty/1-point path as
   // nothing) once fully eaten, or when there's no severed segment at all - the idle default.
   const severedPath = useDerivedValue(() => partialTrailPath(severedCells.value, severedProgress.value, cellPx))
-
-  // `anchorCell` is where the head stood BEFORE its most recent move, as a GRID cell - matching
-  // `trail`'s own element type, not `head`'s pixel one, since boundaryIndex below searches for it
-  // WITHIN `trail`; comparing pixel coordinates against grid ones there would never match at all.
-  // `prevHeadCell` is scratch state purely for detecting the transition; `anchorCell` is the actual
-  // payload, captured from `prevHeadCell`'s OLD value in the SAME render-phase update that advances
-  // `prevHeadCell` to the new head cell. This two-state split is required, not stylistic: React's
-  // "adjusting state during render" pattern (see
-  // https://react.dev/reference/react/useState#storing-information-from-previous-renders, the
-  // `trend`-derived-from-`prevCount` example) immediately re-invokes this component once
-  // `prevHeadCell` is updated, and `prevHeadCell` reads as the NEW head cell from that very
-  // re-invocation onward - a single `prevHeadCell` state, read anywhere outside this `if`, would
-  // desync by exactly one head-move, always resolving to the head's own index and quietly breaking
-  // the animated bridge to it. A ref would have the identical problem this pattern exists to avoid,
-  // plus reading it during render is unsafe (and lint-forbidden) under concurrent rendering; an
-  // effect-based update would land one render late, after `trail` had already moved on to yet
-  // another tick's data.
-  const headCell = trail[trail.length - 1]
-  const [prevHeadCell, setPrevHeadCell] = useState(headCell)
-  const [anchorCell, setAnchorCell] = useState(headCell)
-  if (headCell.x !== prevHeadCell.x || headCell.y !== prevHeadCell.y) {
-    setAnchorCell(prevHeadCell)
-    setPrevHeadCell(headCell)
-  }
-  // Index of anchorCell within the CURRENT trail array - the trail's front's fixed anchor
-  // (settledPath below stops there; everything past it is this tick's own new movement, drawn by
-  // leadPath up to wherever the gliding head has got). Re-looked-up fresh every render, rather than
-  // cached as an index alongside anchorCell, so it stays correct even when the trail's FRONT also
-  // shifted since anchorCell was captured - a Prune/Shield severing cells off the front (see the
-  // severed-eat effect below) can land on any render, not just the ones where the head itself also
-  // happens to move, and a cached index would silently point at whatever cell now sits at that
-  // position instead of at anchorCell's actual, possibly-shifted one. Not found (anchorCell itself
-  // got severed away, or a fresh round's spawn cell has no relation to the last round's final trail)
-  // counts only the head's own cell as new movement, so settledPath still draws the rest.
-  const foundIndex = trail.findIndex((c) => c.x === anchorCell.x && c.y === anchorCell.y)
-  const boundaryIndex = foundIndex === -1 ? Math.max(0, trail.length - 2) : foundIndex
-
-  // The trail's front is drawn live from a few cells before anchorCell (leadStart): the head is drawn
-  // a little behind its steps (useRiderGlide), so when the next step lands it's still on its way to
-  // anchorCell, further back after a stalled frame, and a settled trail drawn up to anchorCell would
-  // run ahead of it. glideCellsBehind is as far back as it can be.
-  const leadStart = Math.max(0, boundaryIndex - glideCellsBehind(msPerCell))
-  // Every settled cell except the first and the ones the front is drawn through (the tail's creep
-  // and leadPath below draw those live, so both ends glide into place rather than snapping).
-  const settledPath = useMemo(() => trailPath(trail.slice(1, leadStart + 1), cellPx), [trail, cellPx, leadStart])
-
-  // The trail's front: from leadStart through anchorCell and this tick's new cells as far as the
-  // gliding head has got, then on to the head (leadingTrailPath), so it follows the head round a
-  // corner and through a boosted tick's two cells instead of cutting across them, and never runs
-  // ahead of the head.
-  const leadCells = useMemo(() => trail.slice(leadStart).map((c) => ({ x: c.x, y: c.y })), [trail, leadStart])
-  const leadPath = useDerivedValue(() => leadingTrailPath(leadCells, animX.value, animY.value, cellPx))
-
-  // On the Overpass: the same pieces again, only those running the deck's way, clipped to the deck
-  // and drawn over it (OVERPASS_OVER_Z), so the trail riding across shows on top and the trail
-  // riding under stays under the deck. The head too, while it's riding over.
-  const deckOver = deck?.over ?? 'h'
-  const deckRect = deck?.rect ?? { x: 0, y: 0, width: 0, height: 0 }
-  const settledOverPath = useMemo(() => (deck ? axisPath(trail.slice(1, leadStart + 1), deck.over, cellPx) : null), [deck, trail, leadStart, cellPx])
-  const tailOver = deck !== null && trail.length > 1 && (deck.over === 'h' ? trail[0].y === trail[1].y : trail[0].x === trail[1].x)
-  const leadOverPath = useDerivedValue(() => leadingAxisPath(leadCells, animX.value, animY.value, cellPx, deckOver))
-  const directionAxis: Axis = player.direction === 'left' || player.direction === 'right' ? 'h' : 'v'
-  const overHeadOpacity = useDerivedValue(() => (deck ? headOnDeck(leadCells, animX.value, animY.value, cellPx, deckRect, deckOver, directionAxis) : 0))
-
-  const tailEdgeStart = useDerivedValue(() => vec(tailAnimX.value, tailAnimY.value))
-  // trail[1] (nextCell/nextCenter, computed above) IS the head itself once the trail's down to two
-  // cells or less - early in a round, before the trail has grown past a couple of cells - so there's
-  // nothing between the tail and the head to be a distinct fixed point. The segment's far end follows
-  // the gliding head there (the same live position the head marker itself uses), or it would reach
-  // the head's cell before the head had visually arrived, poking out ahead of it.
-  const tailEdgeEnd = useDerivedValue(() => (trail.length > 2 ? vec(nextCenter.x, nextCenter.y) : vec(animX.value, animY.value)))
-
-  // Where the crash (RiderCrash) bursts from - `player.crashCell` when set (populated even for an
-  // out-of-bounds crash, whose true destination has no `trail` slot of its own - see PlayerState's
-  // own comment) so the burst centers exactly on the real collision point rather than the last
-  // valid on-grid cell short of it.
-  const deathCenter = player.crashCell ? cellCenter(player.crashCell, cellPx) : head
-
-  // Every piece is in a Group: Skia sorts a level's groups by zIndex but draws a bare drawing in
-  // place, which draws everything grouped before it first, the Overpass deck included.
+  // Round already decided for this player: every game's crash (RiderCrash), mounted the moment
+  // `alive` flips false and gone with the next round's fresh rider. The head bursts apart,
+  // then the trail wipes itself out from head to tail, leaving nothing behind.
+  if (look.crash) return <RiderCrash x={look.crash.x} y={look.crash.y} trail={look.crash.trail} cellPx={cellPx} headRadius={headRadius} trailWidth={trailWidth} color={look.color} />
   return (
     <>
-      <Group>
-        {player.alive ? (
-          <>
-            <Path path={settledPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={player.color} opacity={TRAIL_OPACITY} />
-            {/* The chain a Prune/Shield break just cut off `trail` entirely - no longer part of
-          settledPath/tailEdgeEnd's own data at all, but still visibly eating itself away for a
-          beat rather than just vanishing. See severedPath's own comment. */}
-            <Path path={severedPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={player.color} opacity={TRAIL_OPACITY} />
-            <Line p1={tailEdgeStart} p2={tailEdgeEnd} strokeWidth={trailWidth} strokeCap='round' color={player.color} opacity={TRAIL_OPACITY} />
-            {/* Skipped while the tail's own segment already reaches the head (trail.length <= 2 - see
-          tailEdgeEnd's comment): there's nothing for the front to add. */}
-            {trail.length > 2 && <Path path={leadPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={player.color} opacity={TRAIL_OPACITY} />}
-            {/* Over the trail, so its whole ring shows. */}
-            <RiderHead x={animX} y={animY} radius={headRadius} color={player.color} />
-            {/* Every game's effect rings, colored by what's driving the effect, so Overdrive and
-          Overclock read differently despite sharing the same 2x multiplier. */}
-            <EffectRings x={animX} y={animY} headRadius={headRadius} effects={sharedEffects(player.effects)} />
-          </>
-        ) : (
-          // Round already decided for this player: every game's crash (RiderCrash), mounted the moment
-          // `alive` flips false and gone with the next round's fresh rider. The head bursts apart,
-          // then the trail wipes itself out from head to tail, leaving nothing behind.
-          <RiderCrash x={deathCenter.x} y={deathCenter.y} trail={trail} cellPx={cellPx} headRadius={headRadius} trailWidth={trailWidth} color={player.color} />
-        )}
+      <Trail motion={motion} color={look.color} cellPx={cellPx} bounds={bounds} along={null} />
+      {/* The chain a Prune/Shield break just cut off the trail entirely - no longer part of its bars
+      at all, but still visibly eating itself away for a beat rather than just vanishing. */}
+      <Path path={severedPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={look.color} />
+      {/* Over the trail, so its whole ring shows. */}
+      <RiderHead x={x} y={y} radius={headRadius} color={look.color} />
+      {/* Every game's effect rings, colored by what's driving the effect, so Overdrive and
+      Overclock read differently despite sharing the same 2x multiplier. */}
+      <EffectRings x={x} y={y} headRadius={headRadius} effects={look.effects} />
+    </>
+  )
+}
+
+// On the Overpass: the same trail again, only the pieces running the deck's way, clipped to the deck
+// and drawn over it, so the trail riding across shows on top and the trail riding under stays under
+// the deck. The head too, while it's riding over.
+function RiderOver({ motion, look, cellPx, bounds, deck }: { motion: RiderMotion; look: RiderLook; cellPx: number; bounds: { width: number; height: number }; deck: { rect: DeckRect; over: Axis } }) {
+  const { x, y, bars } = motion
+  const headRadius = cellPx * HEAD_RADIUS_CELLS
+  const { rect, over } = deck
+  const headOpacity = useDerivedValue(() => headOnDeck(leadCells(bars.value), x.value, y.value, cellPx, rect, over))
+  if (look.crash) return null
+  return (
+    <>
+      <Group clip={rect}>
+        <Trail motion={motion} color={look.color} cellPx={cellPx} bounds={bounds} along={over} />
       </Group>
-      {player.alive && deck && settledOverPath && (
-        <>
-          <Group zIndex={OVERPASS_OVER_Z} clip={deck.rect}>
-            <Path path={settledOverPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={player.color} opacity={TRAIL_OPACITY} />
-            {tailOver && <Line p1={tailEdgeStart} p2={tailEdgeEnd} strokeWidth={trailWidth} strokeCap='round' color={player.color} opacity={TRAIL_OPACITY} />}
-            {trail.length > 2 && <Path path={leadOverPath} style='stroke' strokeWidth={trailWidth} strokeCap='round' strokeJoin='round' color={player.color} opacity={TRAIL_OPACITY} />}
-          </Group>
-          <Group zIndex={OVERPASS_OVER_Z} opacity={overHeadOpacity}>
-            <RiderHead x={animX} y={animY} radius={headRadius} color={player.color} />
-            <EffectRings x={animX} y={animY} headRadius={headRadius} effects={sharedEffects(player.effects)} />
-          </Group>
-        </>
-      )}
+      <Group opacity={headOpacity}>
+        <RiderHead x={x} y={y} radius={headRadius} color={look.color} />
+        <EffectRings x={x} y={y} headRadius={headRadius} effects={look.effects} />
+      </Group>
     </>
   )
 }
 
 export function GameBoard({ players, phase, tickIntervalMs, cellPx, grid, orientationMode, p1OnRight, tick, pickups, pickupColor, obstacles, obstacleColor, portals, overpass, deckColor, trailSpeedRate, wrapEdges }: GameBoardProps) {
-  // Computed once here (not inside PlayerTrail) so both players' PlayerTrails share one deck, from
-  // the round's static `overpass`.
-  const deck = useMemo(() => (overpass ? { rect: overpassRect(overpass, cellPx), over: overpass.over } : null), [overpass, cellPx])
   // Read out here: the Canvas below runs its own renderer, so the theme can't be read inside Gates.
   const gateColors = useGateColors()
+  const motion1 = useRiderMotion({ player: players[1], tickIntervalMs, cellPx, tick, trailSpeedRate })
+  const motion2 = useRiderMotion({ player: players[2], tickIntervalMs, cellPx, tick, trailSpeedRate })
+  const look1 = useRiderLook(players[1], cellPx)
+  const look2 = useRiderLook(players[2], cellPx)
+  const onboarding = phase === 'onboarding'
 
-  return (
-    <View style={styles.container}>
-      <Canvas style={StyleSheet.absoluteFill}>
-        {/* One Group round the board, each layer a Group in it: Skia sorts a Group's child groups by
-        zIndex (never the canvas's own top level), so the Overpass deck and what rides over it draw
-        above the rest (see PlayerTrail's return). */}
-        <Group>
-          <Group>
-            <Walls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} players={players} phase={phase} wrapEdges={wrapEdges} />
-            {/* Unlike Walls above, not hidden during onboarding - obstacle/portal/Overpass placement is
-            gameplay information a player needs to see before the round starts, not just a boundary
-            marker that clutters the countdown's own zone overlay. */}
-            <ArenaBlocks cells={obstacles} cellPx={cellPx} color={obstacleColor} />
-            <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
-            {overpass && <OverpassRoad overpass={overpass} cellPx={cellPx} color={obstacleColor} strokeWidth={WALL_STROKE_WIDTH} />}
-            <Powerups pickups={pickups} cellPx={cellPx} color={pickupColor} />
-          </Group>
-          {overpass && (
-            <Group zIndex={OVERPASS_DECK_Z}>
+  // The board's Skia tree, rendered again only when something other than a step changes: a step moves
+  // the riders through shared values (useRiderMotion). Rendering it re-records every piece of it,
+  // which a round's steps can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG
+  // Stylo 6"), so nothing a step changes belongs in this list. The Canvas is in it too: it registers a
+  // frame callback again each time it's rendered.
+  return useMemo(() => {
+    const bounds = { width: grid.cols * cellPx, height: grid.rows * cellPx }
+    const deck = overpass && { rect: overpassRect(overpass, cellPx), over: overpass.over }
+    return (
+      <View style={styles.container}>
+        <Canvas style={StyleSheet.absoluteFill}>
+          <Walls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={{ 1: look1.color, 2: look2.color }} hidden={onboarding || wrapEdges} />
+          {/* Unlike Walls above, not hidden during onboarding - obstacle/portal/Overpass placement is
+          gameplay information a player needs to see before the round starts, not just a boundary
+          marker that clutters the countdown's own zone overlay. */}
+          <ArenaBlocks cells={obstacles} cellPx={cellPx} color={obstacleColor} />
+          <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
+          {overpass && <OverpassRoad overpass={overpass} cellPx={cellPx} color={obstacleColor} strokeWidth={WALL_STROKE_WIDTH} />}
+          <Powerups pickups={pickups} cellPx={cellPx} color={pickupColor} />
+          <Rider motion={motion1} look={look1} cellPx={cellPx} bounds={bounds} />
+          <Rider motion={motion2} look={look2} cellPx={cellPx} bounds={bounds} />
+          {/* The Overpass's deck over both riders, then what rides over it. */}
+          {overpass && deck && (
+            <>
               <OverpassDeck overpass={overpass} cellPx={cellPx} color={obstacleColor} deckColor={deckColor} />
-            </Group>
+              <RiderOver motion={motion1} look={look1} cellPx={cellPx} bounds={bounds} deck={deck} />
+              <RiderOver motion={motion2} look={look2} cellPx={cellPx} bounds={bounds} deck={deck} />
+            </>
           )}
-          <PlayerTrail player={players[1]} tickIntervalMs={tickIntervalMs} cellPx={cellPx} tick={tick} trailSpeedRate={trailSpeedRate} deck={deck} />
-          <PlayerTrail player={players[2]} tickIntervalMs={tickIntervalMs} cellPx={cellPx} tick={tick} trailSpeedRate={trailSpeedRate} deck={deck} />
-        </Group>
-      </Canvas>
-    </View>
-  )
+        </Canvas>
+      </View>
+    )
+  }, [grid, cellPx, orientationMode, p1OnRight, onboarding, wrapEdges, obstacles, obstacleColor, portals, gateColors, overpass, deckColor, pickups, pickupColor, motion1, motion2, look1, look2])
 }
 
 const styles = StyleSheet.create({

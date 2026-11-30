@@ -4,6 +4,20 @@ import { DEFAULT_TURF_OPTIONS } from '../constants'
 import type { TurfOptions } from '../types'
 import { useTurfState, type UseTurfStateParams } from '../useTurfState'
 
+// Whether each tick ran inside React's render of the round (see the last test).
+let mockRendering = false
+const mockTicks: boolean[] = []
+jest.mock('../engine', () => {
+  const engine = jest.requireActual('../engine')
+  return {
+    ...engine,
+    tickTurf: (...args: unknown[]) => {
+      mockTicks.push(mockRendering)
+      return engine.tickTurf(...args)
+    }
+  }
+})
+
 // A requestAnimationFrame that advances with Jest's fake timers, as in Trap's useGameState tests.
 function installFakeRaf() {
   let nextId = 1
@@ -16,6 +30,8 @@ function installFakeRaf() {
 }
 
 const PARAMS: UseTurfStateParams = { width: 400, height: 800, cellPx: 8, intervalMs: 50, layout: 'faceToFace', p1OnRight: false, options: DEFAULT_TURF_OPTIONS, cpu: null, paused: false }
+
+const PARAMS_VS_CPU: UseTurfStateParams = { ...PARAMS, cpu: 'hard' }
 
 describe('useTurfState', () => {
   beforeEach(() => {
@@ -169,5 +185,31 @@ describe('useTurfState', () => {
     expect(result.current.state.phase).toBe('onboarding')
     expect(result.current.state.players).toEqual(start.players)
     expect(result.current.timeLeftMs).toBe(DEFAULT_TURF_OPTIONS.roundSeconds * 1000)
+  })
+
+  // Ticks ran inside React's render of the round, the CPU's turn with them (Trap's too, until 2026-11-29).
+  it('ticks in its frame loop, never inside a render, and renders once a frame', async () => {
+    let renders = 0
+    const { result } = await renderHook(() => {
+      renders++
+      mockRendering = true
+      const round = useTurfState({ ...PARAMS_VS_CPU })
+      mockRendering = false
+      return round
+    })
+    await act(async () => result.current.beginPlaying())
+    await act(async () => {
+      jest.advanceTimersByTime(32)
+    })
+    mockTicks.length = 0
+    const before = { renders, tick: result.current.state.tick }
+    // A frame held up for three steps.
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 150)
+      jest.advanceTimersByTime(16)
+    })
+    expect(result.current.state.tick - before.tick).toBe(3)
+    expect(mockTicks).toEqual([false, false, false])
+    expect(renders - before.renders).toBe(1)
   })
 })

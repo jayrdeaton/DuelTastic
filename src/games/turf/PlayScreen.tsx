@@ -49,7 +49,6 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   const tangled1 = state.players[1].effects.reverse !== null
   const tangled2 = state.players[2].effects.reverse !== null
   const tangled = useMemo<Record<Player, boolean>>(() => ({ 1: tangled1, 2: tangled2 }), [tangled1, tangled2])
-  const held = useMemo(() => ({ 1: state.players[1].held, 2: state.players[2].held }), [state.players])
   // A crash plays out on the board as in Trap (TurfBoard's RiderCrash) and the result card waits
   // for the slower one; a round that ends on the clock holds on the final board for a beat instead.
   const resultDelayMs = () => {
@@ -73,6 +72,8 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
     feedbackRef.current.vibration.notification()
   }, [state.events])
 
+  // The cells there are to own.
+  const totalCells = useMemo(() => state.blocked.length - state.blocked.reduce((sum, value) => sum + value, 0), [state.blocked])
   const { colors: themeColors } = useAutoPaperTheme()
   const boardScale = Math.min(liveWidth / width, liveHeight / height)
 
@@ -83,7 +84,7 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
         <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} />
       </View>
 
-      {state.phase !== 'onboarding' && <TurfHud insets={safeAreaInsetsPx} ground={state.ground} totalCells={state.grid.cols * state.grid.rows - state.blocked.reduce((sum, value) => sum + value, 0)} timeLeftMs={timeLeftMs} colors={colors} humanPlayers={humanPlayers} held={held} powerupsOn={options.powerups.length > 0} />}
+      {state.phase !== 'onboarding' && <TurfHud insets={safeAreaInsetsPx} ground1={state.ground[1]} ground2={state.ground[2]} totalCells={totalCells} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={options.powerups.length > 0} />}
 
       <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>

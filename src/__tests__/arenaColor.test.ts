@@ -65,11 +65,12 @@ describe("Snake's boxes", () => {
 
   it('are the pack box shape, in the theme text color', () => {
     expect(source).toMatch(/<MysteryPickup\b/)
-    expect(source).toMatch(/<Pickups [^\n]*color=\{colors\.onSurface\}/)
+    expect(source).toMatch(/const \{ tertiary, onSurface \} = colors/)
+    expect(source).toMatch(/<Pickups [^\n]*color=\{onSurface\}/)
   })
 
   it("are never a seat's color or the food's", () => {
-    expect(source).not.toMatch(/<Pickups [^\n]*color=\{colors\.(primary|secondary|tertiary)\}/)
+    expect(source).not.toMatch(/<Pickups [^\n]*color=\{(colors\.)?(primary|secondary|tertiary)\}/)
   })
 })
 

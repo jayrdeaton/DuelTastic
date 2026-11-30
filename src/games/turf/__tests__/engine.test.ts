@@ -256,7 +256,17 @@ describe('crashing (home)', () => {
     expect(s.players[1].trail).toEqual([])
     expect(s.players[1].alive).toBe(true)
     expect(s.players[1].crashCell).toEqual({ x: 5, y: 13 })
-    expect(s.players[1].flight).toEqual({ from: { x: 5, y: 13 }, startTick: 6, landsAtTick: 6 + TURF_FLIGHT_TICKS })
+    expect(s.players[1].flight).toMatchObject({ from: { x: 5, y: 13 }, startTick: 6, landsAtTick: 6 + TURF_FLIGHT_TICKS })
+    // The trail it lost, from the cell of its ground it left to where it was, for the board to wipe out.
+    const { trail } = s.players[1].flight!
+    expect(trail).toEqual([
+      { x: 5, y: 15 },
+      { x: 5, y: 14 },
+      { x: 5, y: 13 },
+      { x: 5, y: 12 },
+      { x: 6, y: 12 },
+      { x: 6, y: 13 }
+    ])
     expect(s.events.sentHome).toEqual([1])
   })
 

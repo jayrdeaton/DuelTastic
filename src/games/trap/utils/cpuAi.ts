@@ -3,10 +3,10 @@ import { applyControlInversion } from '@tastic/input'
 
 import { CPU_EASY_RANDOM_CHANCE, CPU_FLOOD_FILL_CAP, CPU_HACK_COMPENSATION_CHANCE, CPU_NORMAL_SUBOPTIMAL_CHANCE, CPU_POWERUP_AWARENESS, POWERUP_CPU_OFFENSIVE_FALLBACK_CHANCE, POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD, POWERUP_CPU_OVERDRIVE_MIN_SPACE } from '@/games/trap/constants/game'
 import { CpuDifficulty, Direction, GameState, GridCell, GridSize, Overpass, Player, PlayerState, PowerupPickup, PowerupType } from '@/games/trap/types'
+import { countFrom, distanceFrom, isBlocked, makeSearchBoard, type SearchBoard, setBlocked } from '@/shared/searchBoard'
 
-import { countReachableCells, distanceToNearestTarget } from './floodFill'
 import { applyActivation, applyTurnIntent, buildOccupiedSet, buildPortalLookup, stepsFor } from './gameEngine'
-import { axisOf, isOnOverpass, stepKey } from './overpass'
+import { axisOf, isOnOverpass } from './overpass'
 
 // The CPU always plays player 2 - see MatchScreen, which fixes the human at player 1 (and
 // suppress the face-to-face flip entirely) whenever gameMode is 'vsCpu'.
@@ -47,41 +47,51 @@ export interface ChooseCpuDirectionParams {
 // Walks `ownSteps` cells ahead in `direction` from `head`, treating each intermediate cell as
 // occupied for the next step's own check (mirroring gameEngine.ts's tickGame sub-step semantics),
 // then flood-fills from wherever that lands. Unsafe (space -1, cell null) if any of those steps
-// would be out of bounds or already occupied. `portals` defaults to empty so every existing call
-// site/test stays byte-identical - a step landing on a portal cell redirects to its paired exit
-// first, the same shape tickGame's own movement resolution uses, so the CPU's own lookahead can
-// never disagree with what actually happens to it on a real portal crossing. On the Overpass each
-// step is checked and laid under its level's key (utils/overpass.ts's stepKey), as tickGame does,
-// and the space is counted on from the level it lands on. `wrapEdges` defaults to false for the
-// same byte-identical-by-default reason - see this file's own ChooseCpuDirectionParams.wrapEdges
-// comment for why this takes the raw ground truth rather than doing its own difficulty gating.
-// `shielded` (default false) lets every step through an occupied cell, as a Shield does, and counts
-// the space from wherever it lands as if that cell were open, so riding through a trail scores the
-// room on its far side.
-function candidateSafety(head: GridCell, direction: Direction, grid: GridSize, occupied: ReadonlySet<string>, ownSteps: number, cap: number, portals: ReadonlyMap<string, GridCell> = new Map(), overpass: Overpass | null = null, wrapEdges: boolean = false, shielded: boolean = false): { space: number; cell: GridCell | null } {
+// would be out of bounds or already occupied. `board` is the tick's (shared/searchBoard.ts's makeSearchBoard),
+// made from the same `portals`, `overpass` and `wrapEdges`, and is as it was once this returns. A step
+// landing on a portal cell redirects to its paired exit first, the same shape tickGame's own movement
+// resolution uses, so the CPU's own lookahead can never disagree with what actually happens to it on a
+// real portal crossing. On the Overpass each step is checked and laid on its level (utils/overpass.ts's
+// stepKey), as tickGame does, and the space is counted on from the level it lands on. `wrapEdges` is
+// the caller's, already gated by difficulty.
+// `shielded` lets every step through an occupied cell, as a Shield does, and counts the space from
+// wherever it lands as if that cell were open, so riding through a trail scores the room on its far
+// side.
+interface CandidateParams {
+  head: GridCell
+  grid: GridSize
+  board: SearchBoard
+  ownSteps: number
+  cap: number
+  portals: ReadonlyMap<string, GridCell>
+  wrapEdges: boolean
+  shielded?: boolean
+}
+function candidateSafety(direction: Direction, { head, grid, board, ownSteps, cap, portals, wrapEdges, shielded = false }: CandidateParams): { space: number; cell: GridCell | null } {
   const axis = axisOf(direction)
+  const laid: GridCell[] = []
   let cell = head
-  let working: ReadonlySet<string> = occupied
+  let safe = true
   const steps = Math.max(1, ownSteps)
-  for (let i = 0; i < steps; i++) {
+  for (let i = 0; i < steps && safe; i++) {
     cell = stepCell(cell, direction)
     if (wrapEdges && !isInBounds(cell, grid)) cell = wrapCell(cell, grid)
-    if (portals.has(cellKey(cell))) cell = portals.get(cellKey(cell))!
-    const key = stepKey(cell, axis, overpass)
-    if (!isInBounds(cell, grid) || (!shielded && working.has(key))) return { space: -1, cell: null }
-    if (i < steps - 1) working = new Set(working).add(key)
+    if (portals.size > 0 && portals.has(cellKey(cell))) cell = portals.get(cellKey(cell))!
+    if (!isInBounds(cell, grid) || (!shielded && isBlocked(board, cell, axis))) safe = false
+    else if (i < steps - 1 && !isBlocked(board, cell, axis)) {
+      setBlocked(board, cell, true, axis)
+      laid.push(cell)
+    }
   }
-  if (shielded) {
-    const key = stepKey(cell, axis, overpass)
-    if (working.has(key)) working = withoutKey(working, key)
+  let space = -1
+  if (safe) {
+    const opened = shielded && isBlocked(board, cell, axis)
+    if (opened) setBlocked(board, cell, false, axis)
+    space = countFrom(board, cell, cap, axis)
+    if (opened) setBlocked(board, cell, true, axis)
   }
-  return { space: countReachableCells(cell, grid, working, cap, portals, wrapEdges, overpass, axis), cell }
-}
-
-function withoutKey(set: ReadonlySet<string>, key: string): Set<string> {
-  const copy = new Set(set)
-  copy.delete(key)
-  return copy
+  for (const each of laid) setBlocked(board, each, false, axis)
+  return { space, cell: safe ? cell : null }
 }
 
 // Whether `player`'s Shield covers the tick tickGame plays next (it compares against state.tick + 1).
@@ -104,9 +114,8 @@ function nextDirection(player: PlayerState, overpass: Overpass | null): Directio
 // True only when every legal (non-180°) direction is unsafe within the player's own lookahead -
 // used to decide when a held Shield is worth popping preemptively (see shouldCpuActivate) rather
 // than accepting a move that's about to crash anyway.
-function isCornered(player: PlayerState, grid: GridSize, occupied: ReadonlySet<string>, ownSteps: number, portals: ReadonlyMap<string, GridCell> = new Map(), overpass: Overpass | null = null, wrapEdges: boolean = false): boolean {
-  const head = player.trail[player.trail.length - 1]
-  return legalDirections(player, overpass).every((direction) => candidateSafety(head, direction, grid, occupied, ownSteps, CPU_FLOOD_FILL_CAP, portals, overpass, wrapEdges).space < 0)
+function isCornered(player: PlayerState, overpass: Overpass | null, params: CandidateParams): boolean {
+  return legalDirections(player, overpass).every((direction) => candidateSafety(direction, params).space < 0)
 }
 
 // Scores each legal turn (i.e. not a 180° reversal - same rule the reducer enforces for human
@@ -132,7 +141,10 @@ export function chooseCpuDirection({ player, grid, occupied, difficulty, random 
   // know the board.
   const wrapAware = wrapEdges && difficulty === 'hard'
 
-  const scored = candidates.map((direction) => ({ direction, ...candidateSafety(head, direction, grid, occupied, ownSteps, CPU_FLOOD_FILL_CAP, portals, overpass, wrapAware, shielded) })).sort((a, b) => b.space - a.space)
+  // The tick's searches all run on one board, read off `occupied` once.
+  const board = makeSearchBoard(grid, occupied, portals, wrapAware, overpass)
+  const params: CandidateParams = { head, grid, board, ownSteps, cap: CPU_FLOOD_FILL_CAP, portals, wrapEdges: wrapAware, shielded }
+  const scored = candidates.map((direction) => ({ direction, ...candidateSafety(direction, params) })).sort((a, b) => b.space - a.space)
 
   const maxSpace = scored[0].space
   const tiedForBest = scored.filter((s) => s.space === maxSpace)
@@ -147,7 +159,7 @@ export function chooseCpuDirection({ player, grid, occupied, difficulty, random 
     const tied = scored.filter((s) => s.space >= 0 && maxSpace - s.space <= awareness.seekTieToleranceCells)
     if (tied.length > 1) {
       const ranked = tied
-        .map((s) => ({ direction: s.direction, dist: s.cell ? distanceToNearestTarget(s.cell, grid, occupied, targets, CPU_FLOOD_FILL_CAP, portals, wrapAware, overpass, axisOf(s.direction)) : null }))
+        .map((s) => ({ direction: s.direction, dist: s.cell ? distanceFrom(board, s.cell, targets, CPU_FLOOD_FILL_CAP, axisOf(s.direction)) : null }))
         .filter((s): s is { direction: Direction; dist: number } => s.dist !== null)
         .sort((a, b) => a.dist - b.dist)
       if (ranked.length > 0) best = ranked[0].direction
@@ -247,16 +259,17 @@ export function shouldCpuActivate(state: GameState, difficulty: CpuDifficulty, o
   const cpuHead = cpu.trail[cpu.trail.length - 1]
   const humanHead = human.trail[human.trail.length - 1]
   const overpass = state.overpass
-  const ownSpace = candidateSafety(cpuHead, nextDirection(cpu, overpass), state.grid, occupied, cpuOwnSteps, CPU_FLOOD_FILL_CAP, portals, overpass, wrapAware).space
-  const humanSpace = candidateSafety(humanHead, nextDirection(human, overpass), state.grid, occupied, stepsFor(human.effects), CPU_FLOOD_FILL_CAP, portals, overpass, wrapAware).space
+  const board = makeSearchBoard(state.grid, occupied, portals, wrapAware, overpass)
+  const own: CandidateParams = { head: cpuHead, grid: state.grid, board, ownSteps: cpuOwnSteps, cap: CPU_FLOOD_FILL_CAP, portals, wrapEdges: wrapAware }
 
   if (held === 'shield' && awareness.defensiveCounters) {
-    return isCornered(cpu, state.grid, occupied, cpuOwnSteps, portals, overpass, wrapAware)
+    return isCornered(cpu, overpass, own)
   }
   if (held === 'overdrive' && awareness.opportunisticSelfUse) {
-    return !cpu.effects.speed && ownSpace > POWERUP_CPU_OVERDRIVE_MIN_SPACE
+    return !cpu.effects.speed && candidateSafety(nextDirection(cpu, overpass), own).space > POWERUP_CPU_OVERDRIVE_MIN_SPACE
   }
   if ((held === 'hack' || held === 'overclock' || held === 'stasis' || held === 'prune') && awareness.offensiveUse) {
+    const humanSpace = candidateSafety(nextDirection(human, overpass), { ...own, head: humanHead, ownSteps: stepsFor(human.effects) }).space
     return (humanSpace >= 0 && humanSpace < POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD) || random() < POWERUP_CPU_OFFENSIVE_FALLBACK_CHANCE
   }
   return false
@@ -269,4 +282,15 @@ export function applyCpuActivation(state: GameState, difficulty: CpuDifficulty, 
   if (state.phase !== 'playing') return state
   if (!shouldCpuActivate(state, difficulty, occupied, random, portals, wrapEdges)) return state
   return applyActivation(state, CPU_PLAYER)
+}
+
+// The CPU's whole tick, as the round hook plays it (useGameState.ts): its powerup first, then its turn,
+// on the board as it is after that (a Prune cuts a trail back). With what's occupied then, for the
+// tickGame call that follows, built again only when the powerup changed the board.
+export function playCpu(state: GameState, difficulty: CpuDifficulty, options: { powerups: boolean; portals: ReadonlyMap<string, GridCell>; wrapEdges: boolean }): { state: GameState; occupied: ReadonlySet<string> } {
+  const { powerups, portals, wrapEdges } = options
+  const before = buildOccupiedSet(state.players, state.obstacles, state.overpass)
+  const activated = powerups ? applyCpuActivation(state, difficulty, before, undefined, portals, wrapEdges) : state
+  const occupied = activated === state ? before : buildOccupiedSet(activated.players, activated.obstacles, activated.overpass)
+  return { state: applyCpuTurn(activated, difficulty, occupied, undefined, portals, wrapEdges), occupied }
 }

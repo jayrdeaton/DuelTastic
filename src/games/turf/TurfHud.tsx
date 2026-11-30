@@ -1,4 +1,5 @@
 import { MONO_FONT } from '@tastic/hud'
+import { memo } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 
 import { HeldPowerup } from '@/shared/HeldPowerup'
@@ -7,16 +8,19 @@ import { TURF_POWERUP_ICONS } from './constants'
 import type { TurfPowerup, TurfSeat } from './types'
 
 export interface TurfHudProps {
-  ground: Record<TurfSeat, number>
+  ground1: number
+  ground2: number
   totalCells: number
-  timeLeftMs: number
+  // Whole seconds left, so the badges only change when the clock does.
+  secondsLeft: number
   colors: Record<TurfSeat, string>
   // The seats with a person in them: each gets a badge at its own edge of the board, seat 2's turned
   // to face it across the table. Against the CPU only seat 1 has one.
   humanPlayers: TurfSeat[]
   // What each rider is holding, shown while powerups are on: in a person's badge, and on its own at
   // the CPU's edge.
-  held: Record<TurfSeat, TurfPowerup | null>
+  held1: TurfPowerup | null
+  held2: TurfPowerup | null
   powerupsOn: boolean
   // MatchScreen's safe-area insets: all zero unless the round plays under them (Full Screen), when each
   // badge moves in by them, clear of the Dynamic Island, notch and home indicator.
@@ -34,15 +38,16 @@ function percent(cells: number, total: number) {
   return cells > 0 && share < 0.5 ? '<1%' : `${Math.round(share)}%`
 }
 
-function clock(ms: number) {
-  const seconds = Math.ceil(ms / 1000)
+function clock(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
 const Held = ({ powerup }: { powerup: TurfPowerup | null }) => <HeldPowerup icon={powerup && TURF_POWERUP_ICONS[powerup]} />
 
-function Badge({ seat, ground, totalCells, timeLeftMs, colors, held, powerupsOn }: Omit<TurfHudProps, 'humanPlayers' | 'insets'> & { seat: TurfSeat }) {
+function Badge({ seat, ground1, ground2, totalCells, secondsLeft, colors, held1, held2, powerupsOn }: Omit<TurfHudProps, 'humanPlayers' | 'insets'> & { seat: TurfSeat }) {
   const them: TurfSeat = seat === 1 ? 2 : 1
+  const ground = { 1: ground1, 2: ground2 }
+  const held = { 1: held1, 2: held2 }
   return (
     <View style={styles.badge}>
       {powerupsOn && <Held powerup={held[seat]} />}
@@ -50,14 +55,16 @@ function Badge({ seat, ground, totalCells, timeLeftMs, colors, held, powerupsOn 
       <Text style={[styles.text, styles.own]}>{percent(ground[seat], totalCells)}</Text>
       <View style={[styles.dot, { backgroundColor: colors[them] }]} />
       <Text style={styles.text}>{percent(ground[them], totalCells)}</Text>
-      <Text style={[styles.text, styles.clock]}>{clock(timeLeftMs)}</Text>
+      <Text style={[styles.text, styles.clock]}>{clock(secondsLeft)}</Text>
     </View>
   )
 }
 
 // Each player's share of the board, the other's, the clock and what they're holding, at the
 // player's own edge. Drawn over the board but never in the way of a swipe.
-export function TurfHud({ humanPlayers, insets, ...rest }: TurfHudProps) {
+//
+// Memoized, and handed only what it shows: the round renders on every step.
+export const TurfHud = memo(function TurfHud({ humanPlayers, insets, ...rest }: TurfHudProps) {
   return (
     <>
       {SEATS.map((seat) => {
@@ -70,7 +77,7 @@ export function TurfHud({ humanPlayers, insets, ...rest }: TurfHudProps) {
             ) : (
               <View style={styles.badge}>
                 <View style={[styles.dot, { backgroundColor: rest.colors[seat] }]} />
-                <Held powerup={rest.held[seat]} />
+                <Held powerup={seat === 1 ? rest.held1 : rest.held2} />
               </View>
             )}
           </View>
@@ -78,7 +85,7 @@ export function TurfHud({ humanPlayers, insets, ...rest }: TurfHudProps) {
       })}
     </>
   )
-}
+})
 
 const styles = StyleSheet.create({
   // The same translucent chip as Trap's PowerupHud badges.

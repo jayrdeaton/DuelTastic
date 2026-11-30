@@ -73,7 +73,7 @@ describe('chooseTurfCpuMove', () => {
   it('keeps riding its loop while the other rider is still flying home', () => {
     // The same two steps from the trail, but standing there for ten more ticks after a crash.
     const s = outOnALoop({ x: 3, y: 12 })
-    const flying = { ...s, players: { ...s.players, 2: { ...s.players[2], flight: { from: { x: 0, y: 0 }, startTick: s.tick, landsAtTick: s.tick + 10 } } } }
+    const flying = { ...s, players: { ...s.players, 2: { ...s.players[2], flight: { from: { x: 0, y: 0 }, trail: [], startTick: s.tick, landsAtTick: s.tick + 10 } } } }
     expect(chooseTurfCpuMove(flying, 1, 'normal', keepGoingUp, HOME, seeded(1)).direction).toBe('up')
   })
 

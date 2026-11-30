@@ -173,27 +173,54 @@ export interface PickupPlacement {
 // A cell for the next box: about as far from one head as the other, so neither rider is handed it,
 // and not much further from them than it has to be, never right next to either, never at the edge,
 // with its footprint clear. Falls back to any cell that fits; null when none does.
+//
+// One pass marks what's in the way of a footprint and one rates the cells, in arrays of numbers: an
+// object and a list of nine cells for every cell on the board held a slower phone's JS thread for a
+// fifth of a second whenever a box was due (CLAUDE.md, "Android performance on the LG Stylo 6").
 export function pickupCell({ grid, heads, blocked, preferred = () => true }: PickupPlacement, random: () => number): GridCell | null {
+  const { cols, rows } = grid
   const m = PICKUP_EDGE_MARGIN
-  // Best first: fair and preferred, fair, preferred, anywhere. Each cell with its steps from the
-  // nearer head.
-  const pools: { cell: GridCell; steps: number }[][] = [[], [], [], []]
-  for (let y = m; y < grid.rows - m; y++) {
-    for (let x = m; x < grid.cols - m; x++) {
-      if (heads.some((h) => Math.max(Math.abs(h.x - x), Math.abs(h.y - y)) < PICKUP_MIN_DISTANCE)) continue
-      if (pickupFootprint({ x, y }, grid).some(blocked)) continue
-      const a = Math.abs(heads[0].x - x) + Math.abs(heads[0].y - y)
-      const b = Math.abs(heads[1].x - x) + Math.abs(heads[1].y - y)
-      const fair = Math.abs(a - b) <= PICKUP_FAIR_SLACK
-      const liked = preferred(y * grid.cols + x)
-      pools[fair ? (liked ? 0 : 1) : liked ? 2 : 3].push({ cell: { x, y }, steps: Math.min(a, b) })
+  const r = PICKUP_RADIUS_CELLS
+  // Every cell whose footprint reaches a blocked cell.
+  const taken = new Uint8Array(cols * rows)
+  for (let i = 0; i < taken.length; i++) {
+    if (!blocked(i)) continue
+    const x = i % cols
+    const y = (i - x) / cols
+    for (let ty = Math.max(0, y - r); ty <= Math.min(rows - 1, y + r); ty++) taken.fill(1, ty * cols + Math.max(0, x - r), ty * cols + Math.min(cols - 1, x + r) + 1)
+  }
+  // Best first: fair and preferred, fair, preferred, anywhere. Each cell that fits has its pool (one
+  // more than its index, 0 for a cell that doesn't) and its steps from the nearer head.
+  const pools = new Uint8Array(cols * rows)
+  const steps = new Int32Array(cols * rows)
+  const nearest = [Infinity, Infinity, Infinity, Infinity]
+  const [p, q] = heads
+  for (let y = m; y < rows - m; y++) {
+    for (let x = m; x < cols - m; x++) {
+      const i = y * cols + x
+      if (taken[i] === 1) continue
+      const px = Math.abs(p.x - x)
+      const py = Math.abs(p.y - y)
+      if (px < PICKUP_MIN_DISTANCE && py < PICKUP_MIN_DISTANCE) continue
+      const qx = Math.abs(q.x - x)
+      const qy = Math.abs(q.y - y)
+      if (qx < PICKUP_MIN_DISTANCE && qy < PICKUP_MIN_DISTANCE) continue
+      const a = px + py
+      const b = qx + qy
+      const pool = (Math.abs(a - b) <= PICKUP_FAIR_SLACK ? 0 : 2) + (preferred(i) ? 0 : 1)
+      const near = a < b ? a : b
+      pools[i] = pool + 1
+      steps[i] = near
+      if (near < nearest[pool]) nearest[pool] = near
     }
   }
-  const pool = pools.find((p) => p.length > 0)
-  if (!pool) return null
-  const nearest = Math.min(...pool.map((c) => c.steps))
-  const near = pool.filter((c) => c.steps <= nearest + PICKUP_SPREAD)
-  return near[Math.floor(random() * near.length)].cell
+  const best = nearest.findIndex((n) => n !== Infinity)
+  if (best === -1) return null
+  const near: number[] = []
+  for (let i = 0; i < pools.length; i++) if (pools[i] === best + 1 && steps[i] <= nearest[best] + PICKUP_SPREAD) near.push(i)
+  const i = near[Math.floor(random() * near.length)]
+  const x = i % cols
+  return { x, y: (i - x) / cols }
 }
 
 // A new box on `cell`, its powerup picked from the round's. The id is the tick and the cell, which is

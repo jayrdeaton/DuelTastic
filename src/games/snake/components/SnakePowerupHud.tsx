@@ -1,12 +1,17 @@
+import { memo } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
 import { SNAKE_POWERUP_ICONS } from '@/games/snake/constants/snake'
 import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { SnakeEntity } from '@/games/snake/types'
+import { SnakeId, SnakePowerupType } from '@/games/snake/types'
 
 export interface SnakePowerupHudProps {
-  snakes: SnakeEntity[]
+  // What each snake is holding: the same object from one render to the next until either changes,
+  // since it's memoized (see SnakePowerupHud).
+  held: Record<SnakeId, SnakePowerupType | null>
+  // Snake 2 doesn't exist, so it has no badge.
+  solo: boolean
 }
 
 const BADGE_SIZE = 30
@@ -18,7 +23,7 @@ const BADGE_SIZE = 30
 // deliberately understated (small, low-opacity, no per-snake color) - this is a quiet reference, not
 // something that should compete for attention with the board itself. Mirrors Trap's
 // PowerupHud.tsx's identical HeldItemBadge.
-function HeldItemBadge({ heldPowerup }: { heldPowerup: SnakeEntity['heldPowerup'] }) {
+function HeldItemBadge({ heldPowerup }: { heldPowerup: SnakePowerupType | null }) {
   return <View style={styles.badge}>{heldPowerup && <Icon source={SNAKE_POWERUP_ICONS[heldPowerup]} size={16} color='rgba(255,255,255,0.85)' />}</View>
 }
 
@@ -27,33 +32,28 @@ function HeldItemBadge({ heldPowerup }: { heldPowerup: SnakeEntity['heldPowerup'
 // convention SnakeBoardCanvas.tsx's wallPath and TouchInputLayer.tsx's zone split already use), so
 // each badge always sits in that snake's own zone rather than a side fixed regardless of how the
 // device is physically being held. In faceToFace, column doesn't matter (each snake's zone spans
-// the full width): snake 1 stays bottom, snake 2 stays top, regardless of p1OnRight. Solo mode
-// (snakes.length === 1) simply has no snake 2 to render a second badge for. Lock Orientation holds
-// the badges still along with the board's walls and touch zones (the shell's OrientationBridge
-// freezes the shared reading app-wide).
-export function SnakePowerupHud({ snakes }: SnakePowerupHudProps) {
+// the full width): snake 1 stays bottom, snake 2 stays top, regardless of p1OnRight.
+//
+// Memoized, and handed only what it draws: the game renders on every step.
+export const SnakePowerupHud = memo(function SnakePowerupHud({ held, solo }: SnakePowerupHudProps) {
   const { orientationMode, p1OnRight } = useSeatSplit()
-  const snake1 = snakes.find((s) => s.id === 1)
-  const snake2 = snakes.find((s) => s.id === 2)
   const isFaceToFace = orientationMode === 'faceToFace'
   const snake1OnRightSide = !isFaceToFace && p1OnRight
   const snake2OnLeftSide = !isFaceToFace && !p1OnRight
 
   return (
     <>
-      {snake1 && (
-        <View pointerEvents='none' style={snake1OnRightSide ? styles.bottomRight : styles.bottomLeft}>
-          <HeldItemBadge heldPowerup={snake1.heldPowerup} />
-        </View>
-      )}
-      {snake2 && (
+      <View pointerEvents='none' style={snake1OnRightSide ? styles.bottomRight : styles.bottomLeft}>
+        <HeldItemBadge heldPowerup={held[1]} />
+      </View>
+      {!solo && (
         <View pointerEvents='none' style={snake2OnLeftSide ? styles.topLeft : styles.topRight}>
-          <HeldItemBadge heldPowerup={snake2.heldPowerup} />
+          <HeldItemBadge heldPowerup={held[2]} />
         </View>
       )}
     </>
   )
-}
+})
 
 const styles = StyleSheet.create({
   badge: {

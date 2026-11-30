@@ -106,27 +106,62 @@ function roomAhead(grid: GridSize, from: GridCell, direction: Direction): number
 }
 
 // What the CPU reads off the board before deciding anything, in ticks rather than cells, so a rider
-// under Dash, Gust or Frost, or still flying home, counts at its real speed.
+// under Dash, Gust or Frost, or still flying home, counts at its real speed. Each fill is made once,
+// when it's first asked for, and only as far as the cells it's asked about (distanceField's `until`);
+// and one about the other rider isn't made at all while they're too far off, even in a straight line,
+// for the answer to change anything. Nearly every turn, then, makes one short fill, where it made up to
+// six of the whole board: two thirds of a tick on a slower phone's JS thread (CLAUDE.md, "Android
+// performance on the LG Stylo 6").
 interface Reading {
   me: TurfPlayer
   them: TurfPlayer
   outside: boolean
   myBlocked: Uint8Array
-  theirTrail: Uint8Array
-  // Steps from the other rider's head to every cell, around its own walls.
-  theirReach: Int32Array
-  // Steps to its own ground from every cell.
+  // Steps to its own ground, exact from the cells around its head.
   home: Int32Array
   ticksHome: number
   // Ticks until the other rider could cut its trail (no sooner than its Fence comes down); -1 when it
-  // can't, or the CPU is home.
-  threat: number
-  // A distance field to the other rider's trail, when it can get there before that rider gets home
-  // (and before its own trail could be cut), with the other rider's Fence down by then.
-  cut: Int32Array | null
-  // Ticks to the other rider's trail; -1 when they're home.
-  ticksToCut: number
+  // can't, or the CPU is home, or it's longer than `within` ticks.
+  threat: (within: number) => number
+  // Ticks until the other rider could reach a cell (no sooner than its Fence comes down); -1 when
+  // they can't, or it's longer than `within` ticks. `cells` are all it's going to be asked about.
+  theirReach: (cells: GridCell[]) => (cell: GridCell, within: number) => number
+  // Ticks to the other rider's trail, when it's no longer than `within`; -1 when it is, or they're home.
+  ticksToCut: (within: number) => number
+  // A distance field to the other rider's trail, exact around the CPU's head, when it can get there
+  // before that rider gets home (and before its own trail could be cut), with the other rider's Fence
+  // down by then.
+  cut: () => Int32Array | null
 }
+
+// The cells within `reach` steps of a cell, in a straight line, on the board.
+function around(grid: GridSize, cell: GridCell, reach: number): number[] {
+  const cells: number[] = []
+  for (let dy = -reach; dy <= reach; dy++) {
+    const span = reach - Math.abs(dy)
+    for (let dx = -span; dx <= span; dx++) {
+      const c = { x: cell.x + dx, y: cell.y + dy }
+      if (isInBounds(c, grid)) cells.push(cellIndex(c, grid))
+    }
+  }
+  return cells
+}
+
+const straight = (a: GridCell, b: GridCell) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+
+// The fewest steps from a cell to any of a trail's, as if nothing were in the way.
+function straightTo(from: GridCell, trail: readonly GridCell[]): number {
+  let least = Infinity
+  for (const cell of trail) {
+    const steps = straight(from, cell)
+    if (steps < least) least = steps
+  }
+  return least
+}
+
+// How far the CPU's questions about its way home reach from its head: two cells this tick (Dash,
+// Gust) and the one after.
+const HOME_REACH = 3
 
 function read(state: TurfState, seat: TurfSeat, rules: TurfRules): Reading {
   const { grid, owner, tick } = state
@@ -134,26 +169,47 @@ function read(state: TurfState, seat: TurfSeat, rules: TurfRules): Reading {
   const me = state.players[seat]
   const them = state.players[other(seat)]
   const outside = me.trail.length > 0
-  const myTrail = trailMask(grid, me.trail, state.blocked)
-  const theirTrail = trailMask(grid, them.trail, state.blocked)
   // With Cross Your Own Trail on, a rider's own trail is no wall to it, but the arena's walls still are.
-  const myBlocked = rules.ownTrailDeadly ? myTrail : state.blocked
-  const theirBlocked = rules.ownTrailDeadly ? theirTrail : state.blocked
-  const home = distanceField(grid, groundCells(owner, seat), myBlocked)
+  const myBlocked = rules.ownTrailDeadly ? trailMask(grid, me.trail, state.blocked) : state.blocked
+  let theirBlockedMask: Uint8Array | null = null
+  const theirBlocked = () => (theirBlockedMask ??= rules.ownTrailDeadly ? trailMask(grid, them.trail, state.blocked) : state.blocked)
+  const home = distanceField(grid, groundCells(owner, seat), myBlocked, around(grid, me.head, HOME_REACH))
   const ticksHome = ticksForRider(stepsFrom(home, grid, me.head, me.direction), me, tick)
-  const reach = outside ? ticksForRider(stepsFrom(distanceField(grid, me.trail.map(at), theirBlocked), grid, them.head, them.direction), them, tick) : -1
-  const threat = reach < 0 ? -1 : Math.max(reach, ticksLeft(me.effects.shield, tick))
+  const shieldLeft = ticksLeft(me.effects.shield, tick)
 
-  let cut: Int32Array | null = null
-  let ticksToCut = -1
-  if (them.trail.length > 0) {
-    const toTheirTrail = distanceField(grid, them.trail.map(at), myBlocked)
-    ticksToCut = ticksForRider(stepsFrom(toTheirTrail, grid, me.head, me.direction), me, tick)
-    const theirHome = ticksForRider(stepsFrom(distanceField(grid, groundCells(owner, other(seat)), theirBlocked), grid, them.head, them.direction), them, tick)
-    if (ticksToCut > ticksLeft(them.effects.shield, tick) && (theirHome < 0 || ticksToCut < theirHome) && (threat < 0 || ticksToCut < threat)) cut = toTheirTrail
+  let reach: number | null = null
+  const threat = (within: number) => {
+    if (!outside || ticksForRider(straightTo(them.head, me.trail), them, tick) > within) return -1
+    reach ??= ticksForRider(stepsFrom(distanceField(grid, me.trail.map(at), theirBlocked(), around(grid, them.head, 1)), grid, them.head, them.direction), them, tick)
+    return reach < 0 ? -1 : Math.max(reach, shieldLeft)
   }
-  const theirReach = distanceField(grid, [at(them.head)], theirBlocked)
-  return { me, them, outside, myBlocked, theirTrail, theirReach, home, ticksHome, threat, cut, ticksToCut }
+
+  const theirReach = (cells: GridCell[]) => {
+    let field: Int32Array | null = null
+    return (cell: GridCell, within: number) => {
+      if (ticksForRider(straight(them.head, cell), them, tick) > within) return -1
+      field ??= distanceField(grid, [at(them.head)], theirBlocked(), cells.map(at))
+      const ticks = ticksForRider(field[at(cell)], them, tick)
+      return ticks < 0 ? -1 : Math.max(ticks, shieldLeft)
+    }
+  }
+
+  let toTheirTrail: Int32Array | null = null
+  const ticksToCut = (within: number) => {
+    if (them.trail.length === 0 || ticksForRider(straightTo(me.head, them.trail), me, tick) > within) return -1
+    toTheirTrail ??= distanceField(grid, them.trail.map(at), myBlocked, around(grid, me.head, 1))
+    return ticksForRider(stepsFrom(toTheirTrail, grid, me.head, me.direction), me, tick)
+  }
+
+  const cut = () => {
+    if (them.trail.length === 0) return null
+    const theirHome = ticksForRider(stepsFrom(distanceField(grid, groundCells(owner, other(seat)), theirBlocked(), around(grid, them.head, 1)), grid, them.head, them.direction), them, tick)
+    const ticks = ticksToCut(theirHome < 0 ? Infinity : theirHome)
+    if (ticks <= ticksLeft(them.effects.shield, tick) || (theirHome >= 0 && ticks >= theirHome)) return null
+    const threatened = threat(ticks)
+    return threatened < 0 || ticks < threatened ? toTheirTrail : null
+  }
+  return { me, them, outside, myBlocked, home, ticksHome, threat, theirReach, ticksToCut, cut }
 }
 
 // A new loop from where the CPU is: out the way with the most room past its ground (never straight
@@ -204,6 +260,7 @@ export function chooseTurfCpuMove(state: TurfState, seat: TurfSeat, difficulty: 
   const { me, them, outside } = r
   const at = (cell: GridCell) => cellIndex(cell, grid)
   const nextTick = state.tick + 1
+  const theirTrail = trailMask(grid, them.trail, state.blocked)
 
   if (plan?.started && !outside) plan = null
   if (!plan && !outside) plan = makePlan(state, seat, params, random)
@@ -234,42 +291,54 @@ export function chooseTurfCpuMove(state: TurfState, seat: TurfSeat, difficulty: 
         continue
       }
       if (!reachedHome && r.myBlocked[index]) return false
-      if (!fenced && threatened.has(index) && !r.theirTrail[index]) return false
+      if (!fenced && threatened.has(index) && !theirTrail[index]) return false
     }
     return owner[at(cell)] === seat || r.home[at(cell)] >= 0
   }
+  // Where heading `d` lands after this tick, or null when it's back on its own ground by then.
+  const landsAt = (d: Direction) => {
+    let cell = me.head
+    for (let i = 0; i < mySteps; i++) {
+      cell = stepCell(cell, d)
+      if (owner[at(cell)] === seat) return null
+    }
+    return cell
+  }
+  const candidates = [me.direction, LEFT_OF[me.direction], RIGHT_OF[me.direction]]
+  const safeOptions = candidates.filter(safe)
+  const theirReach = r.theirReach(safeOptions.flatMap((d) => landsAt(d) ?? []))
   // Whether heading `d` leaves trail the other rider could reach before the CPU gets it home, within
   // its margin: the cell it lands on, or the trail it already has. Without this it stepped off its
   // ground right in front of an oncoming rider, who rode through that cell the tick after.
   const cuttable = (d: Direction) => {
-    let cell = me.head
-    for (let i = 0; i < mySteps; i++) {
-      cell = stepCell(cell, d)
-      if (owner[at(cell)] === seat) return false
-    }
+    const cell = landsAt(d)
+    if (!cell) return false
     const homeSteps = stepsFrom(r.home, grid, cell, d)
     if (homeSteps < 0) return true
-    const ticksHome = 1 + ticksForRider(homeSteps, me, nextTick)
-    const reach = ticksForRider(r.theirReach[at(cell)], them, state.tick)
-    const reachCell = reach < 0 ? -1 : Math.max(reach, ticksLeft(me.effects.shield, state.tick))
-    const threat = r.threat < 0 ? reachCell : reachCell < 0 ? r.threat : Math.min(r.threat, reachCell)
-    return threat >= 0 && threat - ticksHome <= params.margin
+    const latest = 1 + ticksForRider(homeSteps, me, nextTick) + params.margin
+    return [theirReach(cell, latest), r.threat(latest)].some((ticks) => ticks >= 0 && ticks <= latest)
   }
 
-  const danger = r.threat >= 0 && r.threat - r.ticksHome <= params.margin
+  const threat = r.threat(r.ticksHome + params.margin)
+  const danger = threat >= 0 && threat <= r.ticksHome + params.margin
 
   let seek: Int32Array | null = null
   if (params.seekRange > 0 && !me.held && state.pickups.length > 0 && !danger) {
     const targets = state.pickups.flatMap(({ cell }) => pickupFootprint(cell, grid)).filter((i) => !r.myBlocked[i])
-    const field = distanceField(grid, targets, r.myBlocked)
-    const steps = stepsFrom(field, grid, me.head, me.direction)
-    if (steps > 0 && steps <= params.seekRange && me.trail.length + steps <= params.maxTrail) seek = field
+    // Not even straight there is in reach.
+    const nearest = Math.min(...targets.map((i) => straight(me.head, { x: i % grid.cols, y: Math.floor(i / grid.cols) })))
+    if (nearest <= params.seekRange && me.trail.length + nearest <= params.maxTrail) {
+      const field = distanceField(grid, targets, r.myBlocked, around(grid, me.head, 1))
+      const steps = stepsFrom(field, grid, me.head, me.direction)
+      if (steps > 0 && steps <= params.seekRange && me.trail.length + steps <= params.maxTrail) seek = field
+    }
   }
 
   // What it's riding toward this tick: a distance field to walk down, or a heading from the plan.
   let field: Int32Array | null = null
   let wanted: Direction | null = null
-  if (r.cut && (plan?.aggressive || isSlowed(them.effects, nextTick))) field = r.cut
+  const cut = plan?.aggressive || isSlowed(them.effects, nextTick) ? r.cut() : null
+  if (cut) field = cut
   else if (outside && (danger || me.trail.length >= params.maxTrail)) field = r.home
   else if (seek) field = seek
   else if (outside) {
@@ -277,9 +346,7 @@ export function chooseTurfCpuMove(state: TurfState, seat: TurfSeat, difficulty: 
     else wanted = me.trail.length < plan.depth ? plan.out : plan.side
   } else if (plan) wanted = plan.out
 
-  const candidates = [me.direction, LEFT_OF[me.direction], RIGHT_OF[me.direction]]
-  const safeOptions = candidates.filter(safe)
-  // Of those, the ones that keep its trail out of the other rider's reach, when there are any.
+  // Of the safe ones, the ones that keep its trail out of the other rider's reach, when there are any.
   const calm = safeOptions.filter((d) => !cuttable(d))
   const options = calm.length > 0 ? calm : safeOptions
   let direction: Direction
@@ -317,24 +384,32 @@ export function shouldTurfCpuActivate(state: TurfState, seat: TurfSeat, difficul
   const params = PARAMS[difficulty]
   const r = read(state, seat, rules)
   const { me, them, outside } = r
-  const trouble = outside && r.threat >= 0 && r.threat - r.ticksHome <= params.margin + POWERUP_DANGER_SLACK
+  const inTrouble = () => {
+    const latest = r.ticksHome + params.margin + POWERUP_DANGER_SLACK
+    const threat = r.threat(latest)
+    return threat >= 0 && threat <= latest
+  }
+  const canCutWithin = (ticks: number) => {
+    const toCut = r.ticksToCut(ticks)
+    return toCut > 0 && toCut <= ticks
+  }
   const timed = params.timesPowerups
   switch (held) {
     case 'fence':
-      if (trouble) return true
+      if (inTrouble()) return true
       break
     case 'sod':
-      if (trouble || (timed && outside && me.trail.length >= 8)) return true
+      if ((timed && outside && me.trail.length >= 8) || inTrouble()) return true
       break
     case 'dash':
-      if (trouble || (timed && outside && me.trail.length >= 6 && r.ticksHome >= 6)) return true
+      if ((timed && outside && me.trail.length >= 6 && r.ticksHome >= 6) || inTrouble()) return true
       break
     case 'frost':
-      if (trouble || (timed && r.ticksToCut > 0 && r.ticksToCut <= TURF_EFFECT_TICKS.frost)) return true
+      if (inTrouble() || (timed && canCutWithin(TURF_EFFECT_TICKS.frost))) return true
       break
     case 'mud':
       // Half speed for a while: about as long to cut them as Frost gives, with time to spare.
-      if (trouble || (timed && r.ticksToCut > 0 && r.ticksToCut <= TURF_EFFECT_TICKS.mud / 2)) return true
+      if (inTrouble() || (timed && canCutWithin(TURF_EFFECT_TICKS.mud / 2))) return true
       break
     case 'tangle':
       if (timed && them.trail.length >= 4) return true

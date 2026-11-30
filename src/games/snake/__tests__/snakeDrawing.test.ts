@@ -5,7 +5,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
-import { BODY_SEGMENT_COUNT, drawSnake, glidePath, type SnakeLook, type SnakeMetrics, type SnakeMotion } from '@/games/snake/components/SnakeBoardCanvas'
+import { BODY_SEGMENT_COUNT, bodyChange, drawSnake, glidePath, type SnakeLook, type SnakeMetrics, type SnakeMotion, wrapEcho } from '@/games/snake/components/SnakeBoardCanvas'
 
 // A small stand-in for Skia: colors keep their name, paths record their commands, and a paint keeps
 // its state so the recording canvas below can say what each draw used.
@@ -73,8 +73,8 @@ function recordingCanvas() {
 // A straight snake, 12 cells long, tail at the bottom, heading up.
 const body = Array.from({ length: 12 }, (_, i) => ({ x: 5, y: 20 - i }))
 const metrics: SnakeMetrics = { cellPx: 10, cols: 30, rows: 40, frequency: (2 * Math.PI) / 30, amplitude: 2, rampLength: 30, bandPx: 20 }
-const look: SnakeLook = { color: 'snake', fillColor: 'fill', accentColor: 'accent', alive: true, direction: 'up', speedRingColor: null, controlRingColor: null, shieldRingColor: null }
-const motion: SnakeMotion = { prevBody: body, currBody: body, progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0 }
+const look: SnakeLook = { color: 'snake', fillColor: 'fill', accentColor: 'accent', alive: true, speedRingColor: null, controlRingColor: null, shieldRingColor: null }
+const motion: SnakeMotion = { prevBody: body, currBody: body, direction: 'up', progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0 }
 
 function draw(lookPatch: Partial<SnakeLook> = {}, motionPatch: Partial<SnakeMotion> = {}) {
   const { canvas, draws } = recordingCanvas()
@@ -196,6 +196,56 @@ describe('gliding through a commit', () => {
   })
 })
 
+describe('a second copy of a snake crossing an edge', () => {
+  const grid = { cols: 30, rows: 40 }
+  const up = (head: number, length = 4) => Array.from({ length }, (_, i) => ({ x: 5, y: (head + length - 1 - i + 40) % 40 }))
+
+  it('is drawn a whole board away for as long as the glide crosses one', () => {
+    // From row 0 up onto row 39: the glide ends on row -1, so the copy is 40 rows below.
+    expect(wrapEcho(up(0), up(39), grid, 10)).toEqual({ dx: 0, dy: 400 })
+    // Several cells in one commit, across the edge on the way.
+    expect(wrapEcho(up(1), up(39), grid, 10)).toEqual({ dx: 0, dy: 400 })
+  })
+
+  it('is not drawn otherwise', () => {
+    expect(wrapEcho(up(5), up(4), grid, 10)).toBeNull()
+    expect(wrapEcho(up(5), up(3), grid, 10)).toBeNull()
+    expect(wrapEcho(up(5), up(5), grid, 10)).toBeNull()
+    // A new round's body, nothing to do with the last one's.
+    expect(wrapEcho(up(5), [{ x: 20, y: 20 }], grid, 10)).toBeNull()
+  })
+})
+
+describe('what a step sends', () => {
+  const cells = (...pairs: [number, number][]) => pairs.map(([x, y]) => ({ x, y }))
+  const applied = (before: { x: number; y: number }[], after: { x: number; y: number }[]) => {
+    const { dropped, added } = bodyChange(before, after)
+    const body = before.slice(dropped)
+    for (let i = 0; i < added.length; i += 2) body.push({ x: added[i], y: added[i + 1] })
+    expect(body).toEqual(after)
+    return { dropped, added: added.length / 2 }
+  }
+  const body3 = cells([1, 1], [1, 2], [1, 3])
+
+  it('is the cells added and dropped', () => {
+    expect(applied(body3, cells([1, 2], [1, 3], [1, 4]))).toEqual({ dropped: 1, added: 1 })
+    expect(applied(body3, cells([1, 1], [1, 2], [1, 3], [1, 4]))).toEqual({ dropped: 0, added: 1 })
+    expect(applied(body3, cells([1, 3], [1, 4], [1, 5]))).toEqual({ dropped: 2, added: 2 })
+    // A Constrict.
+    expect(applied(body3, cells([1, 3]))).toEqual({ dropped: 2, added: 0 })
+    expect(applied(body3, body3)).toEqual({ dropped: 0, added: 0 })
+    // A new round.
+    expect(applied(body3, cells([9, 9], [9, 8], [9, 7]))).toEqual({ dropped: 3, added: 3 })
+  })
+
+  it('is right for a body that crosses itself, as one can in a tunnel', () => {
+    const loop = cells([2, 2], [3, 2], [3, 3], [2, 3], [2, 2], [2, 1])
+    expect(applied(loop, [...loop.slice(1), { x: 2, y: 0 }])).toEqual({ dropped: 1, added: 1 })
+    // Its tail's new cell is in it twice, and only the second is where it's got to.
+    expect(applied([...loop, { x: 1, y: 1 }], cells([2, 2], [2, 1], [1, 1], [1, 0]))).toEqual({ dropped: 4, added: 1 })
+  })
+})
+
 describe("the snake board's per-frame work", () => {
   const source = readFileSync(join(__dirname, '..', 'components', 'SnakeBoardCanvas.tsx'), 'utf8')
 
@@ -206,7 +256,7 @@ describe("the snake board's per-frame work", () => {
 
   it('mounts no component or derived value per body segment', () => {
     expect(source).not.toMatch(/BODY_SEGMENT_INDICES|BodySegment\b/)
-    // The snake's picture, the food's pulse (2) and the game-over flash.
-    expect(source.match(/useDerivedValue\(/g)).toHaveLength(4)
+    // The snake's picture, the food's place and pulse (2) and the game-over flash.
+    expect(source.match(/useDerivedValue\(/g)).toHaveLength(5)
   })
 })

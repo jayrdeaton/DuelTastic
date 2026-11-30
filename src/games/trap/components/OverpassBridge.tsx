@@ -4,12 +4,9 @@ import type { Overpass } from '@/games/trap/types'
 
 // The Overpass arena's crossing (utils/overpass.ts), drawn from above as a bridge over a road: the
 // road's two edges run under it the way riders go under, and the deck, with a railing along each
-// side, carries the riders going across. The board layers it with zIndex (Skia sorts a level's
-// groups by it): the road and every trail at 0, the deck at OVERPASS_DECK_Z, and what's on the deck
-// (the trail pieces and heads riding over) at OVERPASS_OVER_Z, so a rider under the bridge shows
-// dimmed through the deck and a rider on it rides over everything.
-export const OVERPASS_DECK_Z = 1
-export const OVERPASS_OVER_Z = 2
+// side, carries the riders going across. The board draws it in that order: the road, every trail and
+// head, the deck over them, then what's on the deck again (the trail pieces and heads riding over), so
+// a rider under the bridge shows dimmed through the deck and a rider on it rides over everything.
 
 // How far the road's edges and the railings run on past the crossing, in cells: a short approach,
 // so it reads as a bridge from either way in.

@@ -1,12 +1,15 @@
+import { memo } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
 import { POWERUP_ICONS } from '@/games/trap/constants/game'
-import { OrientationMode, Player, PlayerState } from '@/games/trap/types'
+import { OrientationMode, Player, PowerupType } from '@/games/trap/types'
 import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
 
 export interface PowerupHudProps {
-  players: Record<Player, PlayerState>
+  // What each player is holding: the same object from one render to the next until either changes,
+  // since it's memoized (see PowerupHud).
+  held: Record<Player, PowerupType | null>
   orientationMode: OrientationMode
   // Only meaningful when orientationMode === 'sideBySide' - see GameBoard.tsx's identical prop.
   p1OnRight: boolean
@@ -30,7 +33,7 @@ const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 // that's a mystery (see GameBoard.tsx's Powerups layer) - once held, it's revealed here. Kept
 // deliberately understated (small, low-opacity, no per-player color) - this is a quiet reference,
 // not something that should compete for attention with the board itself.
-function HeldItemBadge({ heldPowerup }: { heldPowerup: PlayerState['heldPowerup'] }) {
+function HeldItemBadge({ heldPowerup }: { heldPowerup: PowerupType | null }) {
   return <View style={styles.badge}>{heldPowerup && <Icon source={POWERUP_ICONS[heldPowerup]} size={16} color='rgba(255,255,255,0.85)' />}</View>
 }
 
@@ -41,7 +44,9 @@ function HeldItemBadge({ heldPowerup }: { heldPowerup: PlayerState['heldPowerup'
 // than a side fixed regardless of which way the device was rotated. In faceToFace, column doesn't
 // matter (each player's zone spans the full width), so player 1 stays bottom and player 2 stays
 // top regardless of p1OnRight.
-export function PowerupHud({ players, orientationMode, p1OnRight, atComputer = false, insets = NO_INSETS }: PowerupHudProps) {
+//
+// Memoized, and handed only what it draws: the round renders on every step.
+export const PowerupHud = memo(function PowerupHud({ held, orientationMode, p1OnRight, atComputer = false, insets = NO_INSETS }: PowerupHudProps) {
   const p1OnRightSide = orientationMode === 'sideBySide' && p1OnRight
   const p2OnLeftSide = orientationMode === 'sideBySide' && !p1OnRight
   // Each corner's own offsets, pushed in by the insets on the two edges it touches.
@@ -52,14 +57,14 @@ export function PowerupHud({ players, orientationMode, p1OnRight, atComputer = f
   return (
     <>
       <View pointerEvents='none' style={[p1OnRightSide ? styles.bottomRight : styles.bottomLeft, bottomInset, p1Side]}>
-        <HeldItemBadge heldPowerup={players[1].heldPowerup} />
+        <HeldItemBadge heldPowerup={held[1]} />
       </View>
       <View pointerEvents='none' style={[p2OnLeftSide ? styles.topLeft : styles.topRight, p2Side, topInset, atComputer && styles.belowChips]}>
-        <HeldItemBadge heldPowerup={players[2].heldPowerup} />
+        <HeldItemBadge heldPowerup={held[2]} />
       </View>
     </>
   )
-}
+})
 
 const styles = StyleSheet.create({
   badge: {

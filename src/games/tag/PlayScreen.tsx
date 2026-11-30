@@ -52,7 +52,7 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
   const tangled1 = state.players[1].effects.reverse !== null
   const tangled2 = state.players[2].effects.reverse !== null
   const tangled = useMemo<Record<Player, boolean>>(() => ({ 1: tangled1, 2: tangled2 }), [tangled1, tangled2])
-  const held = useMemo(() => ({ 1: state.players[1].held, 2: state.players[2].held }), [state.players])
+  const itSeconds = (seat: TagSeat) => Math.round((state.itTicks[seat] * intervalMs) / 1000)
   const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, rematch, onRoundOutcome, resultDelayMs: () => TAG_RESULT_HOLD_MS })
 
   // A tag lands with a sound and a buzz, and so does a bump into the edge or a pillar, with the crash
@@ -83,7 +83,7 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
         <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} />
       </View>
 
-      {state.phase !== 'onboarding' && <TagHud insets={safeAreaInsetsPx} it={state.it} itTicks={state.itTicks} intervalMs={intervalMs} rule={options.rule} timeLeftMs={timeLeftMs} colors={colors} humanPlayers={humanPlayers} held={held} powerupsOn={options.powerups.length > 0} />}
+      {state.phase !== 'onboarding' && <TagHud insets={safeAreaInsetsPx} it={state.it} itSeconds1={itSeconds(1)} itSeconds2={itSeconds(2)} rule={options.rule} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={options.powerups.length > 0} />}
 
       <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>

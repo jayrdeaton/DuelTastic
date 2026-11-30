@@ -1,8 +1,8 @@
 import { ALL_DIRECTIONS, cellKey, type GridCell, type GridSize, isInBounds, stepCell, wrapCell } from '@tastic/grid'
 
 import type { Axis, Direction, Overpass } from '@/games/trap/types'
-import { countReachableCells, distanceToNearestTarget } from '@/games/trap/utils/floodFill'
 import { axisOf, isOnOverpass, stepKey } from '@/games/trap/utils/overpass'
+import { countFrom, countReachableCells, distanceFrom, distanceToNearestTarget, isBlocked, makeSearchBoard, setBlocked } from '@/shared/searchBoard'
 
 describe('countReachableCells', () => {
   it('counts every cell in a fully open grid', () => {
@@ -215,6 +215,24 @@ describe('the index-walked searches', () => {
       const startAxis: Axis = random() < 0.5 ? 'h' : 'v'
       expect(countReachableCells(start, grid, occupied, maxCount, portals, wrapEdges, overpass, startAxis)).toBe(referenceSearch(start, grid, occupied, null, maxCount, portals, wrapEdges, overpass, startAxis).count)
       expect(distanceToNearestTarget(start, grid, occupied, targets, maxCount, portals, wrapEdges, overpass, startAxis)).toBe(referenceSearch(start, grid, occupied, targets, maxCount, portals, wrapEdges, overpass, startAxis).distance)
+      // A tick's searches share one board: none leaves a mark on it for the next.
+      const board = makeSearchBoard(grid, occupied, portals, wrapEdges, overpass)
+      for (let i = 0; i < 3; i++) {
+        const from = cell()
+        const axis: Axis = random() < 0.5 ? 'h' : 'v'
+        expect(countFrom(board, from, maxCount, axis)).toBe(referenceSearch(from, grid, occupied, null, maxCount, portals, wrapEdges, overpass, axis).count)
+        expect(distanceFrom(board, from, targets, maxCount, axis)).toBe(referenceSearch(from, grid, occupied, targets, maxCount, portals, wrapEdges, overpass, axis).distance)
+        expect(isBlocked(board, from, axis)).toBe(occupied.has(stepKey(from, axis, overpass)))
+      }
+      // A cell taken for a search (a boosted rider's first step) counts as occupied until it's put back.
+      const laid = cell()
+      if (!isBlocked(board, laid, startAxis)) {
+        setBlocked(board, laid, true, startAxis)
+        const withLaid = new Set(occupied).add(stepKey(laid, startAxis, overpass))
+        expect(countFrom(board, start, maxCount, startAxis)).toBe(referenceSearch(start, grid, withLaid, null, maxCount, portals, wrapEdges, overpass, startAxis).count)
+        setBlocked(board, laid, false, startAxis)
+        expect(countFrom(board, start, maxCount, startAxis)).toBe(referenceSearch(start, grid, occupied, null, maxCount, portals, wrapEdges, overpass, startAxis).count)
+      }
     }
   })
 })

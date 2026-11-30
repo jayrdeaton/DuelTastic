@@ -130,6 +130,8 @@ export default function PlayScreen() {
   // a real requestBack() call. Once the round is over (gameOver) its stats are already recorded and
   // nothing is lost, so back exits at once, the same as the result card's own Quit.
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const { confirmVisible, requestBack, cancelBack } = useQuitConfirmation(() => phase !== 'gameOver' && (humanScore > 0 || (opponentScore ?? 0) > 0), safeBack)
   // Leaving the app mid-match (home, app switch, a phone call, Control Center) latches a pause that
   // only the Paused dialog's Resume clears - see @tastic/core's useBackgroundPause. Skipped once the
@@ -246,6 +248,11 @@ export default function PlayScreen() {
   const mesmerized1 = state.snakes.find((s) => s.id === 1)?.effects.control?.type === 'mesmerize'
   const mesmerized2 = state.snakes.find((s) => s.id === 2)?.effects.control?.type === 'mesmerize'
   const controlInverted: Record<SnakeId, boolean> = useMemo(() => ({ 1: mesmerized1, 2: mesmerized2 }), [mesmerized1, mesmerized2])
+
+  // The same for SnakePowerupHud.
+  const held1 = state.snakes.find((s) => s.id === 1)?.heldPowerup ?? null
+  const held2 = state.snakes.find((s) => s.id === 2)?.heldPowerup ?? null
+  const held = useMemo<Record<SnakeId, SnakePowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
 
   // Solo/Vs CPU: only seat 1 is human (Vs CPU's seat 2 is the CPU, driven by the splice inside
   // useSnakeState). 2 Player: both. KeyboardInputLayer's own web-only listener uses this to know
@@ -459,19 +466,51 @@ export default function PlayScreen() {
   const designHeight = state.grid.rows * cellPx
   const boardScale = Math.min(availableWidth / designWidth, availableHeight / designHeight)
 
-  // The Quit Match? and Paused dialogs' shared message. Solo gets its own score-only message (no
-  // opponent to show a "-" pairing against); vsCpu/twoPlayer show both scores in each snake's own
-  // color, same colored-segment convention the other apps use.
-  const progressMessage =
-    mode === 'solo' ? (
-      <Text style={{ color: state.snakes[0]?.color ?? fgMuted }}>Score: {humanScore}</Text>
-    ) : (
+  const color1 = state.snakes[0]?.color ?? fgMuted
+  const color2 = state.snakes[1]?.color ?? fgMuted
+  const { orientationMode } = seatSplit
+  // The chips and the dialogs, rendered only when something in them changes: the screen renders on
+  // every step, and a hidden dialog's hooks would run each time (the other games' MatchOverlays is
+  // memoized for the same reason).
+  const overlays = useMemo(() => {
+    // The Quit Match? and Paused dialogs' shared message. Solo gets its own score-only message (no
+    // opponent to show a "-" pairing against); vsCpu/twoPlayer show both scores in each snake's own
+    // color, same colored-segment convention the other apps use.
+    const progressMessage =
+      mode === 'solo' ? (
+        <Text style={{ color: color1 }}>Score: {humanScore}</Text>
+      ) : (
+        <>
+          <Text style={{ color: color1 }}>{humanScore}</Text>
+          <Text style={{ color: fgMuted }}> - </Text>
+          <Text style={{ color: color2 }}>{opponentScore ?? 0}</Text>
+        </>
+      )
+    return (
       <>
-        <Text style={{ color: state.snakes[0]?.color ?? fgMuted }}>{humanScore}</Text>
-        <Text style={{ color: fgMuted }}> - </Text>
-        <Text style={{ color: state.snakes[1]?.color ?? fgMuted }}>{opponentScore ?? 0}</Text>
+        {/* Kept as its own sibling of the board/gesture tree above, mirroring Trap's/BoxHockey's
+        identically-motivated MatchOverlays split - its live window read's re-renders should never
+        cascade into the board/touch-input subtree. showBack now matches showSettings' own
+        gameOver gating (previously back-only during onboarding) - matches BoxHockey's/AirHockey's/
+        Pong's identical always-available back button, so there's a consistent way out of a finished
+        round beyond GameOverDialog's own Home button. */}
+        <MatchChips playing={!controlsVisible} faceToFace={needsSharedNeutralZone(orientationMode, humanPlayers.length)} onBack={requestBack} onSettings={openSettings} />
+        <SettingsDialog visible={settingsOpen} onDismiss={closeSettings} />
+
+        {/* 2 Player's unlock toasts, a Toaster per seat turned to face it (see the gameOver effect
+        above); every other toast stays on the app's main Toaster (@tastic/shell's Providers.tsx). */}
+        {mode === 'twoPlayer' && <SeatToasters spots={seatSpots} />}
+
+        {/* Fleet-shared @tastic/hud ConfirmDialog, matching BoxHockey's/AirHockey's/Trap's/
+        Pong's identical "Quit Match?" prompt - see onBackPress's own comment above for why it's
+        gated on there being an actual score to lose. Its message is progressMessage above. */}
+        <ConfirmDialog visible={confirmVisible} title='Quit Match?' message={progressMessage} confirmLabel='Quit' cancelLabel='Cancel' icon='alert-circle-outline' destructive={false} onConfirm={handleQuit} onCancel={cancelBack} />
+        {/* Shown when the app comes back from the background mid-match (see useBackgroundPause above):
+        play stays frozen until Resume, so a match never restarts before the player is back and ready. */}
+        <ConfirmDialog visible={backgroundPaused} title='Paused' message={progressMessage} confirmLabel='Resume' cancelLabel='Quit' icon='pause-circle-outline' destructive={false} onConfirm={resume} onCancel={handleQuit} />
       </>
     )
+  }, [mode, color1, color2, fgMuted, humanScore, opponentScore, controlsVisible, orientationMode, humanPlayers, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
       {/* The OS status bar is hidden on this screen only (the shell's RootLayout PLAY_OPTIONS), not on
@@ -487,7 +526,7 @@ export default function PlayScreen() {
         <View style={{ width: designWidth, height: designHeight, transform: [{ scale: boardScale }] }}>
           <SnakeBoard snakes={state.snakes} food={state.food} obstacles={state.obstacles} portals={state.portals} tunnels={state.tunnels} pickups={state.pickups} phase={state.phase} cellPx={cellPx} grid={state.grid} tick={state.tick} tickIntervalMs={tickIntervalMs} wrapEdges={wrapEdges} onboarding={phase === 'onboarding'} />
           <TouchInputLayer mode={touchMode} enabled={phase === 'playing' && !paused} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} />
-          {enabledPowerups.length > 0 && <SnakePowerupHud snakes={state.snakes} />}
+          {enabledPowerups.length > 0 && <SnakePowerupHud held={held} solo={mode === 'solo'} />}
         </View>
       </View>
       <KeyboardInputLayer enabled={phase === 'playing' && !paused} humanPlayers={humanPlayers} controlScheme={controlScheme} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} />
@@ -501,26 +540,7 @@ export default function PlayScreen() {
 
       {phase === 'gameOver' && showGameOverDialog && <GameOverDialog score={humanScore} highScore={Math.max(seatStats(1).byMode[mode].bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && state.outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} seatSpots={seatSpots} />}
 
-      {/* Kept as its own sibling of the board/gesture tree above, mirroring Trap's/BoxHockey's
-      identically-motivated MatchOverlays split - its live window read's re-renders should never
-      cascade into the board/touch-input subtree. showBack now matches showSettings' own
-      gameOver gating (previously back-only during onboarding) - matches BoxHockey's/AirHockey's/
-      Pong's identical always-available back button, so there's a consistent way out of a finished
-      round beyond GameOverDialog's own Home button. */}
-      <MatchChips playing={!controlsVisible} faceToFace={needsSharedNeutralZone(seatSplit.orientationMode, humanPlayers.length)} onBack={requestBack} onSettings={() => setSettingsOpen(true)} />
-      <SettingsDialog visible={settingsOpen} onDismiss={() => setSettingsOpen(false)} />
-
-      {/* 2 Player's unlock toasts, a Toaster per seat turned to face it (see the gameOver effect
-      above); every other toast stays on the app's main Toaster (@tastic/shell's Providers.tsx). */}
-      {mode === 'twoPlayer' && <SeatToasters spots={seatSpots} />}
-
-      {/* Fleet-shared @tastic/hud ConfirmDialog, matching BoxHockey's/AirHockey's/Trap's/
-      Pong's identical "Quit Match?" prompt - see onBackPress's own comment above for why it's
-      gated on there being an actual score to lose. Its message is progressMessage above. */}
-      <ConfirmDialog visible={confirmVisible} title='Quit Match?' message={progressMessage} confirmLabel='Quit' cancelLabel='Cancel' icon='alert-circle-outline' destructive={false} onConfirm={handleQuit} onCancel={cancelBack} />
-      {/* Shown when the app comes back from the background mid-match (see useBackgroundPause above):
-      play stays frozen until Resume, so a match never restarts before the player is back and ready. */}
-      <ConfirmDialog visible={backgroundPaused} title='Paused' message={progressMessage} confirmLabel='Resume' cancelLabel='Quit' icon='pause-circle-outline' destructive={false} onConfirm={resume} onCancel={handleQuit} />
+      {overlays}
     </View>
   )
 }

@@ -1,7 +1,7 @@
-import { ALL_DIRECTIONS, type Direction, type GridCell, isOppositeDirection, stepCell } from '@tastic/grid'
+import { ALL_DIRECTIONS, type Direction, type GridCell, isInBounds, isOppositeDirection, stepCell } from '@tastic/grid'
 import { applyControlInversion } from '@tastic/input'
 
-import { distanceField } from '@/shared/distanceField'
+import { distanceField, distanceOrder, distanceWays } from '@/shared/distanceField'
 import { NO_TURNS } from '@/shared/match/turnQueue'
 import { compensatesForReverse, isFrozen, isShielded, pickupFootprint, speedMultiplier, ticksFor, ticksLeft } from '@/shared/powerups'
 
@@ -39,6 +39,9 @@ const PARAMS: Record<TagCpuDifficulty, CpuParams> = {
 
 // Within this many units of a runner, It is about to tag it.
 const ABOUT_TO_TAG = 3
+
+// Further apart than this many units, no powerup's moment has come (shouldTagCpuActivate).
+const FURTHEST_USE = 16
 
 // How much one tick more before It can reach the best cell a running CPU can get to first is worth,
 // against one step further from It right now.
@@ -100,57 +103,68 @@ export function chooseTagCpuMove(state: TagState, seat: TagSeat, difficulty: Tag
   const options = cleared.length > 0 ? cleared : open
   if (params.wobble > 0 && random() < params.wobble / unit) return options[Math.floor(random() * options.length)]
   const walk = (field: Int32Array, toward: boolean) => best(options, me.direction, (d) => (toward ? -1 : 1) * field[at(stepCell(me.head, d))])
+  // Its own cell and the ones next to it: what most of its questions are about, so a fill for one of
+  // them stops there.
+  const here = [me.head, ...ALL_DIRECTIONS.map((d) => stepCell(me.head, d)).filter((cell) => isInBounds(cell, grid))].map(at)
 
   let toBox: Int32Array | null = null
   if (params.seekRange > 0 && !me.held && state.pickups.length > 0) {
-    const field = distanceField(
-      grid,
-      state.pickups.flatMap((p) => pickupFootprint(p.cell, grid)).filter((i) => !blocked[i]),
-      blocked
-    )
-    const steps = field[at(me.head)]
-    if (steps > 0 && steps <= params.seekRange * unit) toBox = field
+    const box = state.pickups.flatMap((p) => pickupFootprint(p.cell, grid)).filter((i) => !blocked[i])
+    // Not even straight there is in reach.
+    const straight = Math.min(...box.map((i) => Math.abs((i % grid.cols) - me.head.x) + Math.abs(Math.floor(i / grid.cols) - me.head.y)))
+    if (straight <= params.seekRange * unit) {
+      const field = distanceField(grid, box, blocked, here)
+      const steps = field[at(me.head)]
+      if (steps > 0 && steps <= params.seekRange * unit) toBox = field
+    }
   }
 
   if (state.it === seat) {
     let target = them.head
     for (let i = 0; i < Math.round(params.lead * unit) && isOpen(state, stepCell(target, them.direction)); i++) target = stepCell(target, them.direction)
-    const toTarget = distanceField(grid, [at(target)], blocked)
+    const toTarget = distanceField(grid, [at(target)], blocked, here)
     if (toBox && toBox[at(me.head)] * 2 < toTarget[at(me.head)]) return walk(toBox, true)
     return walk(toTarget, true)
   }
 
-  const fromIt = distanceField(grid, [at(them.head)], blocked)
-  // When It could be within reach of each cell (so touching whoever's there), in ticks: never while
-  // this rider is Safe, and not before It's freeze or daze is over.
+  if (!params.readsBoard) return walk(distanceField(grid, [at(them.head)], blocked, here), false)
+  const { field: fromIt, reached, cellAt } = distanceOrder(grid, at(them.head), blocked)
+  // When It could be within reach of a cell this far from it (so touching whoever's there), in ticks:
+  // never while this rider is Safe, and not before It's freeze or daze is over.
   const frozenFor = Math.max(0, state.frozenThrough - tick, them.dazedThrough - tick)
   const safeFor = ticksLeft(me.effects.shield, tick)
   const itReach = Math.floor(state.measures.reach)
-  const itArrives = (i: number) => Math.max(safeFor, frozenFor + ticksFor(Math.max(0, fromIt[i] - itReach) / TAG_IT_SPEED, them.effects, tick))
+  const itArrives = (steps: number) => Math.max(safeFor, frozenFor + ticksFor(Math.max(0, steps - itReach) / TAG_IT_SPEED, them.effects, tick))
   // When this rider could get somewhere, after its own daze.
   const dazedFor = Math.max(0, me.dazedThrough - tick)
   const myTicks = (steps: number) => dazedFor + ticksFor(steps, me.effects, tick)
-  if (toBox && myTicks(toBox[at(me.head)]) + 2 * unit < itArrives(at(state.pickups[0].cell))) return walk(toBox, true)
-  if (!params.readsBoard) return walk(fromIt, false)
-  // It's arrival at every cell, once for all the headings, and how many steps this rider can take
-  // before each tick count, so the loop over the board for each heading is plain arithmetic (it runs
-  // over thousands of cells a decision).
-  const arrivals = new Float64Array(fromIt.length)
-  for (let i = 0; i < arrivals.length; i++) arrivals[i] = itArrives(i)
-  const plainPace = !me.effects.speed
-  return best(options, me.direction, (d) => {
-    const next = stepCell(me.head, d)
-    const mine = distanceField(grid, [at(next)], blocked)
-    let escape = 0
-    for (let i = 0; i < mine.length; i++) {
-      const steps = mine[i]
-      if (steps < 0) continue
-      const arrives = arrivals[i]
-      if (arrives <= escape) continue
-      if ((plainPace ? dazedFor + steps : myTicks(steps)) + unit < arrives) escape = arrives
-    }
-    return ESCAPE_WEIGHT * escape + fromIt[at(next)]
-  })
+  if (toBox && myTicks(toBox[at(me.head)]) + 2 * unit < itArrives(fromIt[at(state.pickups[0].cell)])) return walk(toBox, true)
+
+  // For each heading, the latest It could arrive at any cell this rider can get to first that way: the
+  // furthest from It of those, so looking from the furthest in, the first one found. It's all on one
+  // more fill: how far each cell is from here, and which ways out are the short ones (distanceWays).
+  // The times go by the steps there, so each is worked out once for each number of steps.
+  const { steps: fromHere, ways } = distanceWays(grid, at(me.head), blocked)
+  const arrivals: number[] = []
+  const gets: number[] = []
+  const escape: Record<Direction, number> = { up: 0, down: 0, left: 0, right: 0 }
+  let looking = options.map((d) => ({ d, bit: 1 << ALL_DIRECTIONS.indexOf(d) }))
+  for (let k = reached - 1; k >= 0 && looking.length > 0; k--) {
+    const i = cellAt(k)
+    const steps = fromHere[i]
+    if (steps < 0) continue
+    const it = (arrivals[fromIt[i]] ??= itArrives(fromIt[i]))
+    // Too far whichever way it goes.
+    if (steps > 0 && (gets[steps - 1] ??= myTicks(steps - 1) + unit) >= it) continue
+    const found = looking.filter(({ bit }) => {
+      const there = ways[i] & bit ? steps - 1 : steps + 1
+      return (gets[there] ??= myTicks(there) + unit) < it
+    })
+    if (found.length === 0) continue
+    for (const { d } of found) escape[d] = it
+    looking = looking.filter((way) => !found.includes(way))
+  }
+  return best(options, me.direction, (d) => ESCAPE_WEIGHT * escape[d] + fromIt[at(stepCell(me.head, d))])
 }
 
 // Whether the CPU uses the powerup it's holding this tick.
@@ -170,8 +184,10 @@ export function shouldTagCpuActivate(state: TagState, seat: TagSeat, difficulty:
   const them = state.players[otherSeat(seat)]
   const nextTick = state.tick + 1
   const isIt = state.it === seat
-  // How far apart they are, in units.
-  const apart = distanceField(grid, [cellIndex(them.head, grid)], blocked)[cellIndex(me.head, grid)] / state.measures.unit
+  // How far apart they are, in units: as far as makes no difference below when they're that far even in
+  // a straight line.
+  const straight = (Math.abs(me.head.x - them.head.x) + Math.abs(me.head.y - them.head.y)) / state.measures.unit
+  const apart = straight > FURTHEST_USE ? straight : distanceField(grid, [cellIndex(them.head, grid)], blocked, [cellIndex(me.head, grid)])[cellIndex(me.head, grid)] / state.measures.unit
   const itCanTag = nextTick > state.frozenThrough && !isFrozen(state.players[state.it].effects, nextTick) && !isDazed(state.players[state.it], nextTick)
   const trouble = !isIt && itCanTag && apart <= ABOUT_TO_TAG && !isShielded(me.effects, nextTick)
   // As It, nothing's worth using until its own freeze after a tag (or a daze) is over.

@@ -48,6 +48,16 @@ describe('a tick re-renders neither the touch layer nor the overlays', () => {
     expect(handleActivate).not.toMatch(/\[[^\]\n]*state\.snakes/)
   })
 
+  it("memoizes Snake's held-powerup badges, chips and dialogs, and keys them on what they show", () => {
+    expect(readFileSync(join(__dirname, '..', 'games', 'snake', 'components', 'SnakePowerupHud.tsx'), 'utf8')).toMatch(/export const SnakePowerupHud = memo\(/)
+    const snake = readFileSync(join(__dirname, '..', 'games', 'snake', 'PlayScreen.tsx'), 'utf8')
+    expect(snake).toMatch(/const held = useMemo[^\n]*\[held1, held2\]\)/)
+    const overlays = snake.match(/const overlays = useMemo\([^]*?\n {2}\}, \[([^\]]*)\]\)/)
+    expect(overlays?.[0]).toMatch(/<MatchChips\b[^]*<SettingsDialog\b[^]*<ConfirmDialog\b/)
+    expect(overlays?.[0]).not.toMatch(/=\{\(\) =>/)
+    expect(overlays?.[1]).not.toMatch(/state\b/)
+  })
+
   it('skips the touch layer when its parent re-renders with the same props', async () => {
     const props = {
       orientationMode: 'faceToFace' as const,
@@ -75,6 +85,21 @@ describe('a tick re-renders neither the touch layer nor the overlays', () => {
     expect(round).toMatch(/const currentDirections = useMemo/)
     // A memo on state.players (a new object every tick) would hand the layer new props every tick.
     expect(round).not.toMatch(/const (currentDirections|controlInverted|tangled)\b[^\n]*\[state\.players\]\)/)
+  })
+
+  it.each(['turf', 'tag'] as const)("memoizes %s's badges, and hands them only numbers, seats and objects that last", (game) => {
+    const hud = game === 'turf' ? 'TurfHud' : 'TagHud'
+    expect(readFileSync(join(__dirname, '..', 'games', game, `${hud}.tsx`), 'utf8')).toMatch(new RegExp(`export const ${hud} = memo\\(`))
+    const badges = source(game).match(new RegExp(`<${hud}\\b[^]*?/>`))?.[0]
+    expect(badges).toBeDefined()
+    // A new object or callback every tick, or the time left to the millisecond, would render them every step.
+    expect(badges).not.toMatch(/=\{\{|=>|=\{state\.(ground|players|itTicks)\}|=\{timeLeftMs\}/)
+    expect(badges).toMatch(/secondsLeft=\{Math\.ceil\(timeLeftMs \/ 1000\)\}/)
+  })
+
+  it("memoizes Trap's held-powerup badges, and keys them on what's held", () => {
+    expect(readFileSync(join(__dirname, '..', 'games', 'trap', 'components', 'PowerupHud.tsx'), 'utf8')).toMatch(/export const PowerupHud = memo\(/)
+    expect(source('trap')).toMatch(/const held = useMemo[^\n]*\[held1, held2\]\)/)
   })
 
   it.each(Object.keys(ROUNDS) as (keyof typeof ROUNDS)[])('%s hands the overlays no callback made in render', (game) => {

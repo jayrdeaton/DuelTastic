@@ -1,4 +1,4 @@
-import { activateEffect, addEffect, cellsOnTick, compensatesForReverse, type Effects, expireEffects, isFrozen, isShielded, isSlowed, newPickup, NO_EFFECTS, type Pickup, PICKUP_EDGE_MARGIN, PICKUP_FAIR_SLACK, PICKUP_MIN_DISTANCE, pickupCell, pickupFootprint, pickupRadiusPx, speedMultiplier, takePickup, ticksFor, ticksLeft } from '../powerups'
+import { activateEffect, addEffect, cellsOnTick, compensatesForReverse, type Effects, expireEffects, isFrozen, isShielded, isSlowed, newPickup, NO_EFFECTS, type Pickup, PICKUP_EDGE_MARGIN, PICKUP_FAIR_SLACK, PICKUP_MIN_DISTANCE, PICKUP_SPREAD, pickupCell, pickupFootprint, pickupRadiusPx, speedMultiplier, takePickup, ticksFor, ticksLeft } from '../powerups'
 
 const grid = { cols: 30, rows: 30 }
 const steps = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
@@ -98,6 +98,40 @@ describe('pickups', () => {
       expect(cell.x).toBeGreaterThanOrEqual(25)
     }
     expect(pickupCell({ grid, heads, blocked: () => true }, () => 0)).toBeNull()
+  })
+
+  // Rated cell by cell, as it's put: the rules in one place, to hold the quicker version to.
+  function plainly({ grid: g, heads: hs, blocked, preferred = () => true }: Parameters<typeof pickupCell>[0], random: () => number) {
+    const pools: { cell: { x: number; y: number }; steps: number }[][] = [[], [], [], []]
+    for (let y = PICKUP_EDGE_MARGIN; y < g.rows - PICKUP_EDGE_MARGIN; y++) {
+      for (let x = PICKUP_EDGE_MARGIN; x < g.cols - PICKUP_EDGE_MARGIN; x++) {
+        if (hs.some((h) => Math.max(Math.abs(h.x - x), Math.abs(h.y - y)) < PICKUP_MIN_DISTANCE)) continue
+        if (pickupFootprint({ x, y }, g).some(blocked)) continue
+        const [a, b] = hs.map((h) => Math.abs(h.x - x) + Math.abs(h.y - y))
+        const pool = (Math.abs(a - b) <= PICKUP_FAIR_SLACK ? 0 : 2) + (preferred(y * g.cols + x) ? 0 : 1)
+        pools[pool].push({ cell: { x, y }, steps: Math.min(a, b) })
+      }
+    }
+    const pool = pools.find((p) => p.length > 0)
+    if (!pool) return null
+    const nearest = Math.min(...pool.map((c) => c.steps))
+    const near = pool.filter((c) => c.steps <= nearest + PICKUP_SPREAD)
+    return near[Math.floor(random() * near.length)].cell
+  }
+
+  it('picks the cell the rules do on random boards', () => {
+    let seed = 3
+    const random = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
+    for (let board = 0; board < 200; board++) {
+      const g = { cols: 5 + Math.floor(random() * 25), rows: 5 + Math.floor(random() * 25) }
+      const mask = (share: number) => Array.from({ length: g.cols * g.rows }, () => random() < share)
+      const walls = mask(random() * 0.12)
+      const liked = mask(random())
+      const head = () => ({ x: Math.floor(random() * g.cols), y: Math.floor(random() * g.rows) })
+      const placement = { grid: g, heads: [head(), head()] as const, blocked: (i: number) => walls[i], preferred: (i: number) => liked[i] }
+      const roll = random()
+      expect(pickupCell(placement, () => roll)).toEqual(plainly(placement, () => roll))
+    }
   })
 
   it('names a new box by its tick and cell, with one of the round’s powerups', () => {
