@@ -72,7 +72,7 @@ function recordingCanvas() {
 
 // A straight snake, 12 cells long, tail at the bottom, heading up.
 const body = Array.from({ length: 12 }, (_, i) => ({ x: 5, y: 20 - i }))
-const metrics: SnakeMetrics = { cellPx: 10, cols: 30, rows: 40, frequency: (2 * Math.PI) / 30, amplitude: 2, rampLength: 30, bandPx: 20 }
+const metrics: SnakeMetrics = { cellPx: 10, cols: 30, rows: 40, portals: [], frequency: (2 * Math.PI) / 30, amplitude: 2, rampLength: 30, bandPx: 20 }
 const look: SnakeLook = { color: 'snake', fillColor: 'fill', accentColor: 'accent', alive: true, speedRingColor: null, controlRingColor: null, shieldRingColor: null }
 const motion: SnakeMotion = { prevBody: body, currBody: body, direction: 'up', progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0 }
 
@@ -163,9 +163,9 @@ describe('gliding through a commit', () => {
     const glide = glidePath(body, advance(body, 3), grid)
     expect(glide).toEqual(expect.objectContaining({ steps: 3, tailSteps: 3 }))
     expect(glide?.path.slice(-3)).toEqual([
-      { x: 5, y: 8 },
-      { x: 5, y: 7 },
-      { x: 5, y: 6 }
+      { x: 5, y: 8, s: 12 },
+      { x: 5, y: 7, s: 13 },
+      { x: 5, y: 6, s: 14 }
     ])
   })
 
@@ -183,7 +183,7 @@ describe('gliding through a commit', () => {
   it('still unwraps a step across the edge, so the head slides off it', () => {
     const right = Array.from({ length: 6 }, (_, i) => ({ x: metrics.cols - 6 + i, y: 4 }))
     const wrapped = [...right.slice(1), { x: 0, y: 4 }]
-    expect(glidePath(right, wrapped, grid)?.path.at(-1)).toEqual({ x: metrics.cols, y: 4 })
+    expect(glidePath(right, wrapped, grid)?.path.at(-1)).toEqual({ x: metrics.cols, y: 4, s: 6 })
   })
 
   it('slides the tail along with cells trimmed off it', () => {
@@ -193,6 +193,104 @@ describe('gliding through a commit', () => {
 
   it("draws a body it can't follow where it is", () => {
     expect(glidePath(body, [{ x: 1, y: 1 }], grid)).toBeNull()
+  })
+})
+
+// A gate sends a snake that steps onto it straight to the other of the pair, so its body has a cell by
+// the one and the next on the other. Its head used to be drawn sliding in from the board's corner
+// instead, as if it had wrapped round both edges, and the next step turned it through half a circle.
+describe('going through a gate', () => {
+  const portals = [{ a: { x: 3, y: 10 }, b: { x: 25, y: 30 } }]
+  // Going up the column into the gate at (3, 10) and out of the one at (25, 30).
+  const before = Array.from({ length: 12 }, (_, i) => ({ x: 3, y: 22 - i }))
+  const into = [...before.slice(1), { x: 25, y: 30 }]
+  const after = [...into.slice(1), { x: 25, y: 29 }]
+  const drawGate = (prevBody: typeof before, currBody: typeof before, progress: number) => {
+    const { canvas, draws } = recordingCanvas()
+    drawSnake(canvas as never, look, { ...motion, prevBody, currBody, progress }, { ...metrics, portals })
+    return draws
+  }
+  const points = (d: Draw) => (d.ops ?? []).map((op) => ({ kind: op[0], ...(([x, y]) => ({ x, y }))(op.slice(1).split(',').map(Number)) }))
+  const nose = (draws: Draw[]) => points(draws[3 * BODY_SEGMENT_COUNT + 3])[0]
+  const outline = (draws: Draw[]) => draws.slice(0, BODY_SEGMENT_COUNT).flatMap(points)
+
+  it('slides its head on into it, then on out of the other one, facing the way it is going', () => {
+    for (const progress of [0.1, 0.5, 0.9]) {
+      // From (3, 11)'s center, at y 115, to the gate's, at 105: its nose 0.74 of a cell ahead.
+      expect(nose(drawGate(before, into, progress)).x).toBeCloseTo(35)
+      expect(nose(drawGate(before, into, progress)).y).toBeCloseTo(115 - 10 * progress - 7.4)
+      expect(nose(drawGate(into, after, progress)).x).toBeCloseTo(255)
+      expect(nose(drawGate(into, after, progress)).y).toBeCloseTo(305 - 10 * progress - 7.4)
+    }
+    // At the end of the step it's on the other one.
+    expect(nose(drawGate(before, into, 1)).y).toBeCloseTo(305 - 7.4)
+  })
+
+  it('draws the body into the one and out of the other, and nothing between', () => {
+    const drawn = outline(drawGate(into, after, 0.5))
+    // The wave moves a point up to 2px to the side.
+    const near = (x: number, y: number) => drawn.some((at) => Math.hypot(at.x - x, at.y - y) < 2.5)
+    expect(near(35, 105)).toBe(true)
+    expect(near(255, 305)).toBe(true)
+    for (const path of drawGate(into, after, 0.5)
+      .slice(0, 3 * BODY_SEGMENT_COUNT)
+      .map(points)) {
+      path.forEach((at, i) => {
+        if (at.kind === 'L') expect(Math.hypot(at.x - path[i - 1].x, at.y - path[i - 1].y)).toBeLessThan(10)
+      })
+    }
+  })
+
+  it('is as long across it, and as thick along it, as on a straight run', () => {
+    const straight = (cells: typeof before, by: number) => cells.map((_, i) => ({ x: 3, y: 22 - by - i }))
+    const widths = (draws: Draw[]) => draws.slice(0, 3 * BODY_SEGMENT_COUNT).map((d) => d.width)
+    for (const progress of [0.25, 0.75]) {
+      widths(drawGate(into, after, progress)).forEach((width, i) => expect(width).toBeCloseTo(widths(drawGate(straight(before, 1), straight(before, 2), progress))[i]))
+    }
+  })
+
+  it('slides its tail into it and then out of the other one', () => {
+    const tail = (draws: Draw[]) => outline(draws)[0]
+    // Its tail on the cell by the gate, its next cell out of the other.
+    const leaving = [{ x: 3, y: 11 }, ...Array.from({ length: 8 }, (_, i) => ({ x: 25, y: 30 - i }))]
+    const gone = [...leaving.slice(1), { x: 25, y: 22 }]
+    expect(tail(drawGate(leaving, gone, 0.5)).x).toBeCloseTo(35, 0)
+    expect(tail(drawGate(leaving, gone, 0.5)).y).toBeCloseTo(110, 0)
+    expect(tail(drawGate(gone, [...gone.slice(1), { x: 25, y: 21 }], 0.5)).y).toBeCloseTo(300, 0)
+  })
+
+  it('needs no second copy, and takes several cells in one commit', () => {
+    expect(wrapEcho(before, into, { cols: 30, rows: 40 }, 10, portals)).toBeNull()
+    const three = [...into.slice(2), { x: 25, y: 29 }, { x: 25, y: 28 }]
+    expect(wrapEcho(before, three, { cols: 30, rows: 40 }, 10, portals)).toBeNull()
+    expect(nose(drawGate(before, three, 1 / 6)).y).toBeCloseTo(110 - 7.4)
+    expect(nose(drawGate(before, three, 0.5)).y).toBeCloseTo(300 - 7.4)
+  })
+})
+
+describe('over a wrapped edge', () => {
+  const rows = metrics.rows
+  const noseOf = (draws: Draw[]) => draws[3 * BODY_SEGMENT_COUNT + 3].ops?.[0].slice(1).split(',').map(Number) ?? []
+  // Going up over the top edge, its head on row `head`.
+  const up = (head: number) => Array.from({ length: 6 }, (_, i) => ({ x: 5, y: (head + 5 - i + rows) % rows }))
+
+  it('keeps facing the way it is going on the step after', () => {
+    // It used to turn through half a circle over that step.
+    for (const progress of [0.1, 0.5]) {
+      const [x, y] = noseOf(draw({}, { prevBody: up(rows - 1), currBody: up(rows - 2), progress }))
+      expect(x).toBeCloseTo(55)
+      expect(y).toBeCloseTo((rows - 1 - progress) * 10 + 5 - 7.4)
+    }
+  })
+
+  it('slides its tail off the edge, not back across the board', () => {
+    // Its tail on row 0 and the rest of it at the bottom.
+    const first =
+      draw({}, { prevBody: up(rows - 5), currBody: up(rows - 6), progress: 0.5 })[0]
+        .ops?.[0].slice(1)
+        .split(',')
+        .map(Number) ?? []
+    expect(first[1]).toBeCloseTo(0, 0)
   })
 })
 

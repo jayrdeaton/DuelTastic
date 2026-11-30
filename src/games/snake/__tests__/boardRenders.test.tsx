@@ -37,8 +37,8 @@ describe("Snake's board", () => {
       state = step(state)
       const before = boardRenders.changes
       await view.rerender(<SnakeBoard {...props(state)} />)
-      // Each step does send both snakes on: its body, and its glide started again.
-      expect(boardRenders.changes - before).toBeGreaterThanOrEqual(6)
+      // Each step does send both snakes on.
+      expect(boardRenders.changes - before).toBeGreaterThanOrEqual(2)
     }
     expect(state.phase).toBe('playing')
     expect(state.tick).toBe(start + 10)
@@ -55,8 +55,8 @@ describe("Snake's board", () => {
     state = step(state)
     expect(state.snakes[0].score).toBe(1)
     await view.rerender(<SnakeBoard {...props(state)} />)
-    // The snake's body and glide, its bigger head, and where the food is now.
-    expect(boardRenders.changes - before).toBeGreaterThanOrEqual(5)
+    // The snake's step, its bigger head, and where the food is now.
+    expect(boardRenders.changes - before).toBeGreaterThanOrEqual(3)
     expect(boardRenders.canvas).toBe(1)
 
     let wrapped: SnakeGameState = { ...state, wrapEdges: true }

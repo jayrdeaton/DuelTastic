@@ -26,8 +26,10 @@ import { Easing, type FrameInfo, type SharedValue, useDerivedValue, useFrameCall
 import { SNAKE_DEATH_FADE_BAND_CELLS, SNAKE_POWERUP_EFFECT_COLORS, SNAKE_POWERUP_PICKUP_RADIUS_RATIO, SNAKE_POWERUP_PULSE_DURATION_MS, SNAKE_POWERUP_PULSE_SCALE, SNAKE_POWERUP_SPAWN_FADE_MS, snakeDeathFadeMs } from '@/games/snake/constants/snake'
 import { type SeatSplit, useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
 import { Direction, GridCell, GridSize, SnakeEntity, SnakeGameState, SnakePortal, SnakePowerupPickup, SnakeTunnel } from '@/games/snake/types'
+import { advanceSnake, latestBody, queueSnakeStep, restingSnake, type SnakeGlide, snakeProgress, turnSnake } from '@/games/snake/utils/snakeGlide'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
 import { Gates, useGateColors } from '@/shared/match/Gates'
+import { MAX_FRAME_MS } from '@/shared/match/glideClock'
 import { splitWallPath } from '@/shared/match/SplitWalls'
 import { boardStructureColor } from '@/shared/match/structureColor'
 
@@ -47,7 +49,7 @@ export interface SnakeBoardProps {
   cellPx: number
   grid: GridSize
   // Drives every snake's between-tick glide (see useSnake) - `tick` resets to 0 on a fresh round
-  // so retry snaps instead of gliding across the board, `tickIntervalMs` is the glide's duration.
+  // so retry snaps instead of gliding across the board, `tickIntervalMs` is what a tick's glide takes.
   tick: number
   tickIntervalMs: number
   // The round's Settings.wrapEdges: see Walls' own comment on what this hides and why.
@@ -71,6 +73,12 @@ function cellCenter(cell: GridCell, cellPx: number) {
 
 type Point = { x: number; y: number }
 
+// A point on a snake's way. `out` marks where it comes out of a gate: the way carries straight on there
+// from the gate it went into, wherever on the board that is, with nothing drawn between.
+interface WayPoint extends Point {
+  out?: boolean
+}
+
 // A densified centerline sample - step 1/2's output. `nx`/`ny` is the unit perpendicular to the
 // local tangent at this sample (used by the wave offset below), `dist` is this sample's cumulative
 // arc length from the tail (index 0), used both for the head-relative amplitude ramp and the body's
@@ -80,8 +88,8 @@ interface Sample extends Point {
   ny: number
   dist: number
   // True when this sample is the first point of a new, visually disconnected piece - i.e. the raw
-  // point before it is NOT really grid-adjacent, because a wrapEdges crossing sits between them.
-  // buildGlideBody's own wrap-snap only stops the HEAD from gliding across a wrap the instant it
+  // point before it is NOT really grid-adjacent, because a wrapEdges crossing or a gate sits between
+  // them. unwrapDelta only stops the HEAD from gliding back across a wrap the instant it
   // happens; the resulting seam then stays put in the settled body array for many ticks afterward
   // as the snake keeps moving (until its tail finally passes it). This flag is what stops
   // buildBodyPieces from drawing a straight line across THAT - moveTo-ing past the gap instead of
@@ -139,18 +147,18 @@ const BODY_OUTLINE_THICKNESS_RATIO = 0.08
 // SnakePicture's `picture` useDerivedValue - unlike a fixed grid body, the interpolated centers below
 // move continuously between ticks (see interpolateBody's own comment), so this can no longer be
 // memoized to once-per-tick the way it used to be.
-function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
+function buildCenterlineSamples(centers: WayPoint[], cellPx: number): Sample[] {
   'worklet'
   if (centers.length === 0) return []
   const maxLegitSegLen = MAX_LEGIT_SEGMENT_CELLS * cellPx
 
   // Step 1: densify every segment with linearly-interpolated extra points roughly every
-  // SAMPLE_SPACING_PX apart. Body cells are always exactly one grid-step apart UNLESS a wrapEdges
-  // seam sits between them (Snake has no portal-style non-adjacent jumps the way Trap does
-  // otherwise), so a plain lerp per segment is geometrically correct everywhere except there - a
-  // seam has nothing sensible to interpolate (the two ends are on opposite sides of the board), so
-  // `b` is pushed straight through as its own disconnected point instead of lerping across the gap.
-  const raw: Point[] = [centers[0]]
+  // SAMPLE_SPACING_PX apart. Body cells are always exactly one grid-step apart UNLESS a wrapEdges seam
+  // or a gate (WayPoint.out) sits between them, so a plain lerp per segment is geometrically correct
+  // everywhere except there - a seam has nothing sensible to interpolate (the two ends are on opposite
+  // sides of the board), so `b` is pushed straight through as its own disconnected point instead of
+  // lerping across the gap.
+  const raw: WayPoint[] = [centers[0]]
   const rawSeam: boolean[] = [false]
   for (let i = 1; i < centers.length; i++) {
     const a = centers[i - 1]
@@ -158,7 +166,7 @@ function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
     const dx = b.x - a.x
     const dy = b.y - a.y
     const segLen = Math.hypot(dx, dy)
-    if (segLen > maxLegitSegLen) {
+    if (b.out || segLen > maxLegitSegLen) {
       raw.push(b)
       rawSeam.push(true)
       continue
@@ -178,10 +186,11 @@ function buildCenterlineSamples(centers: Point[], cellPx: number): Sample[] {
   const samples: Sample[] = new Array(raw.length)
   let cumulative = 0
   for (let i = 0; i < raw.length; i++) {
-    // A seam's true pixel gap is the wrap distance itself - substituting one cell's worth instead
+    // A wrap's true pixel gap is the wrap distance itself - substituting one cell's worth instead
     // keeps the taper/wave/fade math below (all purely dist-based) proportional to the body's
-    // actual cell count rather than one huge jump dominating the total.
-    if (i > 0) cumulative += rawSeam[i] ? cellPx : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y)
+    // actual cell count rather than one huge jump dominating the total. A gate has no length of its
+    // own: the step through it is the one into it.
+    if (i > 0) cumulative += raw[i].out ? 0 : rawSeam[i] ? cellPx : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y)
     const hasPrev = i > 0 && !rawSeam[i]
     const hasNext = i < raw.length - 1 && !rawSeam[i + 1]
     const prev = hasPrev ? raw[i - 1] : raw[i]
@@ -231,6 +240,45 @@ function unwrapDelta(raw: number, size: number): number {
 // something else this can't glide through, so the snake is just drawn where it is.
 const MAX_GLIDE_STEPS = MAX_STEPS_PER_TICK * 4
 
+// A cell on a snake's way, and how far along it that is, in cells.
+interface WayCell extends WayPoint {
+  s: number
+}
+
+// The gate a snake goes into to come out at `cell`, or null when there's no gate there. A cell of the
+// body on a gate was always come out at (the engine sends a snake that steps onto one straight to the
+// other of the pair), so the way there runs into that other one first.
+function gateInto(cell: GridCell, portals: readonly SnakePortal[]): GridCell | null {
+  'worklet'
+  for (const { a, b } of portals) {
+    if (cell.x === b.x && cell.y === b.y) return a
+    if (cell.x === a.x && cell.y === a.y) return b
+  }
+  return null
+}
+
+// Carries the way on from the body's cell `from` to the next, `to`: through a gate, into the one and
+// out of the other, or a cell on - unwrapped across an edge when `unwrap` is set.
+function carryOn(path: WayCell[], from: GridCell, to: GridCell, grid: GridSize, portals: readonly SnakePortal[], unwrap: boolean) {
+  'worklet'
+  const last = path[path.length - 1]
+  const s = last.s + 1
+  const gate = gateInto(to, portals)
+  if (gate && Math.abs(gate.x - from.x) + Math.abs(gate.y - from.y) === 1) {
+    path.push({ x: last.x + gate.x - from.x, y: last.y + gate.y - from.y, s })
+    path.push({ x: to.x, y: to.y, s, out: true })
+  } else if (unwrap) path.push({ x: last.x + unwrapDelta(to.x - from.x, grid.cols), y: last.y + unwrapDelta(to.y - from.y, grid.rows), s })
+  else path.push({ x: to.x, y: to.y, s })
+}
+
+// A body as a way along its cells, through any gates it lies across.
+function bodyWay(body: GridCell[], grid: GridSize, portals: readonly SnakePortal[]): WayCell[] {
+  'worklet'
+  const path: WayCell[] = [{ x: body[0].x, y: body[0].y, s: 0 }]
+  for (let i = 1; i < body.length; i++) carryOn(path, body[i - 1], body[i], grid, portals, false)
+  return path
+}
+
 // How a body got from `prevBody` to `currBody` in one commit, as one path to slide along: the old
 // body, tail to head, then each new head cell (`steps` of them), unwrapped across any wrapEdges
 // crossing so the path stays continuous (a cell can land just outside the board, see wrapEcho).
@@ -241,12 +289,14 @@ const MAX_GLIDE_STEPS = MAX_STEPS_PER_TICK * 4
 // (the "heads coming apart" seen on the emulator and on the LG Stylo 6). Null when `currBody`'s
 // head cells don't continue `prevBody`'s.
 interface GlidePath {
-  path: GridCell[]
+  path: WayCell[]
+  // How far along the path the old head is.
+  head: number
   steps: number
   tailSteps: number
 }
 
-export function glidePath(prevBody: GridCell[], currBody: GridCell[], grid: GridSize): GlidePath | null {
+export function glidePath(prevBody: GridCell[], currBody: GridCell[], grid: GridSize, portals: readonly SnakePortal[] = []): GlidePath | null {
   'worklet'
   const n = prevBody.length
   const m = currBody.length
@@ -261,77 +311,52 @@ export function glidePath(prevBody: GridCell[], currBody: GridCell[], grid: Grid
     }
   }
   if (steps < 0) return null
-  const path: GridCell[] = prevBody.slice()
-  for (let i = m - steps; i < m; i++) {
-    const last = path[path.length - 1]
-    const from = currBody[i - 1]
-    path.push({ x: last.x + unwrapDelta(currBody[i].x - from.x, grid.cols), y: last.y + unwrapDelta(currBody[i].y - from.y, grid.rows) })
-  }
-  return { path, steps, tailSteps: Math.max(0, steps + n - m) }
+  const path = bodyWay(prevBody, grid, portals)
+  for (let i = m - steps; i < m; i++) carryOn(path, currBody[i - 1], currBody[i], grid, portals, true)
+  return { path, head: n - 1, steps, tailSteps: Math.max(0, steps + n - m) }
 }
 
-// The stretch of `path` between two fractional positions along it: an interpolated point at each
-// end, and every whole cell between, so a corner on the way is visited rather than cut.
-function subPath(path: GridCell[], from: number, to: number): GridCell[] {
+// The stretch of a path between two distances along it: an interpolated point at each end, and every
+// cell between, so a corner on the way is visited rather than cut, and a gate gone through. An end
+// part way over a wrapped edge slides off the board rather than across it.
+function subPath(path: WayCell[], from: number, to: number, grid: GridSize): WayPoint[] {
   'worklet'
-  const at = (pos: number) => {
-    const i = Math.min(Math.floor(pos), path.length - 2)
-    if (i < 0) return { x: path[0].x, y: path[0].y }
-    const t = pos - i
-    return { x: path[i].x + (path[i + 1].x - path[i].x) * t, y: path[i].y + (path[i + 1].y - path[i].y) * t }
+  const at = (pos: number): Point => {
+    let i = path.length - 1
+    while (i > 0 && path[i].s > pos) i--
+    const cell = path[i]
+    const t = pos - cell.s
+    if (t <= 0 || i === path.length - 1) return { x: cell.x, y: cell.y }
+    const next = path[i + 1]
+    return { x: cell.x + unwrapDelta(next.x - cell.x, grid.cols) * t, y: cell.y + unwrapDelta(next.y - cell.y, grid.rows) * t }
   }
-  const points: GridCell[] = [at(from)]
-  for (let i = Math.floor(from) + 1; i < to; i++) points.push(path[i])
-  if (to > from) points.push(at(to))
+  const points: WayPoint[] = [at(from)]
+  let last = from
+  for (const { x, y, s, out } of path) {
+    if (s <= from || s > to) continue
+    points.push({ x, y, out })
+    last = s
+  }
+  if (to > last) points.push(at(to))
   return points
 }
 
-function buildGlideBody(prevBody: GridCell[], currBody: GridCell[], progress: number, grid: GridSize): GridCell[] {
+// The body as drawn `progress` of the way through a commit. Nothing on the way between its two ends
+// moves: the head end slides on along the path and the tail end along after it, by the same fraction of
+// their own distances. A body that grew keeps its tail where it is.
+function buildGlideBody(glide: GlidePath | null, currBody: GridCell[], progress: number, grid: GridSize, portals: readonly SnakePortal[]): WayPoint[] {
   'worklet'
-  const n = prevBody.length
-  const glide = glidePath(prevBody, currBody, grid)
-  if (!glide) return currBody
-  // More than one cell, or a trim: slide along the whole path. One cell or none, growing or not,
-  // keeps the glide below exactly as it has always been drawn.
-  const growth = currBody.length - n
-  if (glide.steps > 1 || growth < 0 || growth > 1) return subPath(glide.path, glide.tailSteps * progress, n - 1 + glide.steps * progress)
-  const oldHead = prevBody[n - 1]
-  const newHead = currBody[currBody.length - 1]
-  const dx = unwrapDelta(newHead.x - oldHead.x, grid.cols)
-  const dy = unwrapDelta(newHead.y - oldHead.y, grid.rows)
-  const glidingHead = { x: oldHead.x + dx * progress, y: oldHead.y + dy * progress }
-
-  // Growing (ate food, see snakeEngine.ts's `[...s.body, nextCell]`) keeps the whole old body
-  // exactly as it was, unchanged - only the new head segment extends out of it, growing from
-  // oldHead's own (already-included, fixed) position - so there's no tail to retract at all.
-  if (currBody.length > n) return [...prevBody, glidingHead]
-  // A body too short to have a distinct tail segment (never happens in practice - SNAKE_START_LENGTH
-  // is well above this - but cheap to fall back on safely) has nothing to retract either.
-  if (n < 2) return [glidingHead]
-
-  // A normal move: the tail retracts from its own old cell toward the next one by the same fraction
-  // the head extends by, so the body's total length never changes mid-glide. oldHead is kept as its
-  // own explicit, unmoving point here - mirroring afterTail's role on the other end - rather than
-  // handing its slot straight to glidingHead. Omitting it was the corner-cutting bug: as glidingHead
-  // moves away from oldHead over the glide, connecting the last interior point directly to it draws
-  // a chord straight across oldHead's own position instead of visiting it - cutting exactly the
-  // corner that matters most, the one just being turned through on this very tick. Two turns landing
-  // on back-to-back ticks made this obvious: the second turn's corner (this tick's oldHead) never
-  // rendered as a real vertex at all, just a diagonal shortcut past it.
-  const tail = prevBody[0]
-  const afterTail = prevBody[1]
-  const glidingTail = { x: tail.x + (afterTail.x - tail.x) * progress, y: tail.y + (afterTail.y - tail.y) * progress }
-  return [glidingTail, ...prevBody.slice(1, n - 1), oldHead, glidingHead]
+  if (!glide) return currBody.length > 0 ? bodyWay(currBody, grid, portals) : []
+  return subPath(glide.path, glide.tailSteps * progress, glide.head + glide.steps * progress, grid)
 }
 
 // The head's own facing angle (radians, atan2 convention), used by the triangular head/eyes/tongue
 // below. Smoothly interpolated across the exact same glide window buildGlideBody uses, rather than
 // snapping the instant a turn commits - turning the head instantly while the body behind it is still
 // gliding through the bend would look disconnected from its own neck. Deliberately computed from
-// the real, always-adjacent grid cells (the cell before the old head, the old head, the new head)
-// rather than from the glide's own interpolated centers: those two are momentarily coincident right
-// at progress=0 (see buildGlideBody's oldHead/glidingHead), which would make an angle computed from
-// their difference briefly undefined.
+// the path's own cells rather than from the glide's own interpolated centers: the last two of those are
+// momentarily coincident right at progress=0, which would make an angle computed from their difference
+// briefly undefined.
 const DIRECTION_ANGLE: Record<Direction, number> = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }
 
 function normalizeAngleDelta(delta: number): number {
@@ -344,38 +369,27 @@ function normalizeAngleDelta(delta: number): number {
   return d
 }
 
-function headingAngle(prevBody: GridCell[], currBody: GridCell[], progress: number, direction: Direction, grid: GridSize): number {
+function headingAngle(glide: GlidePath | null, progress: number, direction: Direction, grid: GridSize): number {
   'worklet'
-  const n = prevBody.length
-  // Several cells in one commit (see glidePath): face along whichever cell of the path the head is
-  // gliding through, turning from the cell before it the same way a single step does.
-  const glide = glidePath(prevBody, currBody, grid)
-  if (glide && glide.steps > 1) {
-    const { path } = glide
-    const head = n - 1 + glide.steps * progress
-    const j = Math.min(Math.floor(head), path.length - 2)
-    const angleOf = (i: number) => Math.atan2(unwrapDelta(path[i + 1].y - path[i].y, grid.rows), unwrapDelta(path[i + 1].x - path[i].x, grid.cols))
-    const to = angleOf(j)
-    const from = j >= 1 ? angleOf(j - 1) : to
-    return from + normalizeAngleDelta(to - from) * Math.min(1, head - j)
+  // A fresh spawn, a frozen snake that was trimmed or a body that can't be followed isn't going anywhere:
+  // the engine's own already-resolved `direction` is its heading.
+  if (!glide || glide.steps === 0) return DIRECTION_ANGLE[direction]
+  const { path } = glide
+  // The way the path runs from `s` to the next cell: on out of a gate, and over a wrapped edge, as the
+  // step it really was.
+  const angleOf = (s: number): number => {
+    let i = path.length - 1
+    while (i > 0 && path[i].s > s) i--
+    const next = path[i + 1]
+    return Math.atan2(unwrapDelta(next.y - path[i].y, grid.rows), unwrapDelta(next.x - path[i].x, grid.cols))
   }
-  const oldHead = prevBody[n - 1]
-  const newHead = currBody[currBody.length - 1]
-  // unwrapDelta (see buildGlideBody's own identical correction) turns a wrap crossing back into
-  // the genuine +-1/+-2 step it actually was, so a turn-while-wrapping (e.g. turning to walk off
-  // the top edge, wrapping to the bottom) still gets the same smooth interpolated turn below as
-  // any other turn, instead of snapping the head's facing instantly.
-  const dx = unwrapDelta(newHead.x - oldHead.x, grid.cols)
-  const dy = unwrapDelta(newHead.y - oldHead.y, grid.rows)
-  // A fresh spawn or an unchanged (dead) body has oldHead === newHead, a zero vector atan2 can't
-  // resolve - the engine's own already-resolved `direction` is exactly this tick's real heading
-  // regardless, so fall back to it.
-  if (dx === 0 && dy === 0) return DIRECTION_ANGLE[direction]
-  const newAngle = Math.atan2(dy, dx)
-  if (n < 2) return newAngle
-  const beforeOldHead = prevBody[n - 2]
-  const oldAngle = Math.atan2(oldHead.y - beforeOldHead.y, oldHead.x - beforeOldHead.x)
-  return oldAngle + normalizeAngleDelta(newAngle - oldAngle) * progress
+  // Facing along whichever cell of the path the head is gliding through, turning from the way it came
+  // into it over the length of that cell.
+  const head = glide.head + glide.steps * progress
+  const j = Math.min(Math.floor(head), glide.head + glide.steps - 1)
+  const to = angleOf(j)
+  const from = j >= 1 ? angleOf(j - 1) : to
+  return from + normalizeAngleDelta(to - from) * Math.min(1, head - j)
 }
 
 // Step 3 - offset each sample perpendicular to its tangent by amplitude * sin(phase + dist *
@@ -789,6 +803,8 @@ export interface SnakeMetrics {
   cellPx: number
   cols: number
   rows: number
+  // The round's gates, which a snake goes in at one of and comes out at the other.
+  portals: readonly SnakePortal[]
   frequency: number
   amplitude: number
   rampLength: number
@@ -822,10 +838,11 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   const { cellPx, frequency, amplitude, rampLength, bandPx } = metrics
   const grid = { cols: metrics.cols, rows: metrics.rows }
   const { prevBody, currBody, progress, deathProgress } = motion
-  const floatBody = buildGlideBody(prevBody, currBody, progress, grid)
+  const glide = glidePath(prevBody, currBody, grid, metrics.portals)
+  const floatBody = buildGlideBody(glide, currBody, progress, grid, metrics.portals)
   if (floatBody.length === 0) return
-  const centers: Point[] = new Array(floatBody.length)
-  for (let i = 0; i < floatBody.length; i++) centers[i] = { x: floatBody[i].x * cellPx + cellPx / 2, y: floatBody[i].y * cellPx + cellPx / 2 }
+  const centers: WayPoint[] = new Array(floatBody.length)
+  for (let i = 0; i < floatBody.length; i++) centers[i] = { x: floatBody[i].x * cellPx + cellPx / 2, y: floatBody[i].y * cellPx + cellPx / 2, out: floatBody[i].out }
 
   const sampleSet = buildCenterlineSamples(centers, cellPx)
   const total = sampleSet.length > 0 ? sampleSet[sampleSet.length - 1].dist : 0
@@ -871,7 +888,7 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   // in the tertiary on top. It sits at exactly `dist = total`, the last point the tail-to-head
   // sweep reaches, so it fades out right as the rest of the body finishes disappearing.
   const head = centers[centers.length - 1]
-  const angle = headingAngle(prevBody, currBody, progress, motion.direction, grid)
+  const angle = headingAngle(glide, progress, motion.direction, grid)
   const headCellPx = cellPx * motion.headScale
   const headOpacity = fadeFactorForDist(total, total, deathProgress, bandPx)
   paint.setStyle(PaintStyle.Fill)
@@ -925,13 +942,12 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
 }
 
 // The pixel offset of a second copy of the snake, or null (the ordinary case) when none is needed. A
-// glide across a wrapped edge (or through a gate) ends with the head just outside the board, where the
-// canvas cuts it off (see unwrapDelta): the same snake drawn again, shifted by the whole board it
+// glide across a wrapped edge ends with the head just outside the board, where the canvas cuts it off (see unwrapDelta): the same snake drawn again, shifted by the whole board it
 // overshot, slides in from the opposite edge, the classic "exits one edge, enters the other" look. Any
 // number of cells in one commit reads the same way.
-export function wrapEcho(prevBody: GridCell[], currBody: GridCell[], grid: GridSize, cellPx: number): { dx: number; dy: number } | null {
+export function wrapEcho(prevBody: GridCell[], currBody: GridCell[], grid: GridSize, cellPx: number, portals: readonly SnakePortal[] = []): { dx: number; dy: number } | null {
   'worklet'
-  const glide = glidePath(prevBody, currBody, grid)
+  const glide = glidePath(prevBody, currBody, grid, portals)
   if (!glide) return null
   const drawnHead = glide.path[glide.path.length - 1]
   const newHead = currBody[currBody.length - 1]
@@ -953,17 +969,9 @@ export function bodyChange(before: readonly GridCell[], after: readonly GridCell
   return { dropped, added }
 }
 
-// A snake's body as drawn: its last two commits, which the glide goes between, and its heading.
-interface SnakeBodies {
-  prev: GridCell[]
-  curr: GridCell[]
-  direction: Direction
-}
-
 // What a snake is drawn from, on the UI thread.
 interface SnakeValues {
-  bodies: SharedValue<SnakeBodies>
-  progress: SharedValue<number>
+  glide: SharedValue<SnakeGlide>
   headScale: SharedValue<number>
   tongue: SharedValue<number>
   deathProgress: SharedValue<number>
@@ -984,11 +992,21 @@ interface DrawnSnake {
 function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColor }: { snake: SnakeEntity; tick: number; tickIntervalMs: number; phase: SharedValue<number>; accentColor: string; surfaceColor: string }): DrawnSnake {
   const { body, direction, alive, score, color, effects } = snake
 
-  // The glide: `bodies` brackets the body's last two commits, and `progress` animates 0->1 across
-  // exactly one tick's duration, linearly (matching the tick loop's own fixed cadence - see
-  // constants/snake.ts's "no speed ramp" comment). They only ever move together, in the effect below.
-  const bodies = useSharedValue<SnakeBodies>({ prev: body, curr: body, direction })
-  const progress = useSharedValue(1)
+  // The glide from commit to commit (utils/snakeGlide.ts), moved on every frame.
+  const glide = useSharedValue(restingSnake(body, direction))
+  // The same callback every render, as in useRiderGlide: a changed one is registered again.
+  const onFrame = useCallback(
+    (frame: FrameInfo) => {
+      'worklet'
+      const dt = Math.min(frame.timeSincePreviousFrame ?? 0, MAX_FRAME_MS)
+      glide.modify((g) => {
+        'worklet'
+        return advanceSnake(g, dt)
+      })
+    },
+    [glide]
+  )
+  useFrameCallback(onFrame)
   // The death fade: 0 while alive, animating to 1 once over snakeDeathFadeMs(bodyLength) the instant
   // `alive` flips false - see fadeFactorForDist's own comment for how this drives every segment's
   // tail-to-head opacity.
@@ -1012,6 +1030,9 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
   const sentRef = useRef({ body, tick, direction })
   useEffect(() => {
     const sent = sentRef.current
+    // A Constrict between ticks waits for the next one, so the cells it took off slide away over that
+    // tick's step: a glide of its own would hold the head still for it.
+    if (tick !== 0 && tick === sent.tick && body !== sent.body) return
     sentRef.current = { body, tick, direction }
     const { dropped, added } = bodyChange(sent.body, body)
     const moved = (current: GridCell[]): GridCell[] => {
@@ -1024,16 +1045,14 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
       // First paint, or a fresh round (retry), which reuses this same snake id/component instance
       // rather than remounting it - without this branch, the very next real tick would try to glide
       // clear across the board from wherever last round's body ended up to the new spawn point.
-      bodies.modify(({ curr }) => {
+      glide.modify((g) => {
         'worklet'
-        const next = moved(curr)
-        return { prev: next, curr: next, direction }
+        return restingSnake(moved(latestBody(g)), direction)
       })
       // These are stable Reanimated SharedValue refs, not reactive state. Resetting the fade here on
       // retry is what lets a reused snake id/component instance fade again on its next death, instead
       // of staying stuck at 1 from the previous round.
       /* eslint-disable react-hooks/immutability */
-      progress.value = 1
       deathProgress.value = 0
       deathPhase.value = null
       /* eslint-enable react-hooks/immutability */
@@ -1042,28 +1061,23 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
     }
     // A dead snake's body is the exact same array every subsequent tick (tickSnake passes it
     // through untouched) - every OTHER snake's tick still bumps this effect's own `tick` dependency,
-    // so without this check a dead snake would restart a pointless (and, worse, wrong - see
-    // buildGlideBody's tail-retraction branch, which assumes any non-growing change is a real move)
-    // glide every tick for the rest of the round.
+    // so without this check a dead or frozen snake would glide nowhere every tick.
     if (body === sent.body) {
       if (direction === sent.direction) return
-      bodies.modify(({ prev, curr }) => {
+      glide.modify((g) => {
         'worklet'
-        return { prev, curr, direction }
+        return turnSnake(g, direction)
       })
       return
     }
-    bodies.modify(({ curr }) => {
-      'worklet'
-      return { prev: curr, curr: moved(curr), direction }
-    })
     // A slow phone's JS thread can commit several ticks at once, and those cells glide over as many
     // tick intervals, not one, so the snake keeps its pace instead of darting ahead and waiting.
-    const ticks = Math.max(1, Math.min(tick - sent.tick, MAX_GLIDE_STEPS))
-
-    progress.value = 0
-    progress.value = withTiming(1, { duration: tickIntervalMs * ticks, easing: Easing.linear })
-  }, [tick, tickIntervalMs, body, direction, bodies, progress, deathProgress, deathPhase])
+    const ms = tickIntervalMs * Math.max(1, Math.min(tick - sent.tick, MAX_GLIDE_STEPS))
+    glide.modify((g) => {
+      'worklet'
+      return queueSnakeStep(g, moved(latestBody(g)), direction, ms)
+    })
+  }, [tick, tickIntervalMs, body, direction, glide, deathProgress, deathPhase])
 
   // The head's own size - starts at HEAD_START_SCALE and animates up to full size (1) over the
   // first HEAD_GROWTH_APPLES points scored, then holds - see headScaleForScore's own comment. A
@@ -1123,11 +1137,11 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
   const phaseOffset = (snake.id - 1) * 1.3
   return useMemo(
     () => ({
-      values: { bodies, progress, headScale, tongue, deathProgress, deathPhase },
+      values: { glide, headScale, tongue, deathProgress, deathPhase },
       look: { color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor },
       phaseOffset
     }),
-    [bodies, progress, headScale, tongue, deathProgress, deathPhase, color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor, phaseOffset]
+    [glide, headScale, tongue, deathProgress, deathPhase, color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor, phaseOffset]
   )
 }
 
@@ -1136,7 +1150,7 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
 // the snakes' pace (see SnakeBoard).
 function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnSnake; phase: SharedValue<number>; wavePhaseScale: number; metrics: SnakeMetrics }) {
   const { look, phaseOffset } = snake
-  const { bodies, progress, headScale, tongue, deathProgress, deathPhase } = snake.values
+  const { glide, headScale, tongue, deathProgress, deathPhase } = snake.values
   const boardWidth = metrics.cols * metrics.cellPx
   const boardHeight = metrics.rows * metrics.cellPx
 
@@ -1146,12 +1160,12 @@ function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnS
   // it gently slithering in place. Freezing the PHASE, not the amplitude, is what lets a corpse hold its
   // last-committed S-curve while it fades (a zeroed amplitude snapped it ramrod straight).
   const picture = useDerivedValue(() => {
-    const { prev, curr, direction } = bodies.value
+    const { prev, curr, direction } = glide.value.steps[0]
     const motion: SnakeMotion = {
       prevBody: prev,
       currBody: curr,
       direction,
-      progress: progress.value,
+      progress: snakeProgress(glide.value),
       wavePhase: (deathPhase.value ?? phase.value) * wavePhaseScale + phaseOffset,
       deathProgress: deathProgress.value,
       headScale: headScale.value,
@@ -1161,7 +1175,7 @@ function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnS
     // without bounds starts at (0, 0) and would cull it.
     const bounds = Skia.XYWHRect(-boardWidth, -boardHeight, boardWidth * 3, boardHeight * 3)
     const drawn = createPicture((canvas) => drawSnake(canvas, look, motion, metrics), bounds)
-    const echo = wrapEcho(prev, curr, metrics, metrics.cellPx)
+    const echo = wrapEcho(prev, curr, metrics, metrics.cellPx, metrics.portals)
     if (!echo) return drawn
     return createPicture((canvas) => {
       canvas.drawPicture(drawn)
@@ -1363,7 +1377,7 @@ function useBoard({ food, obstacles, portals, tunnels, pickups, phase, cellPx, g
   // can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a
   // step changes belongs in this list.
   return useMemo(() => {
-    const metrics: SnakeMetrics = { cellPx, cols: grid.cols, rows: grid.rows, frequency: (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx), amplitude: WAVE_AMPLITUDE_RATIO * cellPx, rampLength: WAVE_RAMP_CELLS * cellPx, bandPx: SNAKE_DEATH_FADE_BAND_CELLS * cellPx }
+    const metrics: SnakeMetrics = { cellPx, cols: grid.cols, rows: grid.rows, portals, frequency: (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx), amplitude: WAVE_AMPLITUDE_RATIO * cellPx, rampLength: WAVE_RAMP_CELLS * cellPx, bandPx: SNAKE_DEATH_FADE_BAND_CELLS * cellPx }
     return (
       <Canvas style={StyleSheet.absoluteFill}>
         <Walls color1={snake1.look.color} color2={snake2?.look.color ?? null} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} hidden={wrapEdges || onboarding} />

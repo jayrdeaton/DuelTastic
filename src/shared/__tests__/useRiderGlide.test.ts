@@ -1,6 +1,7 @@
 import type { GridCell } from '@tastic/grid'
 
-import { advanceGlide, type Glide, GLIDE_LAG_MS, GLIDE_MAX_LAG_MS, glideCellsBehind, glideLagMs, glideStops, queueGlide, restingGlide } from '@/shared/match/useRiderGlide'
+import { GLIDE_LAG_MS, GLIDE_MAX_LAG_MS, glideLagMs } from '@/shared/match/glideClock'
+import { advanceGlide, type Glide, glideCellsBehind, glideStops, queueGlide, restingGlide } from '@/shared/match/useRiderGlide'
 
 // 10px cells, so cell (x, y)'s center is (10x + 5, 10y + 5), and 100ms a cell.
 const CELL = 10
