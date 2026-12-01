@@ -5,7 +5,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
-import { BODY_SEGMENT_COUNT, bodyChange, drawSnake, glidePath, type SnakeLook, type SnakeMetrics, type SnakeMotion, wrapEcho } from '@/games/snake/components/SnakeBoardCanvas'
+import { BODY_SEGMENTS, bodyChange, bodySegmentCount, COARSE_BODY_SEGMENTS, drawSnake, glidePath, type SnakeLook, type SnakeMetrics, type SnakeMotion, wrapEcho } from '@/games/snake/components/SnakeBoardCanvas'
 
 // A small stand-in for Skia: colors keep their name, paths record their commands, and a paint keeps
 // its state so the recording canvas below can say what each draw used.
@@ -73,8 +73,9 @@ function recordingCanvas() {
 // A straight snake, 12 cells long, tail at the bottom, heading up.
 const body = Array.from({ length: 12 }, (_, i) => ({ x: 5, y: 20 - i }))
 const metrics: SnakeMetrics = { cellPx: 10, cols: 30, rows: 40, portals: [], frequency: (2 * Math.PI) / 30, amplitude: 2, rampLength: 30, bandPx: 20 }
+const BODY_SEGMENT_COUNT = bodySegmentCount(BODY_SEGMENTS)
 const look: SnakeLook = { color: 'snake', fillColor: 'fill', accentColor: 'accent', alive: true, speedRingColor: null, controlRingColor: null, shieldRingColor: null }
-const motion: SnakeMotion = { prevBody: body, currBody: body, direction: 'up', progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0 }
+const motion: SnakeMotion = { prevBody: body, currBody: body, direction: 'up', progress: 1, wavePhase: 0, deathProgress: 0, headScale: 1, tongueProgress: 0, segments: BODY_SEGMENTS }
 
 function draw(lookPatch: Partial<SnakeLook> = {}, motionPatch: Partial<SnakeMotion> = {}) {
   const { canvas, draws } = recordingCanvas()
@@ -146,6 +147,57 @@ describe('drawSnake', () => {
     // headScale 0.5 on 10px cells: 0.95 and 1.35 of a 5px head.
     expect(rings[0].r).toBeCloseTo(4.75)
     expect(rings[1].r).toBeCloseTo(6.75)
+  })
+})
+
+// A party's snakes are cut into about half as many segments on a device that's slow to draw them: four
+// were too much for an LG Stylo 6 (CLAUDE.md, "Four riders on the LG Stylo 6").
+describe('how finely a snake is cut', () => {
+  const outlineOf = (draws: Draw[], count: number) => draws.slice(0, count)
+  const pointsOf = (d: Draw) => (d.ops ?? []).map((op) => op.slice(1).split(',').map(Number))
+
+  it('is 35 segments, or 18', () => {
+    expect([BODY_SEGMENTS, COARSE_BODY_SEGMENTS].map(bodySegmentCount)).toEqual([35, 18])
+  })
+
+  it('draws a coarse one in 18 strokes a layer', () => {
+    const colors = draw({}, { segments: COARSE_BODY_SEGMENTS }).map((d) => d.color)
+    expect(colors.slice(0, 18)).toEqual(Array(18).fill('snake'))
+    expect(colors.slice(18, 36)).toEqual(Array(18).fill('fill'))
+    expect(colors.slice(36, 38)).toEqual(['snake', 'fill'])
+    expect(colors.slice(38, 57)).toEqual(Array(19).fill('accent'))
+    // Then the head, its badge and the eyes, as for anyone.
+    expect(draw({}, { segments: COARSE_BODY_SEGMENTS }).slice(57)).toEqual(draw().slice(3 * BODY_SEGMENT_COUNT + 3))
+  })
+
+  // Long, and a newly hatched one whose tapers meet with nothing between; whole, mid-step and growing.
+  it.each([
+    ['a long snake', body, body, 1],
+    ['a long snake mid-step', body.slice(0, -1), body.slice(1), 0.5],
+    ['a growing snake', body.slice(0, -1), body, 0.5],
+    ['a new snake', body.slice(0, 3), body.slice(0, 3), 1]
+  ])('covers %s from its tail to its neck with no gap, thick where the finer cut is', (_, prevBody, currBody, progress) => {
+    const at = (count: number, segments: SnakeMotion['segments']) => outlineOf(draw({}, { prevBody, currBody, progress, segments }), count)
+    const coarse = at(18, COARSE_BODY_SEGMENTS)
+    const fine = at(35, BODY_SEGMENTS)
+    const paths = coarse.map(pointsOf)
+    expect(paths[0][0]).toEqual(pointsOf(fine[0])[0])
+    expect(paths[17].at(-1)).toEqual(pointsOf(fine[34]).at(-1))
+    for (let i = 1; i < paths.length; i++) {
+      // Each starts on a point of the one before, and steps in thickness little enough to read as a taper:
+      // the snake at its thickest is 5.8 of a 10px cell.
+      expect(paths[i - 1]).toContainEqual(paths[i][0])
+      expect(Math.abs(coarse[i].width - coarse[i - 1].width)).toBeLessThan(0.75)
+    }
+    expect(Math.max(...coarse.map((d) => d.width))).toBeCloseTo(Math.max(...fine.map((d) => d.width)), 0)
+  })
+
+  it('fades a dead one from the tail just the same', () => {
+    const dead = draw({ alive: false }, { deathProgress: 0.5, segments: COARSE_BODY_SEGMENTS })
+    const outline = dead.filter((d) => d.color === 'snake' && d.kind === 'path' && d.style === 'stroke')
+    expect(outline.length).toBeGreaterThan(0)
+    expect(outline.length).toBeLessThan(19)
+    expect(draw({ alive: false }, { deathProgress: 2, segments: COARSE_BODY_SEGMENTS })).toHaveLength(0)
   })
 })
 

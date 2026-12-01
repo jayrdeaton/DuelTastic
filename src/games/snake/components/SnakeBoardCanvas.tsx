@@ -27,6 +27,7 @@ import { SNAKE_DEATH_FADE_BAND_CELLS, SNAKE_POWERUP_EFFECT_COLORS, SNAKE_POWERUP
 import { type SeatSplit, useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
 import { Direction, GridCell, GridSize, PlayerMap, SnakeEntity, SnakeGameState, SnakeId, SnakePortal, SnakePowerupPickup, SnakeTunnel } from '@/games/snake/types'
 import { partyAccent } from '@/games/snake/utils/accentColor'
+import { drawsSlowly, timeFrame, TIMING, UNTIMED } from '@/games/snake/utils/drawPace'
 import { advanceSnake, latestBody, queueSnakeStep, restingSnake, type SnakeGlide, snakeProgress, turnSnake } from '@/games/snake/utils/snakeGlide'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
 import type { GateColors } from '@/shared/match/gateColors'
@@ -65,7 +66,8 @@ export interface SnakeBoardProps {
   // (SnakeGameState['phase'], the engine's narrower 'playing' | 'roundOver' - see useSnakeState.ts's
   // own header comment on why Snake's engine has no 'onboarding' concept of its own at all, unlike
   // Trap's: there, the analogous board reads 'onboarding' straight off state.phase, no second
-  // signal needed). Only ever used to hide Walls during it - see that component's own comment.
+  // signal needed). Hides Walls during it - see that component's own comment - and times the
+  // countdown (useBodySegments).
   onboarding: boolean
 }
 
@@ -478,7 +480,7 @@ function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline:
 // (a manual union) routes to the equally-missing `makeCombined()`. Bailed out to the segmented-
 // stroke approach above instead, which never needs either.)
 //
-// TAIL_SEGMENT_COUNT/NECK_SEGMENT_COUNT segments densely cover the two (fixed-length, see
+// BodySegments' tail and neck segments densely cover the two (fixed-length, see
 // bodyHalfWidthAt) taper zones, where the width is actively changing and resolution matters, plus
 // exactly one segment for the constant-width plateau between them, however long it is - a long
 // snake's plateau doesn't need to be finely chopped, since its width never changes along the way.
@@ -489,9 +491,23 @@ function bodyHalfWidthAt(dist: number, total: number, cellPx: number, isOutline:
 // Until 2026-11-29 each was a component with three derived values per layer, about 350 mappers a
 // snake that all ran every frame, which held an LG Stylo 6's UI thread at 58 ms a frame and starved
 // the JS thread for seconds at a time (see CLAUDE.md, "Android performance on the LG Stylo 6").
-const TAIL_SEGMENT_COUNT = 24
-const NECK_SEGMENT_COUNT = 10
-export const BODY_SEGMENT_COUNT = TAIL_SEGMENT_COUNT + 1 + NECK_SEGMENT_COUNT
+export interface BodySegments {
+  tail: number
+  neck: number
+}
+
+// 35, or 18 for a party's three or four where the device is slow to draw them (Jay, 2026-12-01:
+// useBodySegments). Every segment is a stroke in each of three layers, and four snakes of 35 held an LG
+// Stylo 6 to 17 fps. Close up, 18 shows faint steps along the tail and the neck that 35 doesn't, so
+// nobody gets it who doesn't need it; one or two snakes are 35 everywhere, which costs that phone too
+// little to give up.
+export const BODY_SEGMENTS: BodySegments = { tail: 24, neck: 10 }
+export const COARSE_BODY_SEGMENTS: BodySegments = { tail: 12, neck: 5 }
+
+export function bodySegmentCount({ tail, neck }: BodySegments): number {
+  'worklet'
+  return tail + 1 + neck
+}
 
 // One piece of the body. The outline, fill and belly-stripe layers all stroke the same path and
 // differ only in width (the stripe is BELLY_ACCENT_WIDTH_FRACTION of fillWidth), so it's built once.
@@ -505,39 +521,40 @@ interface BodyPiece {
   dist: number
 }
 
-// The arc-length boundary between each of BODY_SEGMENT_COUNT segments: TAIL_SEGMENT_COUNT equal
-// sub-ranges of [0, tailZoneEnd], one plateau range [tailZoneEnd, neckZoneStart], then
-// NECK_SEGMENT_COUNT equal sub-ranges of [neckZoneStart, total]. Clamping neckZoneStart to be at
+// The arc-length boundary between each of the body's segments: `tail` equal sub-ranges of
+// [0, tailZoneEnd], one plateau range [tailZoneEnd, neckZoneStart], then `neck` equal sub-ranges of
+// [neckZoneStart, total]. Clamping neckZoneStart to be at
 // least tailZoneEnd (rather than letting it go negative-length past it) is what makes a short
 // "baby" snake's two taper zones collapse the plateau to nothing and directly abut, rather than
 // overlapping into an invalid range - bodyHalfWidthAt already handles the resulting width profile
 // correctly either way (see its own Math.min of the two ramps), this just keeps the segment
 // boundaries themselves sane.
-function segmentBreakpoints(total: number, cellPx: number): number[] {
+function segmentBreakpoints(total: number, cellPx: number, { tail, neck }: BodySegments): number[] {
   'worklet'
   const tailTaper = TAIL_TAPER_LENGTH_CELLS * cellPx
   const neckTaper = NECK_TAPER_LENGTH_CELLS * cellPx
   const tailZoneEnd = Math.min(tailTaper, total)
   const neckZoneStart = Math.max(total - neckTaper, tailZoneEnd)
   const breaks: number[] = [0]
-  for (let i = 1; i <= TAIL_SEGMENT_COUNT; i++) breaks.push((i / TAIL_SEGMENT_COUNT) * tailZoneEnd)
+  for (let i = 1; i <= tail; i++) breaks.push((i / tail) * tailZoneEnd)
   breaks.push(neckZoneStart)
-  for (let i = 1; i <= NECK_SEGMENT_COUNT; i++) breaks.push(neckZoneStart + (i / NECK_SEGMENT_COUNT) * (total - neckZoneStart))
+  for (let i = 1; i <= neck; i++) breaks.push(neckZoneStart + (i / neck) * (total - neckZoneStart))
   return breaks
 }
 
-// `total` is the reference arc length these BODY_SEGMENT_COUNT segments are chopped over - the
+// `total` is the reference arc length the body's segments are chopped over - the
 // body's own true length normally, but see `picture`'s own `referenceTotal` for why a growing snake
 // freezes this at the pre-growth length instead: any live sample past it (the newly-growing bit)
 // is simply left uncovered by every segment here, on purpose - buildGrowthStub below is what draws
 // that leftover piece.
-function buildBodyPieces(points: Point[], samples: Sample[], cellPx: number, total: number): BodyPiece[] {
+function buildBodyPieces(points: Point[], samples: Sample[], cellPx: number, total: number, segments: BodySegments): BodyPiece[] {
   'worklet'
   const n = points.length
   if (n === 0) return []
-  const breaks = segmentBreakpoints(total, cellPx)
-  const segments: BodyPiece[] = []
-  for (let seg = 0; seg < BODY_SEGMENT_COUNT; seg++) {
+  const breaks = segmentBreakpoints(total, cellPx, segments)
+  const count = bodySegmentCount(segments)
+  const pieces: BodyPiece[] = []
+  for (let seg = 0; seg < count; seg++) {
     const fromDist = breaks[seg]
     const toDist = breaks[seg + 1]
     // The last sample at-or-before fromDist, and the first sample at-or-after toDist - adjacent
@@ -556,9 +573,9 @@ function buildBodyPieces(points: Point[], samples: Sample[], cellPx: number, tot
       else path.lineTo(points[i].x, points[i].y)
     }
     const midDist = (fromDist + toDist) / 2
-    segments.push({ path: path.detach(), outlineWidth: bodyHalfWidthAt(midDist, total, cellPx, true) * 2, fillWidth: bodyHalfWidthAt(midDist, total, cellPx, false) * 2, dist: midDist })
+    pieces.push({ path: path.detach(), outlineWidth: bodyHalfWidthAt(midDist, total, cellPx, true) * 2, fillWidth: bodyHalfWidthAt(midDist, total, cellPx, false) * 2, dist: midDist })
   }
-  return segments
+  return pieces
 }
 
 // Step 5b - the one bit buildBodyPieces' own frozen `total` deliberately leaves uncovered while
@@ -613,6 +630,39 @@ function useContinuousPhase(): SharedValue<number> {
   )
   useFrameCallback(advance)
   return phase
+}
+
+// How finely the snakes are cut. A round starts at 35, its countdown is timed with every snake on the
+// board, and if that ran slowly a party's are 18 from GO on. It's worked out on the UI thread, where
+// the frames are, and never goes back up: a slow device draws the next countdown faster at 18, which
+// would put it back to 35. A board is timed afresh each time it's opened.
+function useBodySegments(snakes: number, onboarding: boolean): SharedValue<BodySegments> {
+  const segments = useSharedValue(BODY_SEGMENTS)
+  const pace = useSharedValue(UNTIMED)
+  const party = snakes > 2
+  // One callback for the board's life, as useContinuousPhase's.
+  const onFrame = useCallback(
+    (frame: FrameInfo) => {
+      'worklet'
+      if (!pace.get().timing) return
+      pace.set(timeFrame(pace.get(), frame.timeSincePreviousFrame ?? 0))
+    },
+    [pace]
+  )
+  useFrameCallback(onFrame, party)
+  useEffect(() => {
+    if (!party) return
+    if (onboarding) {
+      pace.set(TIMING)
+      return
+    }
+    segments.modify((cut) => {
+      'worklet'
+      return drawsSlowly(pace.get()) ? COARSE_BODY_SEGMENTS : cut
+    })
+    pace.set(UNTIMED)
+  }, [party, onboarding, pace, segments])
+  return segments
 }
 
 // Head shape/decoration ratios - all relative to cellPx, same convention as the wave/belly ratios
@@ -795,8 +845,8 @@ export interface SnakeLook {
   shieldRingColor: string | null
 }
 
-// Where a snake is this frame and what's animating on it - every shared value the picture reads.
-// `direction` is its heading, the head's fallback angle (see headingAngle).
+// Where a snake is this frame, what's animating on it and how finely it's cut - every shared value the
+// picture reads. `direction` is its heading, the head's fallback angle (see headingAngle).
 export interface SnakeMotion {
   prevBody: GridCell[]
   currBody: GridCell[]
@@ -806,6 +856,7 @@ export interface SnakeMotion {
   deathProgress: number
   headScale: number
   tongueProgress: number
+  segments: BodySegments
 }
 
 // The board's measurements, fixed for the round.
@@ -839,7 +890,7 @@ function strokePath(canvas: SkCanvas, paint: SkPaint, path: SkPath, color: SkCol
   canvas.drawPath(path, paint)
 }
 
-// Draws one snake: the body's outline, fill and belly-stripe layers (BODY_SEGMENT_COUNT strokes
+// Draws one snake: the body's outline, fill and belly-stripe layers (a stroke a segment
 // each, plus the growth stub), then the head, its badge, the eyes (or a dead snake's X), the tongue
 // and any effect rings, in the order they've always been drawn. All of it from one set of shared
 // values in one pass, so the head can never be a frame apart from its own neck.
@@ -870,7 +921,7 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   const isGrowing = currBody.length > prevBody.length
   const referenceTotal = isGrowing ? (prevBody.length - 1) * cellPx : total
   const points = offsetSamplesForWave(sampleSet, motion.wavePhase, frequency, amplitude, rampLength, referenceTotal)
-  const pieces = buildBodyPieces(points, sampleSet, cellPx, referenceTotal)
+  const pieces = buildBodyPieces(points, sampleSet, cellPx, referenceTotal, motion.segments)
   const stub = buildGrowthStub(points, sampleSet, cellPx, referenceTotal)
 
   const color = Skia.Color(look.color)
@@ -1160,7 +1211,7 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
 // Everything a snake draws, recorded every frame into one picture from one pass over its shared values
 // (see drawSnake). `phase` is the board's wave clock and `wavePhaseScale` ties the wave's own speed to
 // the snakes' pace (see SnakeBoard).
-function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnSnake; phase: SharedValue<number>; wavePhaseScale: number; metrics: SnakeMetrics }) {
+function SnakePicture({ snake, phase, wavePhaseScale, segments, metrics }: { snake: DrawnSnake; phase: SharedValue<number>; wavePhaseScale: number; segments: SharedValue<BodySegments>; metrics: SnakeMetrics }) {
   const { look, phaseOffset } = snake
   const { glide, headScale, tongue, deathProgress, deathPhase } = snake.values
   const boardWidth = metrics.cols * metrics.cellPx
@@ -1184,7 +1235,8 @@ function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnS
       wavePhase: (deathPhase.value ?? phase.value) * wavePhaseScale + phaseOffset,
       deathProgress: deathProgress.value,
       headScale: headScale.value,
-      tongueProgress: tongue.value
+      tongueProgress: tongue.value,
+      segments: segments.value
     }
     // Wide enough to keep what a glide draws just past an edge (see wrapEcho): a picture recorded
     // without bounds starts at (0, 0) and would cull it.
@@ -1376,6 +1428,7 @@ function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickup
   const structureColor = boardStructureColor(colors)
   // The window's shape (or a computer), as TouchInputLayer's zones split it, so the two can't disagree.
   const { orientationMode, p1OnRight } = useSeatSplit()
+  const segments = useBodySegments(snakes.length, onboarding)
 
   // Ties the wave's own temporal speed to the snakes' actual forward pace rather than the fixed,
   // independent WAVE_SPEED constant useContinuousPhase's driver runs at (that constant is tuned for
@@ -1406,12 +1459,12 @@ function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickup
         ))}
         <Pickups pickups={pickups} cellPx={cellPx} color={onSurface} />
         {snakes.map((snake) => (
-          <SnakePicture key={snake.id} snake={snake} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />
+          <SnakePicture key={snake.id} snake={snake} phase={wave} wavePhaseScale={wavePhaseScale} segments={segments} metrics={metrics} />
         ))}
         <GameOverFlash phase={phase} grid={grid} cellPx={cellPx} />
       </Canvas>
     )
-  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, accentColor, onSurface, food, wave, wavePhaseScale, snakes, phase])
+  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, accentColor, onSurface, food, wave, wavePhaseScale, segments, snakes, phase])
 }
 
 // What every snake on the board is drawn from besides itself.

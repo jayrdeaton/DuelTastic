@@ -40,15 +40,15 @@ Every later version: `jrd ship build production`, `eas submit -p android --profi
 **Full description** (4000 at most; the iPhone text with two Android changes: "phones and tablets", and no line about profiles shared between Tastic games):
 
 ```
-Four arcade duel games in one app: Trap, Turf, Tag and Snake. Play a friend face to face on one device, or the CPU. No ads, no accounts.
+Four arcade duel games in one app: Trap, Turf, Tag and Snake. Play your friends on one device, or the CPU. No ads, no accounts.
 
 • Trap: the classic light-trail duel. Every rider leaves a solid trail, so box the other rider in and be the last one riding. Five arenas and six optional powerups
 • Turf: loop out from your ground to claim more of the board, and cut the other rider's trail before they get home. Most ground at the buzzer wins
 • Tag: the playground classic. Catch the other rider, then run before they catch you back
-• Snake: the arcade classic. Eat, grow, and keep off the walls. Play alone for a high score, or against a second snake
-• Two Player face to face on one device, or One Player against the CPU at three difficulties
+• Snake: the arcade classic. Eat, grow, and keep off the walls. Play alone for a high score, or against up to three more snakes
+• Two Player face to face on one device, up to four people on a tablet, or One Player against up to three CPUs at three difficulties
 • Set each game's speed, grid size, rules and optional powerups
-• Player profiles, stats, and 123 achievements across the four games
+• Player profiles, stats, and 128 achievements
 • A match pauses when you leave the app
 • Light and dark mode, on phones and tablets
 • Plays offline
@@ -58,7 +58,7 @@ Part of the Tastic family of games.
 Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
 ```
 
-**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.`
+**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.` For 1.2.0, if an earlier version is already on Play: the App Store's What's New (`store/README.md`) with "a tablet" for "an iPad".
 
 **Graphics** (in `store/screenshots/google-play/`, gitignored):
 

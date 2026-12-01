@@ -1,17 +1,28 @@
 import type { ReactNode } from 'react'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 // For the tests that a board's steps don't render its Skia tree again: a Canvas that counts how often
 // it's rendered without drawing what it's handed, and shared values that last, as they do for real,
-// with every change made to them counted. A test hands `mockSkia` and `mockReanimated` to jest.mock.
-export const boardRenders = { canvas: 0, changes: 0 }
+// with every change made to them counted. What the Canvas was last handed is in `children`, and frames
+// only come when a test plays them (`playFrames`). A test hands `mockSkia` and `mockReanimated` to
+// jest.mock.
+export const boardRenders: { canvas: number; changes: number; children: ReactNode } = { canvas: 0, changes: 0, children: null }
+
+type OnFrame = (frame: { timeSincePreviousFrame: number | null }) => void
+const onFrames = new Set<OnFrame>()
+
+// `frames` frames, each `ms` after the one before.
+export function playFrames(frames: number, ms: number) {
+  for (let i = 0; i < frames; i++) onFrames.forEach((onFrame) => onFrame({ timeSincePreviousFrame: ms }))
+}
 
 const inert: object = new Proxy(function () {}, { get: (_target, prop) => (prop === 'then' ? undefined : inert), apply: () => inert, construct: () => inert })
 
 const skia: Record<string, unknown> = {
   __esModule: true,
-  Canvas: (_props: { children: ReactNode }) => {
+  Canvas: ({ children }: { children: ReactNode }) => {
     boardRenders.canvas++
+    boardRenders.children = children
     return null
   }
 }
@@ -47,5 +58,13 @@ export const mockReanimated = {
     ref.current ??= makeShared(initial)
     return ref.current
   },
-  useFrameCallback: () => undefined
+  useFrameCallback: function useFrameCallback(onFrame: OnFrame, autostart = true) {
+    useEffect(() => {
+      if (!autostart) return
+      onFrames.add(onFrame)
+      return () => {
+        onFrames.delete(onFrame)
+      }
+    }, [onFrame, autostart])
+  }
 }

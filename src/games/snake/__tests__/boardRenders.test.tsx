@@ -4,12 +4,13 @@
 // performance on the LG Stylo 6"). Only what isn't a step renders it again.
 import { stepCell } from '@tastic/grid'
 import { render } from '@testing-library/react-native'
+import { Children, isValidElement } from 'react'
 
-import { SnakeBoard, type SnakeBoardProps } from '@/games/snake/components/SnakeBoardCanvas'
+import { BODY_SEGMENTS, type BodySegments, COARSE_BODY_SEGMENTS, SnakeBoard, type SnakeBoardProps } from '@/games/snake/components/SnakeBoardCanvas'
 import { SNAKE_POWERUP_ALL_TYPES } from '@/games/snake/constants/snake'
 import type { SnakeArenaVariant, SnakeCount, SnakeGameState } from '@/games/snake/types'
 import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeState, tickSnake } from '@/games/snake/utils/snakeEngine'
-import { boardRenders } from '@/testUtils/boardRenders'
+import { boardRenders, playFrames } from '@/testUtils/boardRenders'
 
 jest.mock('@shopify/react-native-skia', () => jest.requireActual('@/testUtils/boardRenders').mockSkia)
 jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/boardRenders').mockReanimated)
@@ -134,5 +135,88 @@ describe("Snake's board", () => {
     // A Constrict shortens the other snake through its shared values.
     expect(await show(applySnakePowerupActivation(held('constrict'), 1))).toBe(0)
     expect(await show({ ...state, phase: 'roundOver', snakes: state.snakes.map((s) => (s.id === 2 ? { ...s, alive: false, crashCell: s.body[0] } : s)) })).toBe(1)
+  })
+})
+
+// A party's snakes are 35 segments, or 18 from GO on where the countdown ran slowly, as it does on an LG
+// Stylo 6, which plays four of them at 17 frames a second at 35 (CLAUDE.md, "Four riders on the LG Stylo 6").
+describe("how finely Snake's board cuts its snakes", () => {
+  const countdown = (count: SnakeCount) => ({ ...props(round('open', count)), onboarding: true })
+  // How each snake it drew last is cut now.
+  const cuts = () =>
+    Children.toArray(boardRenders.children)
+      .filter((child) => isValidElement<{ segments?: { value: BodySegments } }>(child))
+      .flatMap((child) => (child.props.segments ? [child.props.segments.value] : []))
+  const all = (count: number, segments: BodySegments) => Array(count).fill(segments)
+  const SLOW = 48
+  const SMOOTH = 1000 / 60
+  // About as many frames as a countdown of 2.9s has.
+  const run = (ms: number) => playFrames(Math.round(2900 / ms), ms)
+
+  it.each([3, 4] as const)('is at 35 for a countdown of %i, then at 18 if it ran slowly', async (count) => {
+    const shown = countdown(count)
+    const view = await render(<SnakeBoard {...shown} />)
+    run(SLOW)
+    expect(cuts()).toEqual(all(count, BODY_SEGMENTS))
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    expect(cuts()).toEqual(all(count, COARSE_BODY_SEGMENTS))
+  })
+
+  // 60 and 120 frames a second, and an iPhone's 30 in Low Power Mode.
+  it.each([SMOOTH, 1000 / 120, 1000 / 30])('stays at 35 after one at %d ms a frame, however slow the round is', async (ms) => {
+    const shown = countdown(4)
+    const view = await render(<SnakeBoard {...shown} />)
+    run(ms)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    run(SLOW)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} phase='roundOver' />)
+    expect(cuts()).toEqual(all(4, BODY_SEGMENTS))
+  })
+
+  it.each([1, 2] as const)('is 35 for %i whatever the countdown', async (count) => {
+    const shown = countdown(count)
+    const view = await render(<SnakeBoard {...shown} />)
+    run(SLOW)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    expect(cuts()).toEqual(all(count, BODY_SEGMENTS))
+  })
+
+  it('stays at 18 for the next rounds, whose countdowns that makes faster, and as snakes go out', async () => {
+    const shown = countdown(4)
+    const view = await render(<SnakeBoard {...shown} />)
+    run(SLOW)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    const snakes = shown.snakes.map((s) => (s.id > 2 ? { ...s, alive: false, crashCell: s.body[0] } : s))
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} snakes={snakes} />)
+    expect(cuts()).toEqual(all(4, COARSE_BODY_SEGMENTS))
+    await view.rerender(<SnakeBoard {...shown} />)
+    run(SMOOTH)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    expect(cuts()).toEqual(all(4, COARSE_BODY_SEGMENTS))
+  })
+
+  it("leaves out each countdown's first half second", async () => {
+    const shown = countdown(4)
+    const view = await render(<SnakeBoard {...shown} />)
+    for (let i = 0; i < 2; i++) {
+      await view.rerender(<SnakeBoard {...shown} />)
+      playFrames(5, 100)
+      playFrames(20, SMOOTH)
+      await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+      expect(cuts()).toEqual(all(4, BODY_SEGMENTS))
+    }
+  })
+
+  it('times each countdown on its own', async () => {
+    const shown = countdown(4)
+    const view = await render(<SnakeBoard {...shown} />)
+    run(SMOOTH)
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    run(SLOW)
+    await view.rerender(<SnakeBoard {...shown} />)
+    run(SLOW)
+    expect(cuts()).toEqual(all(4, BODY_SEGMENTS))
+    await view.rerender(<SnakeBoard {...shown} onboarding={false} />)
+    expect(cuts()).toEqual(all(4, COARSE_BODY_SEGMENTS))
   })
 })

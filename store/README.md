@@ -16,11 +16,19 @@ eas metadata:push
 
 `push` needs the app record to exist in App Store Connect and edits its editable version, setting its number to `store.config.json`'s `apple.version`. Keep that equal to `app.json`'s `expo.version` and bump both together: without it, push sends no version number and Apple refuses the version step (copyright, promo text, description, keywords, support and marketing URLs) while the rest goes through.
 
-**DuelTastic is a new app record (2026-10-25), bundle ID `com.infinitetoken.DuelTastic`, not created yet.** `eas submit` creates it on the first upload (it asks for the name: DuelTastic, which has to be unique on the App Store), or create it by hand first. LightCycles' record (bundle ID `com.infinitetoken.LightCycles`, created as LightCyclesTastic, its 1.1.3 turned down by App Review with Snake and Solitaire as too many similar apps) is left as it was: DuelTastic replaces it, and LightCycles and Snake are two of its games. Everything under "Set by hand" below lives on a record, so it all has to be filled in again for DuelTastic's. The listing's description counts 123 achievements (LightCycles, Turf and Tag 30 each, Snake 33): recheck it when a catalog changes.
+**DuelTastic is a new app record (2026-10-25), bundle ID `com.infinitetoken.DuelTastic`, not created yet.** `eas submit` creates it on the first upload (it asks for the name: DuelTastic, which has to be unique on the App Store), or create it by hand first. LightCycles' record (bundle ID `com.infinitetoken.LightCycles`, created as LightCyclesTastic, its 1.1.3 turned down by App Review with Snake and Solitaire as too many similar apps) is left as it was: DuelTastic replaces it, and LightCycles and Snake are two of its games. Everything under "Set by hand" below lives on a record, so it all has to be filled in again for DuelTastic's. The listing's description counts 128 achievements (Trap, Turf and Tag 30 each, Snake 33, the party's five): recheck it when a catalog changes. The last screenshot's caption and its alt text still say 123 (2026-12-01).
 
 Limits: title 30, subtitle 30, promotional text 170 (editable any time without review), description 4000, keywords 100 in total with the commas. Keywords don't repeat words already in the title or subtitle ("four", "duel", "games", "ads" are indexed from the subtitle; "DuelTastic" is one word, so it does NOT match a search for "duel" on its own, which is why the subtitle says it).
 
 `releaseNotes` (What's New) is left out for the first version, which has none. Add it to `info.en-US` for every later version.
+
+**What's New for 1.2.0** (in `store.config.json`, 326 characters):
+
+> • Three and four riders in every game: up to four people on an iPad, and CPUs to fill the seats on any device
+> • Five party achievements
+> • Smoother play and quicker starts, most of all on older phones
+> • How to Play opens over the board the first time you play each game
+> • Favorite a player to keep them at the top of every list
 
 ## Screenshots (uploaded by hand)
 
@@ -68,6 +76,8 @@ The Device ID is the random client ID expo-updates makes at install and sends wi
 > DuelTastic is four games in one app (Trap, Turf, Tag and Snake): pick one from the Home screen. Each game opens on a setup screen, where the button beside player 1's own picks the opponent: the CPU at one of three levels, Solo in Snake to play alone, or Player for two people on one device.
 >
 > Two Player is played face to face: each player swipes in their own half of the screen to steer, so the top half's buttons and text are upside down on purpose.
+>
+> Three or four riders can play too: CPUs take the extra seats on any device, and on an iPad up to four people play, each in their own area of the screen, with the buttons and text on the far side upside down on purpose.
 >
 > The iPhone stays in portrait. The iPad turns with the device. On an iPad held sideways, Trap, Turf and Tag keep their tall face-to-face board in the middle of the screen, the same board as on a phone, and Snake's board fills the screen, with two players side by side.
 >
