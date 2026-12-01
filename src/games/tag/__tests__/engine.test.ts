@@ -2,11 +2,11 @@ import { computeGridSize, type Direction, type GridCell } from '@tastic/grid'
 
 import { distanceField } from '@/shared/distanceField'
 import { GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
-import type { GridSizeTier } from '@/shared/match/types'
+import type { GridSizeTier, Player } from '@/shared/match/types'
 
 import { TAG_EFFECT_MS, TAG_IT_SPEED, TAG_MIN_PILLARS, TAG_PILLAR_SIZE_PX, TAG_POWERUPS, TAG_REACH_PX, TAG_SPEED_INTERVAL_MS, TAG_TAIL_CELLS, TAG_UNIT_PX } from '../constants'
 import { applyTagActivation, applyTagTurn, cellIndex, createTagState, finishTagOnTime, freezeLeft, measuresFor, pillarsFor, startTag, tickTag, touching } from '../engine'
-import type { TagArena, TagPowerup, TagSeat, TagState } from '../types'
+import type { TagArena, TagPowerup, TagState } from '../types'
 
 interface Start {
   head: GridCell
@@ -24,12 +24,12 @@ const TIERS: GridSizeTier[] = ['small', 'medium', 'large']
 const intervalFor = (tier: GridSizeTier) => scaleMsForCellPx(TAG_SPEED_INTERVAL_MS.normal, GRID_CELL_PX[tier])
 
 // A playing round on an open board unless asked for pillars, seat 2 It unless told otherwise.
-function setup(p1: Start, p2: Start, { cols = 20, rows = 20, it = 2 as TagSeat, arena = 'open' as TagArena } = {}): TagState {
+function setup(p1: Start, p2: Start, { cols = 20, rows = 20, it = 2 as Player, arena = 'open' as TagArena } = {}): TagState {
   return startTag(createTagState({ grid: { cols, rows }, layout: 'faceToFace', arena, it, starts: { 1: p1, 2: p2 }, ...OLD }))
 }
 
 // Runs `ticks` ticks, applying `turns[i]` just before tick i (counting from 0).
-function run(state: TagState, ticks: number, turns: Record<number, Partial<Record<TagSeat, Direction>>> = {}): TagState {
+function run(state: TagState, ticks: number, turns: Record<number, Partial<Record<Player, Direction>>> = {}): TagState {
   let s = state
   for (let i = 0; i < ticks; i++) {
     for (const seat of [1, 2] as const) {
@@ -45,13 +45,13 @@ function run(state: TagState, ticks: number, turns: Record<number, Partial<Recor
 const PARKED: Start = { head: { x: 19, y: 0 }, direction: 'up' }
 
 // Gives a seat a powerup and uses it straight away.
-const use = (state: TagState, seat: TagSeat, held: TagPowerup) => applyTagActivation({ ...state, players: { ...state.players, [seat]: { ...state.players[seat], held } } }, seat)
+const use = (state: TagState, seat: Player, held: TagPowerup) => applyTagActivation({ ...state, players: { ...state.players, [seat]: { ...state.players[seat]!, held } } }, seat)
 
 // Tag moved onto the shared grid size (GRID_CELL_PX) on 2026-11-05 from cells of its own (16, 22 and
 // 30pt). Its distances are in px and its times in ms, turned into cells and ticks for the round.
 describe('measuresFor', () => {
   it('comes out as Tag always played on its old 22pt cells at 115ms', () => {
-    expect(M).toEqual({ unit: 1, reach: TAG_REACH_PX / TAG_UNIT_PX, freezeTicks: 13, dazeTicks: 8, effectTicks: { dash: 22, freeze: 13, mud: 26, safe: 26, tangle: 17 } })
+    expect(M).toEqual({ unit: 1, reach: TAG_REACH_PX / TAG_UNIT_PX, freezeTicks: 13, dazeTicks: 8, heatTicks: 261, effectTicks: { dash: 22, freeze: 13, mud: 26, safe: 26, tangle: 17 } })
   })
 
   it.each(TIERS)('keeps the same reach and times on screen on the %s cells', (tier) => {
@@ -340,7 +340,7 @@ describe('a tick played in parts', () => {
   it('steps each rider on its own clock, It evenly', () => {
     const part = 0.05
     let s = RACE()
-    const stepsAt: Record<TagSeat, number[]> = { 1: [], 2: [] }
+    const stepsAt: Record<1 | 2, number[]> = { 1: [], 2: [] }
     for (let i = 0; i < 400; i++) {
       const before = s
       s = tickTag(s, [], Math.random, part)

@@ -24,9 +24,10 @@ function makeState(overrides: Partial<SnakeGameState> = {}): SnakeGameState {
         direction: 'right'
       })
     ],
-    food: { x: 9, y: 9 },
+    food: [{ x: 9, y: 9 }],
     wrapEdges: false,
     outcome: null,
+    out: {},
     tick: 0,
     obstacles: [],
     portals: [],
@@ -64,14 +65,14 @@ describe('createInitialSnakeState', () => {
   it('never spawns food on the single snake body', () => {
     const state = createInitialSnakeState({ cols: 20, rows: 20 }, 1, roundSettings())
     const occupied = buildSnakeOccupiedSet(state.snakes)
-    expect(occupied.has(`${state.food.x},${state.food.y}`)).toBe(false)
+    expect(occupied.has(`${state.food[0].x},${state.food[0].y}`)).toBe(false)
   })
 
   it('builds the selected arena and stores its obstacles on state', () => {
     const state = createInitialSnakeState({ cols: 40, rows: 60 }, 2, roundSettings({ arenaVariant: 'pillars' }))
     expect(state.obstacles.length).toBeGreaterThan(0)
     // Food never spawns on an obstacle.
-    const key = `${state.food.x},${state.food.y}`
+    const key = `${state.food[0].x},${state.food[0].y}`
     expect(state.obstacles.some((cell) => `${cell.x},${cell.y}` === key)).toBe(false)
   })
 
@@ -109,7 +110,7 @@ describe('createInitialSnakeState', () => {
 
     it('never spawns food on either snake body', () => {
       const occupied = buildSnakeOccupiedSet(state.snakes)
-      expect(occupied.has(`${state.food.x},${state.food.y}`)).toBe(false)
+      expect(occupied.has(`${state.food[0].x},${state.food[0].y}`)).toBe(false)
     })
 
     it('causes no collision on the very first tick', () => {
@@ -155,7 +156,7 @@ describe('createInitialSnakeState', () => {
       const unsafe = new Set(state.unsafeCells.map((c) => `${c.x},${c.y}`))
       expect(unsafe.has('0,0')).toBe(false)
       expect(unsafe.size).toBe(8)
-      expect(state.food).toEqual({ x: 0, y: 0 })
+      expect(state.food).toEqual([{ x: 0, y: 0 }])
     })
   })
 })
@@ -234,7 +235,7 @@ describe('tickSnake', () => {
   })
 
   it('keeps body length constant on a normal move (no food nearby)', () => {
-    const state = makeState({ food: { x: 9, y: 9 } })
+    const state = makeState({ food: [{ x: 9, y: 9 }] })
     const next = tickSnake(state)
     expect(next.snakes[0].alive).toBe(true)
     expect(next.snakes[0].body).toHaveLength(3)
@@ -248,7 +249,7 @@ describe('tickSnake', () => {
   })
 
   it('grows and increments score on eating', () => {
-    const state = makeState({ food: { x: 5, y: 5 } })
+    const state = makeState({ food: [{ x: 5, y: 5 }] })
     const next = tickSnake(state, fixedRandom(0))
     expect(next.snakes[0].alive).toBe(true)
     expect(next.snakes[0].body).toHaveLength(4)
@@ -261,7 +262,7 @@ describe('tickSnake', () => {
     expect(next.snakes[0].score).toBe(1)
     expect(next.snakes[0].peakLength).toBe(4)
     // The just-eaten cell is now occupied - the respawned food must land somewhere else.
-    expect(next.food).not.toEqual({ x: 5, y: 5 })
+    expect(next.food).not.toEqual([{ x: 5, y: 5 }])
   })
 
   it('never respawns food on a snake body, across a range of random draws', () => {
@@ -285,12 +286,12 @@ describe('tickSnake', () => {
     const state = makeState({
       grid: { cols: 4, rows: 4 },
       snakes: [snake({ id: 1, body, direction: 'down' })],
-      food: { x: 3, y: 3 }
+      food: [{ x: 3, y: 3 }]
     })
     const stillFree = new Set(['0,3', '1,3', '2,3'])
     for (const r of [0, 0.5, 0.99]) {
       const next = tickSnake(state, fixedRandom(r))
-      expect(stillFree.has(`${next.food.x},${next.food.y}`)).toBe(true)
+      expect(stillFree.has(`${next.food[0].x},${next.food[0].y}`)).toBe(true)
     }
   })
 
@@ -307,7 +308,7 @@ describe('tickSnake', () => {
           direction: 'up'
         })
       ],
-      food: { x: 0, y: 0 }
+      food: [{ x: 0, y: 0 }]
     })
     const next = tickSnake(state)
     expect(next.snakes[0].alive).toBe(false)
@@ -333,7 +334,7 @@ describe('tickSnake', () => {
           pendingDirection: 'left'
         })
       ],
-      food: { x: 0, y: 0 }
+      food: [{ x: 0, y: 0 }]
     })
     const next = tickSnake(state)
     expect(next.snakes[0].alive).toBe(true)
@@ -395,7 +396,7 @@ describe('tickSnake', () => {
 
   describe('arena obstacles', () => {
     it('kills a snake that steps into an obstacle cell', () => {
-      const state = makeState({ obstacles: [{ x: 5, y: 5 }], food: { x: 0, y: 0 } })
+      const state = makeState({ obstacles: [{ x: 5, y: 5 }], food: [{ x: 0, y: 0 }] })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
       expect(next.snakes[0].crashCell).toEqual({ x: 5, y: 5 })
@@ -404,9 +405,9 @@ describe('tickSnake', () => {
 
     it('never respawns food on an obstacle cell', () => {
       // Snake eats at (5,5) this tick; the respawned food must avoid the obstacle at (6,5).
-      const state = makeState({ obstacles: [{ x: 6, y: 5 }], food: { x: 5, y: 5 } })
+      const state = makeState({ obstacles: [{ x: 6, y: 5 }], food: [{ x: 5, y: 5 }] })
       const next = tickSnake(state, fixedRandom(0.1))
-      expect(next.food).not.toEqual({ x: 6, y: 5 })
+      expect(next.food).not.toEqual([{ x: 6, y: 5 }])
     })
   })
 
@@ -421,13 +422,13 @@ describe('tickSnake', () => {
 
     it('leaves food exactly where it was if the safe-area margin covers every remaining candidate', () => {
       // Snake eats at (5,5) this tick; with every cell unsafe, there's nowhere left to respawn it.
-      const state = makeState({ unsafeCells: allCells, food: { x: 5, y: 5 } })
+      const state = makeState({ unsafeCells: allCells, food: [{ x: 5, y: 5 }] })
       const next = tickSnake(state, fixedRandom(0.1))
-      expect(next.food).toEqual({ x: 5, y: 5 })
+      expect(next.food).toEqual([{ x: 5, y: 5 }])
     })
 
     it('never spawns a pickup at all if the safe-area margin covers every remaining candidate', () => {
-      const state = makeState({ enabledPowerups: ['sidewind'], unsafeCells: allCells, food: { x: 0, y: 0 } })
+      const state = makeState({ enabledPowerups: ['sidewind'], unsafeCells: allCells, food: [{ x: 0, y: 0 }] })
       const next = tickSnake(state, fixedRandom(0.1))
       expect(next.pickups).toEqual([])
     })
@@ -437,7 +438,7 @@ describe('tickSnake', () => {
     it('redirects a step onto a portal cell to its paired exit before any collision check', () => {
       const state = makeState({
         portals: [{ a: { x: 5, y: 5 }, b: { x: 8, y: 8 } }],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(true)
@@ -468,7 +469,7 @@ describe('tickSnake', () => {
           })
         ],
         portals: [{ a: { x: 6, y: 5 }, b: { x: 8, y: 8 } }],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
@@ -506,7 +507,7 @@ describe('tickSnake', () => {
             ]
           }
         ],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(true)
@@ -538,7 +539,7 @@ describe('tickSnake', () => {
           })
         ],
         tunnels: [{ cells: [{ x: 5, y: 5 }] }],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
@@ -566,7 +567,7 @@ describe('tickSnake', () => {
             effects: boosted()
           })
         ],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(true)
@@ -592,7 +593,7 @@ describe('tickSnake', () => {
           })
         ],
         obstacles: [{ x: 6, y: 5 }],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
@@ -616,7 +617,7 @@ describe('tickSnake', () => {
             effects: { speed: { type: 'coldblood', multiplier: 0, expiresAtTick: 10 }, control: null, shield: null }
           })
         ],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(true)
@@ -640,7 +641,7 @@ describe('tickSnake', () => {
             effects: boosted()
           })
         ],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state) // tick becomes 10, expiresAtTick: 10 → cleared
       expect(next.snakes[0].effects.speed).toBeNull()
@@ -670,7 +671,7 @@ describe('tickSnake', () => {
             direction: 'left'
           })
         ],
-        food: { x: 0, y: 9 },
+        food: [{ x: 0, y: 9 }],
         ...overrides
       })
     }
@@ -707,7 +708,7 @@ describe('tickSnake', () => {
             direction: 'down'
           })
         ],
-        food: { x: 0, y: 0 }
+        food: [{ x: 0, y: 0 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
@@ -719,7 +720,7 @@ describe('tickSnake', () => {
         { x: 5, y: 7 }
       ])
       expect(next.phase).toBe('roundOver')
-      expect(next.outcome).toEqual({ type: 'win', winnerId: 2 })
+      expect(next.outcome).toEqual({ type: 'win', winner: 2 })
     })
 
     it('draws on two independent, unrelated simultaneous deaths (not a shared cell)', () => {
@@ -744,7 +745,7 @@ describe('tickSnake', () => {
             direction: 'up'
           })
         ],
-        food: { x: 9, y: 0 },
+        food: [{ x: 9, y: 0 }],
         wrapEdges: false
       })
       const next = tickSnake(state)
@@ -786,7 +787,7 @@ describe('tickSnake', () => {
               direction: 'down'
             })
           ],
-          food: { x: 5, y: 5 }
+          food: [{ x: 5, y: 5 }]
         })
         const next = tickSnake(state, fixedRandom(0))
         expect(next.snakes[0].alive).toBe(true)
@@ -795,11 +796,11 @@ describe('tickSnake', () => {
         expect(next.snakes[1].alive).toBe(true)
         expect(next.snakes[1].score).toBe(0)
         expect(next.snakes[1].body).toHaveLength(3)
-        expect(next.food).toEqual({ x: 0, y: 0 })
+        expect(next.food).toEqual([{ x: 0, y: 0 }])
       })
 
       it('resolves an exact-same-tick collision on the food cell as a head-to-head: nobody scores, food is not consumed', () => {
-        const state = twoSnakeState({ food: { x: 5, y: 5 } })
+        const state = twoSnakeState({ food: [{ x: 5, y: 5 }] })
         const next = tickSnake(state, fixedRandom(0))
         expect(next.snakes[0].alive).toBe(false)
         expect(next.snakes[1].alive).toBe(false)
@@ -807,7 +808,7 @@ describe('tickSnake', () => {
         expect(next.snakes[1].score).toBe(0)
         expect(next.outcome).toEqual({ type: 'draw' })
         // Food was never collected, so it stays exactly where it was.
-        expect(next.food).toEqual({ x: 5, y: 5 })
+        expect(next.food).toEqual([{ x: 5, y: 5 }])
       })
     })
 
@@ -835,7 +836,7 @@ describe('tickSnake', () => {
             })
           ],
           // Snake 2's tail sits at (5,5) - exactly where snake 1's next head cell (5,5) lands.
-          food: otherGrowing ? { x: 5, y: 8 } : { x: 0, y: 0 }
+          food: [otherGrowing ? { x: 5, y: 8 } : { x: 0, y: 0 }]
         })
       }
 
@@ -863,7 +864,7 @@ describe('tickSnake', () => {
           { x: 5, y: 7 },
           { x: 5, y: 8 }
         ])
-        expect(next.outcome).toEqual({ type: 'win', winnerId: 2 })
+        expect(next.outcome).toEqual({ type: 'win', winner: 2 })
       })
     })
   })
@@ -879,7 +880,7 @@ describe('tickSnake', () => {
     function crossingState(p1: Partial<SnakeEntity> = {}, overrides: Partial<SnakeGameState> = {}): SnakeGameState {
       return makeState({
         snakes: [snake({ id: 1, body: cells([2, 5], [3, 5], [4, 5]), direction: 'right', ...p1 }), snake({ id: 2, body: cells([5, 2], [5, 3], [5, 4], [5, 5], [5, 6]), direction: 'down' })],
-        food: { x: 0, y: 9 },
+        food: [{ x: 0, y: 9 }],
         ...overrides
       })
     }
@@ -921,7 +922,7 @@ describe('tickSnake', () => {
     it('wins a head-on when only one of the two snakes is shielded', () => {
       const state = makeState({
         snakes: [snake({ id: 1, body: cells([2, 5], [3, 5], [4, 5]), direction: 'right', effects: SHIELD }), snake({ id: 2, body: cells([8, 5], [7, 5], [6, 5]), direction: 'left' })],
-        food: { x: 0, y: 9 }
+        food: [{ x: 0, y: 9 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(true)
@@ -930,13 +931,13 @@ describe('tickSnake', () => {
       expect(next.snakes[1].alive).toBe(false)
       expect(next.snakes[1].crashCell).toEqual({ x: 5, y: 5 })
       expect(next.snakes[1].body).toEqual(cells([8, 5], [7, 5], [6, 5]))
-      expect(next.outcome).toEqual({ type: 'win', winnerId: 1 })
+      expect(next.outcome).toEqual({ type: 'win', winner: 1 })
     })
 
     it('stays a draw when both snakes are shielded in a head-on', () => {
       const state = makeState({
         snakes: [snake({ id: 1, body: cells([2, 5], [3, 5], [4, 5]), direction: 'right', effects: SHIELD }), snake({ id: 2, body: cells([8, 5], [7, 5], [6, 5]), direction: 'left', effects: SHIELD })],
-        food: { x: 0, y: 9 }
+        food: [{ x: 0, y: 9 }]
       })
       const next = tickSnake(state)
       expect(next.snakes[0].alive).toBe(false)
@@ -960,11 +961,11 @@ describe('tickSnake', () => {
 
     // The score used to be read off how much the body grew, which a same-tick trim would cancel out.
     it('still scores and respawns food when the snake that ate is cut in the same tick', () => {
-      const next = tickSnake(crossingState({ effects: SHIELD }, { food: { x: 5, y: 7 } }), fixedRandom(0))
+      const next = tickSnake(crossingState({ effects: SHIELD }, { food: [{ x: 5, y: 7 }] }), fixedRandom(0))
       expect(next.snakes[1].alive).toBe(true)
       expect(next.snakes[1].body).toEqual(cells([5, 6], [5, 7]))
       expect(next.snakes[1].score).toBe(1)
-      expect(next.food).not.toEqual({ x: 5, y: 7 })
+      expect(next.food).not.toEqual([{ x: 5, y: 7 }])
       expect(next.snakes[0].alive).toBe(true)
       expect(next.snakes[0].score).toBe(0)
     })

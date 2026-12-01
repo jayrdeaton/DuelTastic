@@ -14,12 +14,13 @@ import { HEAD_RADIUS_CELLS } from '@/shared/match/riderSkin'
 import { SplitWalls } from '@/shared/match/SplitWalls'
 import { changeTrailBars, flatCells, type TrailBars, trailBarsOf, trailBarsPath, trailChange } from '@/shared/match/trailBars'
 import { trailPath } from '@/shared/match/trailPath'
+import type { Player, PlayerMap } from '@/shared/match/types'
 import { glideCellsBehind, useRiderGlide } from '@/shared/match/useRiderGlide'
 import { type Effects, type Pickup, speedMultiplier } from '@/shared/powerups'
 import { useShownEffects } from '@/shared/useShownEffects'
 
 import { TURF_TRAIL_OPACITY } from './constants'
-import type { TurfFlight, TurfPhase, TurfPlayer, TurfPowerup, TurfSeat } from './types'
+import type { TurfFlight, TurfPhase, TurfPlayer, TurfPowerup } from './types'
 
 export interface TurfBoardProps {
   grid: GridSize
@@ -27,8 +28,10 @@ export interface TurfBoardProps {
   owner: Uint8Array
   obstacles: GridCell[]
   portals: { a: GridCell; b: GridCell }[]
-  players: Record<TurfSeat, TurfPlayer>
-  colors: Record<TurfSeat, string>
+  // Every seat in the round, the same ones for as long as the board is up.
+  seats: readonly Player[]
+  players: PlayerMap<TurfPlayer>
+  colors: PlayerMap<string>
   orientationMode: 'faceToFace' | 'sideBySide'
   p1OnRight: boolean
   phase: TurfPhase
@@ -53,7 +56,7 @@ function cellCenter(cell: GridCell, cellPx: number) {
 
 // One seat's ground as a single path: a rectangle per run of its cells along each row, so even a
 // board that's half one color is a few hundred rectangles rather than thousands of cells.
-function groundPath(owner: Uint8Array, grid: GridSize, cellPx: number, seat: TurfSeat): SkPath {
+function groundPath(owner: Uint8Array, grid: GridSize, cellPx: number, seat: Player): SkPath {
   const path = Skia.PathBuilder.Make()
   for (let y = 0; y < grid.rows; y++) {
     let runStart = -1
@@ -69,7 +72,7 @@ function groundPath(owner: Uint8Array, grid: GridSize, cellPx: number, seat: Tur
   return path.detach()
 }
 
-function Ground({ owner, grid, cellPx, seat, color }: { owner: Uint8Array; grid: GridSize; cellPx: number; seat: TurfSeat; color: string }) {
+function Ground({ owner, grid, cellPx, seat, color }: { owner: Uint8Array; grid: GridSize; cellPx: number; seat: Player; color: string }) {
   const path = useMemo(() => groundPath(owner, grid, cellPx, seat), [owner, grid, cellPx, seat])
   return <Path path={path} color={color} />
 }
@@ -143,6 +146,8 @@ interface RiderLook {
   flying: boolean
   // Its last crash under Crash Sends Home: where it crashed, and the trail it lost.
   crash: TurfFlight | null
+  // The rider itself once it's out, which it stays as until the next round.
+  out: TurfPlayer | null
 }
 
 function useRiderLook(player: TurfPlayer, color: string, playing: boolean): RiderLook {
@@ -153,7 +158,8 @@ function useRiderLook(player: TurfPlayer, color: string, playing: boolean): Ride
   const [crash, setCrash] = useState<TurfFlight | null>(null)
   if (playing && player.flight && player.flight !== crash) setCrash(player.flight)
   else if (!playing && crash) setCrash(null)
-  return useMemo(() => ({ color, effects, flying, crash }), [color, effects, flying, crash])
+  const out = player.alive ? null : player
+  return useMemo(() => ({ color, effects, flying, crash, out }), [color, effects, flying, crash, out])
 }
 
 function Rider({ motion, look, cellPx }: { motion: RiderMotion; look: RiderLook; cellPx: number }) {
@@ -175,11 +181,9 @@ function Rider({ motion, look, cellPx }: { motion: RiderMotion; look: RiderLook;
   )
 }
 
-// A rider before the round or after it: whoever lost it crashes as in every game (a rider who was
-// suffocated bursts where it stands), and the other stands still with its trail.
+// A rider before the round or after it, standing still with its trail.
 function StillRider({ player, color, cellPx }: { player: TurfPlayer; color: string; cellPx: number }) {
   const trail = useMemo(() => trailPath(trailCells(player), cellPx), [player, cellPx])
-  if (!player.alive) return <Crash cell={player.crashCell ?? player.head} trail={trailCells(player)} color={color} cellPx={cellPx} />
   const { x, y } = cellCenter(player.head, cellPx)
   return (
     <>
@@ -190,42 +194,69 @@ function StillRider({ player, color, cellPx }: { player: TurfPlayer; color: stri
   )
 }
 
-export function TurfBoard({ grid, cellPx, owner, obstacles, portals, players, colors, orientationMode, p1OnRight, phase, tick, intervalMs, structureColor, pickups, pickupColor }: TurfBoardProps) {
-  const gateColors = useGateColors()
-  const playing = phase === 'playing'
-  const motion1 = useRiderMotion({ player: players[1], cellPx, tick, intervalMs, playing })
-  const motion2 = useRiderMotion({ player: players[2], cellPx, tick, intervalMs, playing })
-  const look1 = useRiderLook(players[1], colors[1], playing)
-  const look2 = useRiderLook(players[2], colors[2], playing)
-  const { 1: color1, 2: color2 } = colors
-  // The riders themselves only before the round and after it.
-  const still = playing ? null : players
+// One seat's rider, as the board's Skia tree is handed it.
+interface DrawnRider {
+  seat: Player
+  motion: RiderMotion
+  look: RiderLook
+}
 
-  // The board's Skia tree, rendered again only when something other than a step changes (ground
-  // claimed, a box, an effect, a crash): a step moves the riders through shared values
-  // (useRiderMotion). Rendering it re-records every piece of it, which a round's steps can't wait for on
-  // a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a step changes
-  // belongs in this list. The Canvas is in it too: it registers a frame callback again each time it's
-  // rendered.
+// The board's Skia tree, rendered again only when something other than a step changes (ground
+// claimed, a box, an effect, a crash): a step moves the riders through shared values
+// (useRiderMotion). Rendering it re-records every piece of it, which a round's steps can't wait for on
+// a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a step changes
+// belongs in this list. The Canvas is in it too: it registers a frame callback again each time it's
+// rendered.
+function Scene({ riders, seats, grid, cellPx, owner, obstacles, portals, players, colors, orientationMode, p1OnRight, phase, structureColor, pickups, pickupColor }: TurfBoardProps & { riders: readonly DrawnRider[] }) {
+  const gateColors = useGateColors(colors)
+  // The riders themselves only before the round and after it.
+  const still = phase === 'playing' ? null : players
+
   return useMemo(() => {
-    const seatColors = { 1: color1, 2: color2 }
+    const seatColors = Object.fromEntries(riders.map(({ seat, look }) => [seat, look.color])) as unknown as PlayerMap<string>
     return (
       <View style={styles.container}>
         <Canvas style={StyleSheet.absoluteFill}>
-          <Ground owner={owner} grid={grid} cellPx={cellPx} seat={1} color={color1} />
-          <Ground owner={owner} grid={grid} cellPx={cellPx} seat={2} color={color2} />
+          {riders.map(({ seat, look }) => (
+            <Ground key={`ground-${seat}`} owner={owner} grid={grid} cellPx={cellPx} seat={seat} color={look.color} />
+          ))}
           <ArenaBlocks cells={obstacles} cellPx={cellPx} color={structureColor} />
           <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
-          {phase !== 'onboarding' && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={seatColors} strokeWidth={EDGE_STROKE_WIDTH} />}
+          {phase !== 'onboarding' && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={seatColors} strokeWidth={EDGE_STROKE_WIDTH} />}
           {pickups.map((pickup) => (
             <PickupGlyph key={pickup.id} pickup={pickup} cellPx={cellPx} color={pickupColor} />
           ))}
-          {still ? <StillRider key='still-1' player={still[1]} color={color1} cellPx={cellPx} /> : <Rider key='rider-1' motion={motion1} look={look1} cellPx={cellPx} />}
-          {still ? <StillRider key='still-2' player={still[2]} color={color2} cellPx={cellPx} /> : <Rider key='rider-2' motion={motion2} look={look2} cellPx={cellPx} />}
+          {riders.map(({ seat, motion, look }) => {
+            // Out, it crashes as in every game (one who was suffocated bursts where it stands). The same
+            // element while the rest ride on and once the round is over, so it plays once.
+            if (look.out) return <Crash key={`crash-${seat}`} cell={look.out.crashCell ?? look.out.head} trail={trailCells(look.out)} color={look.color} cellPx={cellPx} />
+            if (still) return <StillRider key={`still-${seat}`} player={still[seat]!} color={look.color} cellPx={cellPx} />
+            return <Rider key={`rider-${seat}`} motion={motion} look={look} cellPx={cellPx} />
+          })}
         </Canvas>
       </View>
     )
-  }, [owner, grid, cellPx, color1, color2, obstacles, structureColor, portals, gateColors, phase, orientationMode, p1OnRight, pickups, pickupColor, still, motion1, motion2, look1, look2])
+  }, [riders, seats, owner, grid, cellPx, obstacles, structureColor, portals, gateColors, phase, orientationMode, p1OnRight, pickups, pickupColor, still])
+}
+
+const NONE: readonly DrawnRider[] = []
+
+// A rider's motion and look, then the next one's, and the scene with all of them: a component a rider,
+// since a round can have two to four and hooks can't loop. `riders` lasts until one of them looks
+// different.
+function Riders({ before, ...board }: TurfBoardProps & { before: readonly DrawnRider[] }) {
+  const { seats, players, colors, cellPx, tick, intervalMs, phase } = board
+  const seat = seats[before.length]
+  const player = players[seat]!
+  const playing = phase === 'playing'
+  const motion = useRiderMotion({ player, cellPx, tick, intervalMs, playing })
+  const look = useRiderLook(player, colors[seat]!, playing)
+  const riders = useMemo(() => [...before, { seat, motion, look }], [before, seat, motion, look])
+  return riders.length < seats.length ? <Riders {...board} before={riders} /> : <Scene {...board} riders={riders} />
+}
+
+export function TurfBoard(props: TurfBoardProps) {
+  return <Riders {...props} before={NONE} />
 }
 
 const styles = StyleSheet.create({

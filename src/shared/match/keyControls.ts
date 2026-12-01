@@ -1,7 +1,7 @@
 import { type Direction, resolveSchemeDirection } from '@tastic/input'
 
 import { ACTIVATE_KEYS } from '@/shared/match/constants'
-import type { KeyboardScheme, KeyScheme, Player } from '@/shared/match/types'
+import type { KeyboardScheme, KeyScheme, Player, PlayerMap } from '@/shared/match/types'
 
 export type KeyAction = { kind: 'activate'; player: Player } | { kind: 'turn'; player: Player; direction: Direction }
 
@@ -18,14 +18,14 @@ function isActivateKey(event: KeyEvent, scheme: KeyboardScheme): boolean {
 // the powerup (ACTIVATE_KEYS) or steers (@tastic/input's resolveSchemeDirection). A 'mouse' seat
 // owns no keys, so its player never comes back from here. Activate keys are checked first; none of
 // them is a direction key in any scheme.
-export function resolveKeyAction(event: KeyEvent, keyScheme: Record<Player, KeyScheme>, humanPlayers: readonly Player[]): KeyAction | null {
+export function resolveKeyAction(event: KeyEvent, keyScheme: PlayerMap<KeyScheme>, humanPlayers: readonly Player[]): KeyAction | null {
   for (const player of humanPlayers) {
     const scheme = keyScheme[player]
-    if (scheme !== 'mouse' && isActivateKey(event, scheme)) return { kind: 'activate', player }
+    if (scheme !== undefined && scheme !== 'mouse' && isActivateKey(event, scheme)) return { kind: 'activate', player }
   }
   for (const player of humanPlayers) {
     const scheme = keyScheme[player]
-    if (scheme === 'mouse') continue
+    if (scheme === undefined || scheme === 'mouse') continue
     const direction = resolveSchemeDirection(event, scheme)
     if (direction) return { kind: 'turn', player, direction }
   }

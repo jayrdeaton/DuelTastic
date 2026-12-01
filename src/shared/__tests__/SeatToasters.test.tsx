@@ -67,6 +67,26 @@ describe('SeatToasters', () => {
     expect(insetsIn('seat-2')).toEqual({ bottom: 34, left: 0, right: 0, top: 47 })
   })
 
+  it('gives each party player a quarter frame, with the far two turned and cutout insets kept outside', async () => {
+    await render(
+      <SeatToasters
+        spots={{
+          1: { rotation: 0, zone: 'bottomLeft' },
+          2: { rotation: 180, zone: 'topRight' },
+          3: { rotation: 0, zone: 'bottomRight' },
+          4: { rotation: 180, zone: 'topLeft' }
+        }}
+      />
+    )
+
+    expect(frame('seat-1')).toEqual({ height: H / 2, left: 0, rotate: '0deg', top: H / 2, width: W / 2 })
+    expect(frame('seat-2')).toEqual({ height: H / 2, left: W / 2, rotate: '180deg', top: 0, width: W / 2 })
+    expect(frame('seat-3')).toEqual({ height: H / 2, left: W / 2, rotate: '0deg', top: H / 2, width: W / 2 })
+    expect(frame('seat-4')).toEqual({ height: H / 2, left: 0, rotate: '180deg', top: 0, width: W / 2 })
+    expect(insetsIn('seat-1')).toEqual({ bottom: 34, left: 0, right: 0, top: 0 })
+    expect(insetsIn('seat-2')).toEqual({ bottom: 47, left: 0, right: 0, top: 0 })
+  })
+
   it('lets touches through the frame', async () => {
     await render(
       <SeatToasters

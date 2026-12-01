@@ -7,18 +7,18 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { SharedValue, useSharedValue } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { zoneSideFor } from '@/shared/match/playerZones'
+import { zoneFor, zoneStyles } from '@/shared/match/playerZones'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/shared/match/turnIntent'
-import { Direction, KeyScheme, OrientationMode, Player } from '@/shared/match/types'
+import { Direction, KeyScheme, OrientationMode, Places, Player, PlayerMap } from '@/shared/match/types'
 import { useGameSound } from '@/shared/useGameSound'
 
 export interface TouchInputLayerProps {
   orientationMode: OrientationMode
   // Only meaningful when orientationMode === 'sideBySide' - see GameBoard.tsx's identical prop.
   p1OnRight: boolean
-  // [1, 2] for pass-and-play (the usual two-zone split below); [1] or [2] for vs-CPU, where the
-  // single human gets the whole board as their input area - see the solo branch below.
-  humanPlayers: Player[]
+  // The people: [1, 2] for pass-and-play (the usual two-zone split below), three or four in quarters, and [1]
+  // against CPUs, where the one person gets the whole board as their input area - see the solo branch below.
+  humanPlayers: readonly Player[]
   enabled: boolean
   onTurn: (player: Player, direction: Direction) => void
   // Fires the player's held powerup - see makePlayerGesture's own Gesture.Tap below, a dedicated
@@ -27,27 +27,45 @@ export interface TouchInputLayerProps {
   // Whether Hack currently has this player's steering inverted - applied here, at the single
   // JS-thread chokepoint every recognized turn already flows through (handleTurn), not inside the
   // UI-thread gesture worklet itself.
-  controlInverted: Record<Player, boolean>
+  controlInverted: PlayerMap<boolean>
   // Web-only (see TouchInputLayer.web.tsx) - kept on the shared prop shape but unused here, same as
   // this file's own asymmetric use of humanPlayers relative to the web version.
-  keyScheme: Record<Player, KeyScheme>
+  keyScheme: PlayerMap<KeyScheme>
   // Each player's current heading, straight from game state - used to gate turn feedback
   // (sound/haptic) on isEffectiveTurn, so continuing straight or reversing 180° (both of which
   // applyTurnIntent silently no-ops in gameEngine.ts) doesn't fire feedback for a turn that never
   // actually happens.
-  currentDirections: Record<Player, Direction>
+  currentDirections: PlayerMap<Direction>
+  // A party round's seats that are out: their zones steer nothing, and make no sound or buzz, while the
+  // rest play on.
+  out?: Places
 }
 
-// Two independent single-finger Pan gestures, each on its OWN View (sized/positioned to its own
-// half - see p1ZoneStyle/p2ZoneStyle below) rather than one shared View split via `hitSlop`. A
+// One player's drag, read and written from the UI-thread gesture worklets below (never touched from JS)
+// so a whole continuous touch can be tracked without bouncing through React state. `base` is the
+// translation (relative to the gesture's own onStart) at which the *current* segment began;
+// `lastDirection` is the most recent direction recognized within this touch.
+interface Drag {
+  base: SharedValue<{ x: number; y: number }>
+  lastDirection: SharedValue<Direction | null>
+}
+
+function useDrag(): Drag {
+  const base = useSharedValue({ x: 0, y: 0 })
+  const lastDirection = useSharedValue<Direction | null>(null)
+  return useMemo(() => ({ base, lastDirection }), [base, lastDirection])
+}
+
+// An independent single-finger Pan gesture per player, each on its OWN View (sized/positioned to its own
+// zone - see zoneFor: a half each, or a quarter for four) rather than one shared View split via `hitSlop`. A
 // single view hosting two hitSlop-zoned recognizers looks equivalent on paper (RNGH hit-tests each recognizer's own
 // region against a touch's start coordinate either way), but only actually holds up when the two
 // touches start at distinct moments - two fingers landing in the same native touch-event batch
 // (a genuine simultaneous two-player swipe, not two swipes a few frames apart) raced on which
-// recognizer claimed which pointer, and lost one or both turns entirely. Two separate native
+// recognizer claimed which pointer, and lost one or both turns entirely. Separate native
 // views/recognizers have nothing left to race: each one only ever sees the pointer that landed on
 // it. The canvas underneath still stays one undivided render - only touch handling is zoned.
-function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, onTurn, onActivate, controlInverted, currentDirections }: TouchInputLayerProps) {
+function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, onTurn, onActivate, controlInverted, currentDirections, out }: TouchInputLayerProps) {
   const solo = humanPlayers.length === 1
 
   const playTurn = useGameSound(require('../../../assets/sounds/turn.wav'), { poolSize: 8 })
@@ -67,23 +85,25 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
   // genuine two-finger simultaneous swipe (twice the exposure to the same race). None of this ref
   // plumbing is itself observable - it only exists to keep the gesture objects from being rebuilt
   // on a timer that has nothing to do with the player's actual touch.
-  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, playTurn, playActivate, selection })
+  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection })
   useEffect(() => {
-    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, playTurn, playActivate, selection }
+    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection }
   })
 
   const handleTurn = useCallback((player: Player, direction: Direction) => {
-    const { onTurn, controlInverted, currentDirections, playTurn, selection } = latestRef.current
-    const invertedDirection = applyControlInversion(direction, controlInverted[player])
+    const { onTurn, controlInverted, currentDirections, out, playTurn, selection } = latestRef.current
+    if (out?.[player]) return
+    const invertedDirection = applyControlInversion(direction, controlInverted[player]!)
     onTurn(player, invertedDirection)
-    if (isEffectiveTurn(invertedDirection, currentDirections[player])) {
+    if (isEffectiveTurn(invertedDirection, currentDirections[player]!)) {
       playTurn()
       selection()
     }
   }, [])
 
   const handleActivate = useCallback((player: Player) => {
-    const { onActivate, playActivate, selection } = latestRef.current
+    const { onActivate, out, playActivate, selection } = latestRef.current
+    if (out?.[player]) return
     onActivate(player)
     playActivate()
     selection()
@@ -95,16 +115,10 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
   const turnKey = useWorkletCallback(handleTurn)
   const activateKey = useWorkletCallback(handleActivate)
 
-  // Per-player drag state, read/written from the UI-thread gesture worklets below (never touched
-  // from JS) so a whole continuous touch can be tracked without bouncing through React state.
-  // `base` is the translation (relative to the gesture's own onStart) at which the *current*
-  // segment began; `lastDirection` is the most recent direction recognized within this touch.
-  const p1Base = useSharedValue({ x: 0, y: 0 })
-  const p2Base = useSharedValue({ x: 0, y: 0 })
-  const p1LastDirection = useSharedValue<Direction | null>(null)
-  const p2LastDirection = useSharedValue<Direction | null>(null)
-  const baseFor = (player: Player) => (player === 1 ? p1Base : p2Base)
-  const lastDirectionFor = (player: Player) => (player === 1 ? p1LastDirection : p2LastDirection)
+  const drag1 = useDrag()
+  const drag2 = useDrag()
+  const drag3 = useDrag()
+  const drag4 = useDrag()
 
   // Resolves a turn continuously during the drag (onUpdate) instead of once at release, so a
   // player can chain several turns within one continuous touch without lifting their finger.
@@ -118,7 +132,7 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
   // (null) the first time either is swiped in a touch - so handleTurn separately gates its own
   // sound/haptic on isEffectiveTurn against the player's actual current heading.
   const makePlayerGesture = useCallback(
-    (player: Player, base: SharedValue<{ x: number; y: number }>, lastDirection: SharedValue<Direction | null>) => {
+    (player: Player, { base, lastDirection }: Drag) => {
       const pan = Gesture.Pan()
         .maxPointers(1)
         .minDistance(0)
@@ -169,36 +183,21 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
     [enabled, orientationMode, turnKey, activateKey]
   )
 
-  const soloGesture = useMemo(() => (solo ? makePlayerGesture(humanPlayers[0], baseFor(humanPlayers[0]), lastDirectionFor(humanPlayers[0])) : null), [solo, humanPlayers, makePlayerGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- baseFor/lastDirectionFor read stable SharedValue refs (like useRef), not reactive state; SharedValue.value is only ever read inside worklet/event callbacks, never synchronously during render, despite the shape looking ref-like to this rule
-  const p1Gesture = useMemo(() => (solo ? null : makePlayerGesture(1, p1Base, p1LastDirection)), [solo, makePlayerGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- p1Base/p1LastDirection are stable SharedValue refs (like useRef), not reactive state; SharedValue.value is only ever read inside worklet/event callbacks, never synchronously during render
-  const p2Gesture = useMemo(() => (solo ? null : makePlayerGesture(2, p2Base, p2LastDirection)), [solo, makePlayerGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- p2Base/p2LastDirection are stable SharedValue refs (like useRef), not reactive state; SharedValue.value is only ever read inside worklet/event callbacks, never synchronously during render
-
-  if (solo) {
-    return (
-      <GestureDetector gesture={soloGesture!}>
-        {/* collapsable={false}: without a prop that makes it stand out, RN's view-flattening
-        optimization merges this plain View into its parent, and GestureDetector's ref then attaches
-        to nothing - the gesture silently never receives a single touch. */}
-        <View collapsable={false} style={StyleSheet.absoluteFill} />
-      </GestureDetector>
-    )
-  }
-
-  // Percentage-based (not measured pixel) rects, unlike the old hitSlop approach, so no
-  // onLayout/size plumbing is needed just to zone these two views. Which player owns which side -
-  // see zoneSideFor's own comment.
-  const zoneStyles = { top: styles.zoneTop, bottom: styles.zoneBottom, left: styles.zoneLeft, right: styles.zoneRight }
-  const p1ZoneStyle = zoneStyles[zoneSideFor(1, orientationMode, p1OnRight)]
-  const p2ZoneStyle = zoneStyles[zoneSideFor(2, orientationMode, p1OnRight)]
+  const gestures = useMemo(() => {
+    const drags: Record<Player, Drag> = { 1: drag1, 2: drag2, 3: drag3, 4: drag4 }
+    return humanPlayers.map((player) => makePlayerGesture(player, drags[player]))
+  }, [humanPlayers, makePlayerGesture, drag1, drag2, drag3, drag4])
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <GestureDetector gesture={p1Gesture!}>
-        <View collapsable={false} style={[styles.zone, p1ZoneStyle]} />
-      </GestureDetector>
-      <GestureDetector gesture={p2Gesture!}>
-        <View collapsable={false} style={[styles.zone, p2ZoneStyle]} />
-      </GestureDetector>
+      {humanPlayers.map((player, i) => (
+        <GestureDetector key={player} gesture={gestures[i]}>
+          {/* collapsable={false}: without a prop that makes it stand out, RN's view-flattening
+          optimization merges this plain View into its parent, and GestureDetector's ref then attaches
+          to nothing - the gesture silently never receives a single touch. */}
+          <View collapsable={false} style={solo ? StyleSheet.absoluteFill : zoneStyles[zoneFor(player, humanPlayers.length, orientationMode, p1OnRight)]} />
+        </GestureDetector>
+      ))}
     </View>
   )
 }
@@ -210,11 +209,3 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
 // config before setting it), so a re-render every tick cost the JS thread that work 15 to 30 times
 // a second during play, all of it to keep the same gestures.
 export default memo(TouchInputLayer)
-
-const styles = StyleSheet.create({
-  zone: { position: 'absolute' },
-  zoneBottom: { bottom: 0, left: 0, right: 0, top: '50%' },
-  zoneLeft: { bottom: 0, left: 0, right: '50%', top: 0 },
-  zoneRight: { bottom: 0, left: '50%', right: 0, top: 0 },
-  zoneTop: { bottom: '50%', left: 0, right: 0, top: 0 }
-})

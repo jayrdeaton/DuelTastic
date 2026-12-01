@@ -1,8 +1,8 @@
 import type { GuideStep } from '@tastic/hud/guide'
 import { createGameGuideSlice } from '@tastic/shell'
 
-import { steeringStep, twoPlayerStep } from '@/shared/match/guideCards'
-import type { KeyScheme, Player } from '@/shared/match/types'
+import { type PartySeats, partyStep, steeringStep, twoPlayerStep } from '@/shared/match/guideCards'
+import type { KeyScheme, PlayerMap } from '@/shared/match/types'
 
 import { GuideTurfClaim, GuideTurfCut } from './GuideArt'
 import type { TurfCrashRule } from './types'
@@ -19,14 +19,24 @@ export const guideReducer = slice.reducer
 
 interface GuideStepsInput {
   touch: boolean
-  keys: Record<Player, KeyScheme>
-  // What a crash costs this match (the loadout's rules): the round, or the rider's trail.
+  keys: PlayerMap<KeyScheme>
+  // What a crash costs this match (the loadout's rules): the round (in a party, the rider's place in it),
+  // or the rider's trail.
   crash: TurfCrashRule
+  // A party round's seats, undefined in a round for two.
+  party?: PartySeats
 }
 
-// Turf's four cards: steering and two players on one device are every game's (shared/match), between
-// them how ground is claimed and how a trail is cut, the two things a first-time player can't guess.
-export function getGuideSteps({ touch, keys, crash }: GuideStepsInput): GuideStep[] {
+// The third card's first sentence: what cutting someone's trail does to them.
+const CUT = {
+  out: 'Hit their trail before they get home and they crash.',
+  partyOut: "Hit their trail before they get home and they're out.",
+  home: 'Hit their trail before they get home and they lose it.'
+}
+
+// Turf's four cards: steering and sharing one device are every game's (shared/match), between them how
+// ground is claimed and how a trail is cut, the two things a first-time player can't guess.
+export function getGuideSteps({ touch, keys, crash, party }: GuideStepsInput): GuideStep[] {
   return [
     steeringStep(touch, keys[1], 'rider'),
     {
@@ -36,9 +46,9 @@ export function getGuideSteps({ touch, keys, crash }: GuideStepsInput): GuideSte
     },
     {
       title: 'Cut Their Trail',
-      body: crash === 'out' ? 'Hit their trail before they get home and they crash. Most ground at the buzzer wins.' : 'Hit their trail before they get home and they lose it. Most ground at the buzzer wins.',
+      body: `${CUT[crash === 'out' && party ? 'partyOut' : crash]} Most ground at the buzzer wins.`,
       art: <GuideTurfCut />
     },
-    twoPlayerStep(touch, keys)
+    party ? partyStep(touch, party, keys) : twoPlayerStep(touch, keys)
   ]
 }

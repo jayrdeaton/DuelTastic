@@ -12,9 +12,9 @@ import { DEFAULT_TURF_RULES, type TurfArena, type TurfState } from '../types'
 jest.mock('@shopify/react-native-skia', () => jest.requireActual('@/testUtils/boardRenders').mockSkia)
 jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/boardRenders').mockReanimated)
 
-const COLORS = { 1: '#2196f3', 2: '#f44336' }
+const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
 function props(state: TurfState): TurfBoardProps {
-  return { grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, players: state.players, colors: { ...COLORS }, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c' }
+  return { grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, seats: state.seats, players: state.players, colors: { ...COLORS }, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c' }
 }
 
 const RULES = { ...DEFAULT_TURF_RULES, crash: 'home' as const, powerups: ['dash' as const] }
@@ -71,5 +71,31 @@ describe("Turf's board", () => {
     expect(await show(step(state))).toBe(0)
 
     expect(await show(finishTurfOnTime(state))).toBeGreaterThan(0)
+  })
+
+  it('moves four riders without rendering it again, and renders it once for each going out', async () => {
+    const rules = { ...DEFAULT_TURF_RULES }
+    const wide = { grid: { cols: 96, rows: 128 }, layout: 'faceToFace' as const, seats: [1, 2, 3, 4] as const }
+    let state = tickTurf(startTurf(createTurfState(wide)), rules)
+    const view = await render(<TurfBoard {...props(state)} />)
+    const show = async (next: TurfState) => {
+      state = next
+      const before = { ...boardRenders }
+      await view.rerender(<TurfBoard {...props(state)} />)
+      return { canvas: boardRenders.canvas - before.canvas, changes: boardRenders.changes - before.changes }
+    }
+    for (let i = 0; i < 14; i++) {
+      const { canvas, changes } = await show(tickTurf(state, rules))
+      expect(canvas).toBe(0)
+      expect(changes).toBeGreaterThanOrEqual(4)
+    }
+
+    // Seat 3 rides off the board: its crash, and its ground gone, in one.
+    const atTheEdge = { ...state, players: { ...state.players, 3: { ...state.players[3]!, head: { x: 0, y: 64 }, trail: [] } } }
+    await show(atTheEdge)
+    expect((await show(tickTurf(state, rules))).canvas).toBe(1)
+    expect(state.out).toEqual({ 3: 4 })
+    // The rest ride on.
+    for (let i = 0; i < 3; i++) expect((await show(tickTurf(state, rules))).canvas).toBe(0)
   })
 })

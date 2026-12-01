@@ -11,8 +11,9 @@ import type { ControlScheme, Settings } from './types'
 export const DEFAULT_SETTINGS: Settings = {
   wrapEdges: false,
   fullScreen: false,
+  partyFullScreen: true,
   cpuDifficulty: 'normal',
-  controlScheme: { 1: 'wasd', 2: 'arrows' },
+  controlScheme: { 1: 'wasd', 2: 'arrows', 3: 'ijkl', 4: 'numpad' },
   speedTier: 'normal',
   arenaVariant: 'open',
   enabledPowerups: [],

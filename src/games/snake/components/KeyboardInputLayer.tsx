@@ -4,14 +4,14 @@ import { memo, useEffect } from 'react'
 import { Platform } from 'react-native'
 
 import { SNAKE_SOUNDS } from '@/games/snake/constants/sounds'
-import { ControlScheme, Direction, SnakeId } from '@/games/snake/types'
+import { ControlScheme, Direction, Places, PlayerMap, SnakeId } from '@/games/snake/types'
 import { resolveControlSchemeActivate, resolveControlSchemeDirection } from '@/games/snake/utils/keyboardControls'
 import { useGameSound } from '@/shared/useGameSound'
 
 export interface KeyboardInputLayerProps {
   enabled: boolean
-  humanPlayers: SnakeId[]
-  controlScheme: Record<SnakeId, ControlScheme>
+  humanPlayers: readonly SnakeId[]
+  controlScheme: PlayerMap<ControlScheme>
   onTurn: (snakeId: SnakeId, direction: Direction) => void
   // Always safe to wire regardless of whether powerups are even enabled this round - activate()
   // itself no-ops when the snake holds nothing (see snakeEngine.ts's applySnakePowerupActivation).
@@ -19,13 +19,16 @@ export interface KeyboardInputLayerProps {
   // Whether each seat's own controls are currently Mesmerized (see types/index.ts's
   // SnakeControlEffect) - a mesmerized seat's resolved key direction is inverted before onTurn ever
   // sees it, mirroring TouchInputLayer.tsx's identical prop.
-  controlInverted: Record<SnakeId, boolean>
+  controlInverted: PlayerMap<boolean>
   // Each snake's current (committed) heading, straight from game state - used to gate the turn
   // sound/haptic on isEffectiveTurn, so continuing straight or reversing 180° (both of which
   // applySnakeTurnIntent silently no-ops in snakeEngine.ts) doesn't fire feedback for a turn that
   // never actually happens. Mirrors Trap's TouchInputLayer.web.tsx's identical prop and its
   // own keydown listener's identical isEffectiveTurn check below.
-  currentDirections: Record<SnakeId, Direction>
+  currentDirections: PlayerMap<Direction>
+  // A party's snakes that are out: their keys steer nothing, and make no sound or buzz, while the rest
+  // play on.
+  out?: Places
 }
 
 // Web-only, and purely additive on top of TouchInputLayer's own always-on swipe zones (which
@@ -43,7 +46,7 @@ export interface KeyboardInputLayerProps {
 // in Safari, say) can still have a physical keyboard attached, so the listener itself stays live
 // regardless - exactly mirroring Trap's TouchInputLayer.web.tsx, which carries no touch-primary
 // check of its own either.
-function KeyboardInputLayer({ enabled, humanPlayers, controlScheme, onTurn, onActivate, controlInverted, currentDirections }: KeyboardInputLayerProps) {
+function KeyboardInputLayer({ enabled, humanPlayers, controlScheme, onTurn, onActivate, controlInverted, currentDirections, out }: KeyboardInputLayerProps) {
   // Web only, like the listener below: on a phone this layer makes no player for a sound it never plays.
   const playTurn = useGameSound(SNAKE_SOUNDS.turn, { enabled: Platform.OS === 'web' })
   const { selection } = useVibration()
@@ -53,17 +56,19 @@ function KeyboardInputLayer({ enabled, humanPlayers, controlScheme, onTurn, onAc
 
     const handleKeyDown = (e: KeyboardEvent) => {
       for (const snakeId of humanPlayers) {
-        if (resolveControlSchemeActivate(e, controlScheme[snakeId])) {
+        const scheme = controlScheme[snakeId]!
+        if (resolveControlSchemeActivate(e, scheme)) {
           e.preventDefault()
-          onActivate(snakeId)
+          if (!out?.[snakeId]) onActivate(snakeId)
           return
         }
-        const direction = resolveControlSchemeDirection(e, controlScheme[snakeId])
+        const direction = resolveControlSchemeDirection(e, scheme)
         if (!direction) continue
         e.preventDefault()
-        const invertedDirection = applyControlInversion(direction, controlInverted[snakeId])
+        if (out?.[snakeId]) return
+        const invertedDirection = applyControlInversion(direction, controlInverted[snakeId]!)
         onTurn(snakeId, invertedDirection)
-        if (isEffectiveTurn(invertedDirection, currentDirections[snakeId])) {
+        if (isEffectiveTurn(invertedDirection, currentDirections[snakeId]!)) {
           playTurn()
           selection()
         }
@@ -73,7 +78,7 @@ function KeyboardInputLayer({ enabled, humanPlayers, controlScheme, onTurn, onAc
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [enabled, humanPlayers, controlScheme, onTurn, onActivate, controlInverted, currentDirections, playTurn, selection])
+  }, [enabled, humanPlayers, controlScheme, onTurn, onActivate, controlInverted, currentDirections, out, playTurn, selection])
 
   return null
 }

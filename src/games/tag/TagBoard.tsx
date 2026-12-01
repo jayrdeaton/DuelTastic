@@ -1,5 +1,5 @@
 import { Canvas, Circle, Path, RadialGradient, Skia, vec } from '@shopify/react-native-skia'
-import type { GridSize } from '@tastic/grid'
+import { cellToPixel, type GridCell, type GridSize } from '@tastic/grid'
 import { useEffect, useMemo, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Easing, type SharedValue, useDerivedValue, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
@@ -8,33 +8,39 @@ import { EffectRings, PickupGlyph } from '@/shared/BoardPowerups'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
 import { DazeStars } from '@/shared/match/DazeStars'
 import { Gates, useGateColors } from '@/shared/match/Gates'
+import { RiderCrash } from '@/shared/match/RiderCrash'
 import { RiderHead } from '@/shared/match/RiderHead'
 import { HEAD_RADIUS_CELLS } from '@/shared/match/riderSkin'
 import { SplitWalls } from '@/shared/match/SplitWalls'
 import { tailTrailPath } from '@/shared/match/trailPath'
+import type { Places, Player, PlayerMap } from '@/shared/match/types'
 import { useRiderGlide } from '@/shared/match/useRiderGlide'
 import { type Effects, type Pickup, speedMultiplier } from '@/shared/powerups'
 import { useShownEffects } from '@/shared/useShownEffects'
 
 import { TAG_GLOW_HOLD, TAG_GLOW_OPACITY, TAG_IT_SPEED, TAG_REACH_PX, TAG_TAIL_PX } from './constants'
 import { isDazed } from './engine'
-import type { TagPhase, TagPillar, TagPlayer, TagPortal, TagPowerup, TagSeat } from './types'
+import type { TagPhase, TagPillar, TagPlayer, TagPortal, TagPowerup } from './types'
 
 export interface TagBoardProps {
   grid: GridSize
   cellPx: number
   pillars: TagPillar[]
   portals: TagPortal[]
-  players: Record<TagSeat, TagPlayer>
-  it: TagSeat
+  // Every seat in the round, the same for as long as the board is up.
+  seats: readonly Player[]
+  players: PlayerMap<TagPlayer>
+  // The seats that are out, whose riders have left the board.
+  out: Places
+  it: Player
   orientationMode: 'faceToFace' | 'sideBySide'
   p1OnRight: boolean
   // How much of It's freeze after a tag is left, 1 just tagged to 0 free to move.
   freezeLeft: number
-  colors: Record<TagSeat, string>
+  colors: PlayerMap<string>
   phase: TagPhase
   tick: number
-  // Milliseconds per cell for the rider who isn't It, for how long each glide from cell to cell takes.
+  // Milliseconds per cell for a rider who isn't It, for how long each glide from cell to cell takes.
   intervalMs: number
   // The edge and the pillars: what stops a rider.
   structureColor: string
@@ -132,11 +138,24 @@ interface RiderLook {
   isIt: boolean
   frozen: boolean
   dazed: boolean
+  // Out: the cells it rode last, its head's cell last, for its burst and the wipe of its tail. Null while
+  // it's in.
+  outAt: readonly GridCell[] | null
 }
 
-function useRiderLook({ player, color, isIt, frozen, dazed }: { player: TagPlayer; color: string; isIt: boolean; frozen: boolean; dazed: boolean }): RiderLook {
+function useRiderLook({ player, color, isIt, frozen, dazed, out }: { player: TagPlayer; color: string; isIt: boolean; frozen: boolean; dazed: boolean; out: boolean }): RiderLook {
   const effects = useShownEffects(player.effects)
-  return useMemo(() => ({ color, effects, isIt, frozen, dazed }), [color, effects, isIt, frozen, dazed])
+  // An out rider's cells stay as they were (TagState.players), so this doesn't change while it's out.
+  const outAt = out ? player.recent : null
+  return useMemo(() => ({ color, effects, isIt, frozen, dazed, outAt }), [color, effects, isIt, frozen, dazed, outAt])
+}
+
+// A rider going out, the burst a crash is in the other games, where it stood.
+function OutBurst({ cells, color, cellPx }: { cells: readonly GridCell[]; color: string; cellPx: number }) {
+  // Only as much of the cells it rode as its tail was drawn through.
+  const tail = cells.slice(-Math.ceil(TAG_TAIL_PX / cellPx) - 1)
+  const { x, y } = cellToPixel(tail[tail.length - 1], cellPx)
+  return <RiderCrash x={x + cellPx / 2} y={y + cellPx / 2} trail={tail} cellPx={cellPx} headRadius={cellPx * HEAD_RADIUS_CELLS * IT_HEAD_SCALE} trailWidth={cellPx * TAIL_WIDTH} trailOpacity={TAIL_OPACITY} color={color} />
 }
 
 function Rider({ motion, look, cellPx, freezeLeft, pulse }: { motion: RiderMotion; look: RiderLook; cellPx: number; freezeLeft: SharedValue<number>; pulse: SharedValue<number> }) {
@@ -161,7 +180,35 @@ function Rider({ motion, look, cellPx, freezeLeft, pulse }: { motion: RiderMotio
   )
 }
 
-export function TagBoard({ grid, cellPx, pillars, portals, players, it, orientationMode, p1OnRight, freezeLeft, colors, phase, tick, intervalMs, structureColor, pickups, pickupColor }: TagBoardProps) {
+// A rider as the board draws it.
+interface DrawnRider {
+  seat: Player
+  motion: RiderMotion
+  look: RiderLook
+}
+
+const NO_RIDERS: readonly DrawnRider[] = []
+
+// The board's riders, gathered a seat at a time: each seat has hooks of its own (its motion and its
+// look), and how many seats there are is the round's, so each is a component, handing the riders so far
+// on to the next, and the last draws the board with all of them.
+function Riders({ index, riders, ...props }: TagBoardProps & { index: number; riders: readonly DrawnRider[] }) {
+  const { seats, players, out, it, freezeLeft, colors, phase, tick, cellPx, intervalMs } = props
+  const seat = seats[index]
+  const player = players[seat]!
+  const isIt = it === seat
+  const playing = phase === 'playing'
+  const motion = useRiderMotion({ player, cellPx, tick, intervalMs, isIt, phase })
+  const look = useRiderLook({ player, color: colors[seat]!, isIt, frozen: isIt && playing && freezeLeft > 0, dazed: playing && isDazed(player, tick + 1), out: out[seat] !== undefined })
+  const gathered = useMemo(() => [...riders, { seat, motion, look }], [riders, seat, motion, look])
+  return index + 1 < seats.length ? <Riders {...props} index={index + 1} riders={gathered} /> : <BoardCanvas {...props} riders={gathered} />
+}
+
+export function TagBoard(props: TagBoardProps) {
+  return <Riders {...props} index={0} riders={NO_RIDERS} />
+}
+
+function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientationMode, p1OnRight, freezeLeft, colors, phase, structureColor, pickups, pickupColor }: TagBoardProps & { riders: readonly DrawnRider[] }) {
   // Every arena's blocks as cells, so the Pillars arena's pillars and the shared arenas' walls are
   // drawn the same as in every game (ArenaBlocks).
   const blockCells = useMemo(() => pillars.flatMap((p) => Array.from({ length: p.width * p.height }, (_, i) => ({ x: p.x + (i % p.width), y: p.y + Math.floor(i / p.width) }))), [pillars])
@@ -170,44 +217,36 @@ export function TagBoard({ grid, cellPx, pillars, portals, players, it, orientat
   useEffect(() => {
     pulse.value = withRepeat(withTiming(1, { duration: IT_PULSE_MS, easing: Easing.inOut(Easing.quad) }), -1, true)
   }, [pulse])
-  const gateColors = useGateColors()
-  const playing = phase === 'playing'
-  const frozen = playing && freezeLeft > 0
+  const gateColors = useGateColors(colors)
   // How much of It's freeze is left goes to its ring as it runs out; that there is one, to its look.
   const left = useSharedValue(freezeLeft)
   useEffect(() => {
     left.value = freezeLeft
   }, [left, freezeLeft])
-  const motion1 = useRiderMotion({ player: players[1], cellPx, tick, intervalMs, isIt: it === 1, phase })
-  const motion2 = useRiderMotion({ player: players[2], cellPx, tick, intervalMs, isIt: it === 2, phase })
-  const look1 = useRiderLook({ player: players[1], color: colors[1], isIt: it === 1, frozen: it === 1 && frozen, dazed: playing && isDazed(players[1], tick + 1) })
-  const look2 = useRiderLook({ player: players[2], color: colors[2], isIt: it === 2, frozen: it === 2 && frozen, dazed: playing && isDazed(players[2], tick + 1) })
-  const { 1: color1, 2: color2 } = colors
   const onboarding = phase === 'onboarding'
 
   // The board's Skia tree, rendered again only when something other than a step changes (a tag, a
-  // freeze's end, a daze, a box, an effect): a step moves the riders through shared values
-  // (useRiderMotion). Rendering it re-records every piece of it, which a round's steps can't wait for on
-  // a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a step changes
+  // freeze's end, a daze, a box, an effect, a rider going out): a step moves the riders through shared
+  // values (useRiderMotion). Rendering it re-records every piece of it, which a round's steps can't wait
+  // for on a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a step changes
   // belongs in this list. The Canvas is in it too: it registers a frame callback again each time it's
   // rendered.
-  return useMemo(
-    () => (
+  return useMemo(() => {
+    const wallColors = Object.fromEntries(riders.map(({ seat, look }) => [seat, look.color])) as Record<Player, string>
+    return (
       <View style={styles.container}>
         <Canvas style={StyleSheet.absoluteFill}>
-          {!onboarding && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={{ 1: color1, 2: color2 }} strokeWidth={EDGE_STROKE_WIDTH} />}
+          {!onboarding && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={wallColors} strokeWidth={EDGE_STROKE_WIDTH} />}
           <ArenaBlocks cells={blockCells} cellPx={cellPx} color={structureColor} />
           <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
           {pickups.map((pickup) => (
             <PickupGlyph key={pickup.id} pickup={pickup} cellPx={cellPx} color={pickupColor} />
           ))}
-          <Rider motion={motion1} look={look1} cellPx={cellPx} freezeLeft={left} pulse={pulse} />
-          <Rider motion={motion2} look={look2} cellPx={cellPx} freezeLeft={left} pulse={pulse} />
+          {riders.map(({ seat, motion, look }) => (look.outAt ? <OutBurst key={seat} cells={look.outAt} color={look.color} cellPx={cellPx} /> : <Rider key={seat} motion={motion} look={look} cellPx={cellPx} freezeLeft={left} pulse={pulse} />))}
         </Canvas>
       </View>
-    ),
-    [grid, cellPx, orientationMode, p1OnRight, onboarding, color1, color2, blockCells, structureColor, portals, gateColors, pickups, pickupColor, motion1, motion2, look1, look2, left, pulse]
-  )
+    )
+  }, [grid, cellPx, orientationMode, p1OnRight, seats, onboarding, blockCells, structureColor, portals, gateColors, pickups, pickupColor, riders, left, pulse])
 }
 
 const styles = StyleSheet.create({

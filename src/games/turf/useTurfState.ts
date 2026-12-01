@@ -2,15 +2,18 @@ import { computeGridSize, type Direction } from '@tastic/grid'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { safeAreaMask } from '@/shared/match/safeArea'
+import type { Player } from '@/shared/match/types'
 
 import { TURF_MAX_CLOCK_STEP_MS } from './constants'
-import { applyTurfCpu, type TurfCpuDifficulty, type TurfCpuPlan } from './cpu'
-import { applyTurfActivation, applyTurfTurn, createTurfState, finishTurfOnTime, startTurf, tickTurf } from './engine'
-import type { TurfEvents, TurfLayout, TurfOptions, TurfSeat, TurfState } from './types'
+import { playTurfCpus, type TurfCpuDifficulty, type TurfCpuPlans } from './cpu'
+import { applyTurfActivation, applyTurfTurn, createTurfState, finishTurfForCpus, finishTurfOnTime, noEvents, startTurf, tickTurf } from './engine'
+import type { TurfLayout, TurfOptions, TurfState } from './types'
 
 const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 
 export interface UseTurfStateParams {
+  // Every seat in the round (MatchRoundProps.seats).
+  seats: readonly Player[]
   // The board's size in px, measured once when the round screen mounts.
   width: number
   height: number
@@ -20,8 +23,9 @@ export interface UseTurfStateParams {
   layout: TurfLayout
   p1OnRight: boolean
   options: TurfOptions
-  // Seat 2's CPU level, or null when seat 2 is a person.
-  cpu: TurfCpuDifficulty | null
+  // The seats the CPU has, in seat order (MatchRoundProps.cpuSeats), and its level.
+  cpuSeats: readonly Player[]
+  cpuDifficulty: TurfCpuDifficulty
   // A dialog is up or the app is in the background: the steps and the clock both stop.
   paused: boolean
   // MatchScreen's safe-area insets in px: all zero unless the round plays under them (Full Screen),
@@ -31,20 +35,20 @@ export interface UseTurfStateParams {
 
 interface RoundState {
   round: TurfState
-  // The CPU's current loop, kept next to the round it's riding in.
-  plan: TurfCpuPlan | null
+  // Each CPU's current loop, kept next to the round they're riding in.
+  plans: TurfCpuPlans
   // Round time played so far, for the clock.
   elapsedMs: number
 }
 
-// One Turf round on screen: the engine stepped on an animation-frame loop, the CPU's turn (and its
+// One Turf round on screen: the engine stepped on an animation-frame loop, every CPU's turn (and its
 // powerup) decided right before each step it plays in, and the clock run alongside, ending the round
-// when it's up.
-export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRight, options, cpu, paused, safeAreaInsetsPx = NO_INSETS }: UseTurfStateParams) {
+// when it's up. A party round also ends when the last person in it goes out.
+export function useTurfState({ seats, width, height, cellPx, intervalMs, layout, p1OnRight, options, cpuSeats, cpuDifficulty, paused, safeAreaInsetsPx = NO_INSETS }: UseTurfStateParams) {
   const fresh = useCallback((): RoundState => {
     const grid = computeGridSize(width, height, cellPx)
-    return { round: createTurfState({ grid, layout, p1OnRight, arena: options.arena, unsafe: safeAreaMask(grid, cellPx, safeAreaInsetsPx) }), plan: null, elapsedMs: 0 }
-  }, [width, height, cellPx, layout, p1OnRight, options.arena, safeAreaInsetsPx])
+    return { round: createTurfState({ grid, layout, seats, p1OnRight, arena: options.arena, unsafe: safeAreaMask(grid, cellPx, safeAreaInsetsPx) }), plans: {}, elapsedMs: 0 }
+  }, [seats, width, height, cellPx, layout, p1OnRight, options.arena, safeAreaInsetsPx])
   const [state, setState] = useState(fresh)
   // The round as played, in the frame loop below: React gets a new state when something on screen
   // changes (a tick, the clock's second). Ticks used to run inside setState updaters, so inside
@@ -68,13 +72,13 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
   // each swipe kept a slower phone's JS thread busy right when the next tick was due (Trap's
   // useGameState does the same). Emptied when the loop starts: the input layers are off during the
   // countdown and a pause, so anything still here then landed as a round ended or a pause began.
-  const turnsRef = useRef<{ seat: TurfSeat; direction: Direction }[]>([])
-  const turn = useCallback((seat: TurfSeat, direction: Direction) => {
+  const turnsRef = useRef<{ seat: Player; direction: Direction }[]>([])
+  const turn = useCallback((seat: Player, direction: Direction) => {
     turnsRef.current.push({ seat, direction })
   }, [])
 
   // A person using their powerup (a tap or their powerup key).
-  const activate = useCallback((seat: TurfSeat) => update((round) => applyTurfActivation(round, seat)), [update])
+  const activate = useCallback((seat: Player) => update((round) => applyTurfActivation(round, seat)), [update])
 
   const beginPlaying = useCallback(() => update(startTurf), [update])
 
@@ -102,23 +106,23 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
         const steps = Math.floor(sinceStepRef.current / intervalMs)
         sinceStepRef.current -= steps * intervalMs
         const elapsedMs = Math.min(roundMs, live.elapsedMs + dt)
-        let { round, plan } = live
+        let { round, plans } = live
         if (steps > 0) {
           const turns = turnsRef.current
           turnsRef.current = []
           round = turns.reduce((r, t) => applyTurfTurn(r, t.seat, t.direction), round)
           // Every tick's events, when a slow frame plays more than one, so a crash in the first
           // still sounds.
-          const events: TurfEvents = { captured: { 1: 0, 2: 0 }, crashed: [], sentHome: [], collected: [] }
+          const events = noEvents(round.seats)
           for (let i = 0; i < steps && round.phase === 'playing'; i++) {
-            if (cpu) {
-              const decided = applyTurfCpu(round, 2, cpu, plan, options)
+            const { out } = round
+            if (cpuSeats.length > 0) {
+              const decided = playTurfCpus(round, cpuSeats, cpuDifficulty, plans, options)
               round = decided.state
-              plan = decided.plan
+              plans = decided.plans
             }
-            round = tickTurf(round, options)
-            events.captured[1] += round.events.captured[1]
-            events.captured[2] += round.events.captured[2]
+            round = finishTurfForCpus(tickTurf(round, options), cpuSeats, out)
+            for (const seat of round.seats) events.captured[seat]! += round.events.captured[seat]!
             events.crashed.push(...round.events.crashed)
             events.sentHome.push(...round.events.sentHome)
             events.collected.push(...round.events.collected)
@@ -126,7 +130,7 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
           round = { ...round, events }
         }
         if (round.phase === 'playing' && elapsedMs >= roundMs) round = finishTurfOnTime(round)
-        const next = { round, plan, elapsedMs }
+        const next = { round, plans, elapsedMs }
         if (round !== live.round || secondsLeft(elapsedMs) !== secondsLeft(live.elapsedMs)) commit(next)
         else liveRef.current = next
       }
@@ -137,7 +141,7 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
       active = false
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [phase, paused, intervalMs, options, cpu, commit])
+  }, [phase, paused, intervalMs, options, cpuSeats, cpuDifficulty, commit])
 
   const timeLeftMs = Math.max(0, options.roundSeconds * 1000 - state.elapsedMs)
   return { state: state.round, turn, activate, beginPlaying, rematch, timeLeftMs }

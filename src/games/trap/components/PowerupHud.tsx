@@ -5,11 +5,13 @@ import { Icon } from 'react-native-paper'
 import { POWERUP_ICONS } from '@/games/trap/constants/game'
 import { OrientationMode, Player, PowerupType } from '@/games/trap/types'
 import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
+import { PartyCorner } from '@/shared/match/PartyCorner'
 
+// A round for two's badges.
 export interface PowerupHudProps {
   // What each player is holding: the same object from one render to the next until either changes,
   // since it's memoized (see PowerupHud).
-  held: Record<Player, PowerupType | null>
+  held: Record<1 | 2, PowerupType | null>
   orientationMode: OrientationMode
   // Only meaningful when orientationMode === 'sideBySide' - see GameBoard.tsx's identical prop.
   p1OnRight: boolean
@@ -27,7 +29,7 @@ const BADGE_SIZE = 30
 const CORNER_GAP = 12
 const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 
-// Both players' held item is always visible to both - there's no realistic way to hide it anyway
+// Everyone's held item is always visible to everyone - there's no realistic way to hide it anyway
 // on a single shared screen where each player's own zone is already fully visible to the other
 // (same as a rival's held item being visible in Mario Kart). The item's TYPE is the only thing
 // that's a mystery (see GameBoard.tsx's Powerups layer) - once held, it's revealed here. Kept
@@ -63,6 +65,25 @@ export const PowerupHud = memo(function PowerupHud({ held, orientationMode, p1On
         <HeldItemBadge heldPowerup={held[2]} />
       </View>
     </>
+  )
+})
+
+export interface PartyPowerupHudProps {
+  seat: Player
+  // How many seats are in the round, and the people in it (the same array from one render to the next).
+  seatCount: number
+  humanPlayers: readonly Player[]
+  held: PowerupType | null
+  insets: { top: number; right: number; bottom: number; left: number }
+}
+
+// One seat's badge in a party round, a CPU's too, in the corner of the board in their own quarter. Memoized like
+// PowerupHud, and handed only what it draws.
+export const PartyPowerupHud = memo(function PartyPowerupHud({ seat, seatCount, humanPlayers, held, insets }: PartyPowerupHudProps) {
+  return (
+    <PartyCorner seat={seat} seatCount={seatCount} humanPlayers={humanPlayers} insets={insets}>
+      <HeldItemBadge heldPowerup={held} />
+    </PartyCorner>
   )
 })
 

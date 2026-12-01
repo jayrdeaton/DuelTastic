@@ -64,5 +64,18 @@ describe("the pack store's storage key", () => {
 
     for (const id of ['trap', 'turf', 'tag', 'snake']) expect(keys).toEqual(expect.arrayContaining([`${id}Settings`, `${id}Controls`, `${id}Achievements`, `${id}Guide`]))
     expect(keys).toEqual(expect.arrayContaining(['theme', 'haptic', 'sound', 'keepAwake', 'profiles', 'profileSelection', 'seatColors', 'appSettings', 'opponent', 'liveplay']))
+    // Every game takes four (maxPlayers), and party rounds have stats of their own (shared/partyStats.tsx).
+    expect(keys).toEqual(expect.arrayContaining(['party', 'partyAchievements']))
+  })
+
+  // Seats 3's and 4's guest colors are the pack's own until someone picks one (the shell's usePartySeatColors).
+  it('reads a save from before seats 3 and 4 as it is, with nobody picked for them', async () => {
+    const seatColors = { lastGuestColor: { 1: '#9c27b0', 2: '#ff9800' }, lastCpuColor: '#ff9800', profileColors: {} }
+    const { store } = await launch({ 'dueltastic:root': rootBlob({ profileSelection: { 1: null, 2: null }, seatColors }) })
+    const state = store.getState()
+
+    expect(state.profileSelection).toEqual({ 1: null, 2: null, 3: null, 4: null })
+    expect(state.seatColors).toEqual(seatColors)
+    expect(root(state).party).toEqual({ players: 2, cpusAlone: 1, cpusTogether: 0 })
   })
 })

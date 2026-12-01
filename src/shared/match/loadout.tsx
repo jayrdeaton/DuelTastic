@@ -6,7 +6,7 @@ import type { SeatControlLook } from '@tastic/shell'
 import { type ReactNode, useCallback } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
 
-import type { CpuDifficulty, GridSizeTier, KeyScheme, Player, SpeedTier } from '@/shared/match/types'
+import type { CpuDifficulty, GridSizeTier, KeyScheme, Player, PlayerMap, SpeedTier } from '@/shared/match/types'
 
 // The loadout pieces every game in the pack shares: the grid size, speed, CPU and controls menus
 // (each game also has its own rows), the row they sit in, and each seat's controls picker.
@@ -19,9 +19,10 @@ export const GRID_SIZE_OPTIONS: MenuOption<GridSizeTier>[] = [
   { value: 'large', label: 'Large', icon: 'train' }
 ]
 
-// Full Screen, in each game's Arena menu: the board plays under the device's safe areas (the setting
-// extendIntoSafeArea, its own in each game, off by default). Trap's, Turf's and Tag's.
-export const FULL_SCREEN_OPTION: MenuOption<'extendIntoSafeArea'> = { value: 'extendIntoSafeArea', label: 'Full Screen', icon: 'arrow-expand-all' }
+// Full Screen, in each game's board menu: the board plays under the device's safe areas. Each game's own setting,
+// off by default, and a second one for a party on a big screen, on by default (useBigScreenParty): the row is
+// whichever of them the round it's shown for goes by.
+export const FULL_SCREEN_OPTION: MenuOption<'fullScreen'> = { value: 'fullScreen', label: 'Full Screen', icon: 'arrow-expand-all' }
 
 export const SPEED_OPTIONS: MenuOption<SpeedTier>[] = [
   { value: 'slow', label: 'Slow', icon: 'snail' },
@@ -92,19 +93,21 @@ export function LoadoutOptionsRow({ ids, host, onRandomize, onReset, dark, child
 }
 
 // A person's controls picker on desktop web (the mouse or a key cluster), for GameLoadout's
-// seatControl: nothing on a touch-first device, where swiping is the only control. Picking the other
-// seat's scheme hands it this seat's old one (@tastic/input's assignSeatScheme), and in 2 Player the
-// other seat's own is shown taken.
-export function useKeySchemeControl(controlScheme: Record<Player, KeyScheme>, setControlScheme: (next: Record<Player, KeyScheme>) => void, p2IsHuman: boolean) {
+// seatControl (and partySeatControl): nothing on a touch-first device, where swiping is the only control.
+// Picking another seat's scheme hands it this seat's old one (@tastic/input's assignSeatScheme), and every
+// other person's own is shown taken. `humanSeats` is the people in the round (GameDefinition.useLoadout's):
+// no other seat's scheme counts.
+export function useKeySchemeControl(controlScheme: PlayerMap<KeyScheme>, setControlScheme: (next: PlayerMap<KeyScheme>) => void, humanSeats: readonly Player[]) {
   const isTouchPrimary = useIsTouchPrimaryDevice()
   const show = Platform.OS === 'web' && !isTouchPrimary
   return useCallback(
     (seat: Player, host: PopoverHost, { seatColor, mutedColor, dark }: SeatControlLook) => {
       if (!show) return undefined
-      const other: Player = seat === 1 ? 2 : 1
-      return <SectionedDropdown id={`p${seat}-control`} host={host} icon='keyboard-outline' accessibilityLabel='Control scheme' sections={[{ kind: 'single', id: 'controls', options: KEY_SCHEME_OPTIONS, value: controlScheme[seat], onChange: (scheme: KeyScheme) => setControlScheme(assignSeatScheme(controlScheme, seat, scheme)), takenValue: p2IsHuman ? controlScheme[other] : undefined }]} accentColor={seatColor} mutedColor={mutedColor} dark={dark} />
+      const schemes = Object.fromEntries(humanSeats.map((player) => [player, controlScheme[player]])) as Record<Player, KeyScheme>
+      const takenValues = humanSeats.filter((player) => player !== seat).map((player) => schemes[player])
+      return <SectionedDropdown id={`p${seat}-control`} host={host} icon='keyboard-outline' accessibilityLabel='Control scheme' sections={[{ kind: 'single', id: 'controls', options: KEY_SCHEME_OPTIONS, value: schemes[seat], onChange: (scheme: KeyScheme) => setControlScheme({ ...controlScheme, ...assignSeatScheme(schemes, seat, scheme) }), takenValues }]} accentColor={seatColor} mutedColor={mutedColor} dark={dark} />
     },
-    [show, controlScheme, setControlScheme, p2IsHuman]
+    [show, controlScheme, setControlScheme, humanSeats]
   )
 }
 

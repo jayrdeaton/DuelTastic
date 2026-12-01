@@ -1,11 +1,11 @@
 import type { GridCell, GridSize } from '@tastic/grid'
 
-import type { TurfSeat } from './types'
+import type { Player } from '@/shared/match/types'
 
 // The cells a seat claims when its trail gets back to its ground: the trail itself, plus every cell
 // the trail and the seat's ground together close off from the board's edge. Found by filling in from
-// the edge with the seat's ground and trail as walls; whatever the fill can't reach is enclosed. The
-// other seat's ground is no wall, so whatever of it is enclosed is claimed too. Returns cell indices
+// the edge with the seat's ground and trail as walls; whatever the fill can't reach is enclosed. Anyone
+// else's ground is no wall, so whatever of it is enclosed is claimed too. Returns cell indices
 // (y * cols + x), never including a cell the seat already owns.
 //
 // Trails only ever step up, down, left or right, so a closed loop is a 4-connected wall and a fill
@@ -14,7 +14,7 @@ import type { TurfSeat } from './types'
 // Everything past the box round the seat's ground and trail is outside, with no wall between it and the
 // board's edge, so the fill stays in that box (and a cell round it), in from its sides: most of a
 // board was filled for nothing while a seat's ground was small.
-export function claimedCells(owner: Uint8Array, grid: GridSize, seat: TurfSeat, trail: readonly GridCell[]): number[] {
+export function claimedCells(owner: Uint8Array, grid: GridSize, seat: Player, trail: readonly GridCell[]): number[] {
   const { cols, rows } = grid
   let left = cols
   let right = -1

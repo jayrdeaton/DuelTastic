@@ -1,25 +1,23 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
 import { broadcastDeviceUnlocks } from '@tastic/achievements'
 import { computeContentBounds } from '@tastic/core'
-import { useActiveRound, useAtComputer, useProfiles } from '@tastic/shell'
-import { type ComponentType, useCallback, useMemo, useState } from 'react'
+import { useActiveRound, useAtComputer, usePartySeatColors, useProfiles } from '@tastic/shell'
+import { type ComponentType, useCallback, useMemo, useRef, useState } from 'react'
 import { LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import type { RoundContext } from '@/shared/duelStats/statsEngine'
 import type { AchievementDefinition } from '@/shared/duelStats/types'
+import { useBigScreenParty } from '@/shared/match/boardFit'
 import { DESKTOP_CHIP_BAND, MAX_BOARD_CONTENT_WIDTH } from '@/shared/match/constants'
-import { type CpuDifficulty, type GameMode, humanPlayersFor, type OrientationMode, type Player, type RoundOutcome } from '@/shared/match/types'
+import { type CpuDifficulty, cpuSeatsFor, type GameMode, type OrientationMode, type Player, type PlayerMap, type RoundOutcome, TWO_SEATS } from '@/shared/match/types'
+import { useFinishPartyRound } from '@/shared/partyStats'
 import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
 // A stable, referentially-constant all-zero insets object - see safeAreaInsetsPx's own comment
 // below for why the board passes this instead of the device's real insets whenever it isn't
 // actually bleeding under them.
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
-
-const SEATS: readonly Player[] = [1, 2]
-// Vs CPU has one human, seat 1.
-const SOLO_SEATS: readonly Player[] = [1]
 
 // What a game's round component is handed (Trap's GameRound, TurfRound, TagRound).
 export interface MatchRoundProps<S> {
@@ -32,18 +30,28 @@ export interface MatchRoundProps<S> {
   width: number
   height: number
   // The SAME container's current LIVE measurement - deliberately NOT frozen, so the round can scale
-  // the board as one rigid unit (Math.min(liveWidth / width, liveHeight / height)) as the window
+  // the board as one rigid unit (boardStyle) as the window
   // resizes or the gutter changes, without the frozen grid ever finding out anything changed.
   liveWidth: number
   liveHeight: number
+  // Whether the board runs to every edge of the screen, for boardStyle: a big screen's party in Full Screen.
+  fills: boolean
   // The device's real safe-area insets in px, but ONLY when the round is actually bleeding under
-  // them (a game's Full Screen option) - all-zero otherwise, since the board's own pixel container
+  // them (Full Screen) - all-zero otherwise, since the board's own pixel container
   // already stops short of the inset then. A game keeps pickups out of cells a notch, Dynamic
   // Island, home indicator or speaker cutout would hide.
   safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number }
   settings: S
   gameMode: GameMode
-  colors: Record<Player, string>
+  // Every seat in the round, the CPU's included: two, or a party's three or four.
+  seats: readonly Player[]
+  // The ones the CPU has, and the ones a person steers. All three stay the same arrays for the match.
+  cpuSeats: readonly Player[]
+  humanPlayers: readonly Player[]
+  colors: PlayerMap<string>
+  // The powerup boxes' color: the theme's tertiary, and its text color in a party round, since the tertiary
+  // is worked out from seats 1 and 2 and can land on seat 3's or 4's.
+  pickupColor: string
   // Seat -> saved profile name, only for seats that had one selected when the round was committed.
   profileNames: Partial<Record<Player, string>>
   // Always 'faceToFace' - see MatchScreen's own comment on why the board never uses 'sideBySide'.
@@ -54,6 +62,8 @@ export interface MatchRoundProps<S> {
   roundHistory: RoundOutcome[]
   // Reports a just-finished round upward instead of the round tracking its own history.
   onRoundOutcome: (outcome: RoundOutcome) => void
+  // Reports that play has begun: from here on the board keeps its size (see designSize below).
+  onBegin: () => void
 }
 
 // What every game's settings carry for the frame: the CPU's difficulty (for the stats) and, where
@@ -61,6 +71,8 @@ export interface MatchRoundProps<S> {
 interface MatchSettings {
   cpuDifficulty: CpuDifficulty
   extendIntoSafeArea?: boolean
+  // The same for a party on a big screen (useBigScreenParty), which goes by this instead.
+  partyFullScreen?: boolean
 }
 
 interface MatchScreenProps<S extends MatchSettings> {
@@ -79,8 +91,15 @@ interface MatchScreenProps<S extends MatchSettings> {
 export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, recordRoundOutcome }: MatchScreenProps<S>) {
   // Committed once by the loadout when every human player readied up (see the shell's
   // liveplaySlice.ts and useActiveRound), and frozen here at mount.
-  const activeRound = useActiveRound(gameId, defaults)
-  const [{ settings, gameMode }] = useState(() => ({ settings: activeRound.settings, gameMode: (activeRound.mode === 'twoPlayer' ? 'twoPlayer' : 'vsCpu') as GameMode }))
+  const activeRound = useActiveRound(gameId, defaults, true)
+  const [{ settings, gameMode, seats, cpuSeats, humanPlayers }] = useState(() => {
+    const { mode, settings } = activeRound
+    const gameMode: GameMode = mode === 'solo' ? 'vsCpu' : mode
+    const seats: readonly Player[] = activeRound.seats ?? TWO_SEATS
+    const cpuSeats = cpuSeatsFor(gameMode, activeRound.cpuSeats)
+    return { settings, gameMode, seats, cpuSeats, humanPlayers: seats.filter((seat) => !cpuSeats.includes(seat)) }
+  })
+  const party = gameMode === 'party'
 
   // The board itself always uses the SAME split, whatever the window's shape - 'faceToFace' (P1
   // near/bottom, P2 far/top, moving toward each other along the tall axis), never 'sideBySide'. This
@@ -93,8 +112,13 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
 
   const insets = useSafeAreaInsets()
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
-  const { gutterWidth } = computeContentBounds(windowWidth, MAX_BOARD_CONTENT_WIDTH)
-  const fullBleed = settings.extendIntoSafeArea === true
+  // A party round's board fills the window: four people need every bit of it.
+  const gutterWidth = party ? 0 : computeContentBounds(windowWidth, MAX_BOARD_CONTENT_WIDTH).gutterWidth
+  // Settled at mount: a window that loses the room mid-match scales the board it has.
+  const bigScreenNow = useBigScreenParty(gameMode)
+  const [bigScreenParty] = useState(bigScreenNow)
+  const fills = bigScreenParty && settings.partyFullScreen === true
+  const fullBleed = bigScreenParty ? fills : settings.extendIntoSafeArea === true
   // At a computer (the shell's useAtComputer) the back and settings chips stay up through play, in boardArea's top corners
   // (MatchOverlays), so there boardArea spans the whole safe area (the chips land in the page's own
   // corners, where the loadout's are) and is padded in to the board, which keeps at least a
@@ -106,25 +130,31 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   const boardSideInset = fullBleed ? chipBand : Math.max(gutterWidth, chipBand)
   const boardPadding = atComputer ? boardSideInset : 0
   const { colors: themeColors, dark } = useAutoPaperTheme()
-  const colors = useMemo<Record<Player, string>>(() => ({ 1: themeColors.primary, 2: themeColors.secondary }), [themeColors.primary, themeColors.secondary])
+  // Seats 1 and 2 are the theme's two colors, and a party's other seats their own.
+  const { colors: seatColors } = usePartySeatColors(seats, cpuSeats)
+  const { 3: third, 4: fourth } = seatColors
+  const colors = useMemo<PlayerMap<string>>(() => ({ 1: themeColors.primary, 2: themeColors.secondary, ...(third && { 3: third }), ...(fourth && { 4: fourth }) }), [themeColors.primary, themeColors.secondary, third, fourth])
+  const pickupColor = party ? themeColors.onSurface : themeColors.tertiary
 
   // Resolved once at mount from whichever profile each seat had selected, like `settings` above: a
   // saved profile edited or deleted from another still-mounted screen shouldn't alter a round
-  // already underway. Seat 2's selection only counts in 2 Player: against the CPU, seat 2 is the CPU
-  // (a profile left over from an earlier 2 Player match would otherwise collect the CPU's results).
+  // already underway. Only a person's seat counts: against the CPU, a profile left in seat 2 from an
+  // earlier 2 Player match would otherwise collect the CPU's results.
   const { profiles: savedProfiles, lastSelected } = useProfiles()
   const [profileIds] = useState<Partial<Record<Player, string>>>(() => {
     const ids: Partial<Record<Player, string>> = {}
-    if (savedProfiles.some((p) => p.id === lastSelected[1])) ids[1] = lastSelected[1] as string
-    if (gameMode !== 'vsCpu' && savedProfiles.some((p) => p.id === lastSelected[2])) ids[2] = lastSelected[2] as string
+    for (const seat of humanPlayers) {
+      const profile = savedProfiles.find((p) => p.id === lastSelected[seat])
+      if (profile) ids[seat] = profile.id
+    }
     return ids
   })
   const [profileNames] = useState<Partial<Record<Player, string>>>(() => {
     const names: Partial<Record<Player, string>> = {}
-    const p1 = savedProfiles.find((p) => p.id === lastSelected[1])
-    const p2 = gameMode !== 'vsCpu' ? savedProfiles.find((p) => p.id === lastSelected[2]) : undefined
-    if (p1) names[1] = p1.name
-    if (p2) names[2] = p2.name
+    for (const seat of humanPlayers) {
+      const profile = savedProfiles.find((p) => p.id === lastSelected[seat])
+      if (profile) names[seat] = profile.name
+    }
     return names
   })
 
@@ -133,27 +163,29 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   // Each unlocked achievement gets its own tier-colored, tier-iconed toast, named for its seat's
   // profile (see useUnlockToasts).
   const showUnlockToasts = useUnlockToasts()
+  const finishPartyRound = useFinishPartyRound()
   const handleRoundOutcome = useCallback(
     (outcome: RoundOutcome) => {
       setRoundHistory((history) => [...history, outcome])
+      // A party round leaves the game's own stats and achievements alone, and counts in the pack's.
+      if (gameMode === 'party') {
+        finishPartyRound({ gameId, outcome, seatCount: seats.length, humanPlayers, profileIds, profileNames })
+        return
+      }
       const result = recordRoundOutcome(outcome, { gameMode, cpuDifficulty: settings.cpuDifficulty, colors, profileIds })
       // Each human seat's own unlocks plus the device-wide ones that are really that seat's (all of
       // them for a guest, only scope: 'device' ones for a profile; see @tastic/achievements'
       // broadcastDeviceUnlocks). In 2 Player the device-wide ones go to the round's winner only, both
       // seats on a draw (audit F037).
       const winners = gameMode === 'twoPlayer' && outcome.type === 'win' ? [outcome.winner] : undefined
-      const seatUnlocks = broadcastDeviceUnlocks(humanPlayersFor(gameMode), result.profiles, result.device, profileIds, { winners })
+      const seatUnlocks = broadcastDeviceUnlocks([...humanPlayers], result.profiles, result.device, profileIds, { winners })
 
-      if (gameMode === 'vsCpu') {
-        // Only seat 1 is human here, so its unlocks go on the app's screen-fixed toast.
-        showUnlockToasts(seatUnlocks, SOLO_SEATS, profileNames)
-      } else {
-        // Both seats are human, face to face, so each seat's go to its own Toaster, in its half of the
-        // board and turned to face it (MatchOverlays' SeatToasters), the way its own round card is.
-        showUnlockToasts(seatUnlocks, SEATS, profileNames, SEAT_TOAST_STACKS)
-      }
+      // Against the CPU only seat 1 is human, so its unlocks go on the app's screen-fixed toast. In 2
+      // Player both seats are, face to face, so each seat's go to its own Toaster, in its half of the
+      // board and turned to face it (MatchOverlays' SeatToasters), the way its own round card is.
+      showUnlockToasts(seatUnlocks, humanPlayers, profileNames, gameMode === 'twoPlayer' ? SEAT_TOAST_STACKS : undefined)
     },
-    [recordRoundOutcome, gameMode, settings.cpuDifficulty, colors, profileIds, profileNames, showUnlockToasts]
+    [recordRoundOutcome, finishPartyRound, gameId, gameMode, seats, humanPlayers, settings.cpuDifficulty, colors, profileIds, profileNames, showUnlockToasts]
   )
 
   // The board area's edge IS the wall. Bounded to exactly the safe area by default plus a
@@ -165,6 +197,14 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   // measurement the round's grid is built from, while liveWidth/liveHeight (further below) are what
   // the round scales the board to.
   const [designSize, setDesignSize] = useState<{ width: number; height: number } | null>(null)
+  // Measured again until play begins: the status bar hides as the screen opens, which gives an iPad about
+  // 20pt more to play on. A board measured before that kept the old size in the middle of the new area, its
+  // walls short of the players' zones (Jay, 2026-11-30). The round is keyed by its size, so it and its
+  // countdown start over on the new one.
+  const begunRef = useRef(false)
+  const onBegin = useCallback(() => {
+    begunRef.current = true
+  }, [])
   const onBoardLayout = useCallback(
     (e: LayoutChangeEvent) => {
       // Captured eagerly, not read off `e` inside the updater below - React can invoke a functional
@@ -172,7 +212,9 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
       // LayoutChangeEvent may already be recycled, leaving e.nativeEvent null.
       // The board gets boardArea's content box: its measured size less the padding.
       const { width, height } = e.nativeEvent.layout
-      setDesignSize((prev) => prev ?? { width: width - 2 * boardPadding, height })
+      const size = { width: width - 2 * boardPadding, height }
+      if (begunRef.current) return
+      setDesignSize((prev) => (prev && prev.width === size.width && prev.height === size.height ? prev : size))
     },
     [boardPadding]
   )
@@ -191,8 +233,8 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
     <View style={[styles.root, { backgroundColor: bg }]}>
       {/* The OS status bar is hidden on the play screen (RootLayout's PLAY_OPTIONS), for the whole
       match, whether or not the board is bleeding under the safe area. */}
-      <View style={[styles.boardArea, fullBleed ? styles.boardAreaFullBleed : { top: insets.top, bottom: insets.bottom, left: insets.left + boardSideInset - boardPadding, right: insets.right + boardSideInset - boardPadding }, { paddingHorizontal: boardPadding }]} onLayout={onBoardLayout}>
-        {designSize && <Round width={designSize.width} height={designSize.height} liveWidth={liveWidth} liveHeight={liveHeight} safeAreaInsetsPx={safeAreaInsetsPx} settings={settings} gameMode={gameMode} colors={colors} profileNames={profileNames} orientationMode={orientationMode} p1OnRight={p1OnRight} roundHistory={roundHistory} onRoundOutcome={handleRoundOutcome} />}
+      <View testID='board-area' style={[styles.boardArea, fullBleed ? styles.boardAreaFullBleed : { top: insets.top, bottom: insets.bottom, left: insets.left + boardSideInset - boardPadding, right: insets.right + boardSideInset - boardPadding }, { paddingHorizontal: boardPadding }]} onLayout={onBoardLayout}>
+        {designSize && <Round key={`${designSize.width}x${designSize.height}`} width={designSize.width} height={designSize.height} liveWidth={liveWidth} liveHeight={liveHeight} fills={fills} safeAreaInsetsPx={safeAreaInsetsPx} settings={settings} gameMode={gameMode} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} pickupColor={pickupColor} profileNames={profileNames} orientationMode={orientationMode} p1OnRight={p1OnRight} roundHistory={roundHistory} onRoundOutcome={handleRoundOutcome} onBegin={onBegin} />}
       </View>
     </View>
   )

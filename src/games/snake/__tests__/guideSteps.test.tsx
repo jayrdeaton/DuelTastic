@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 
 import { getGuideSteps } from '@/games/snake/guide'
 import { DEFAULT_SETTINGS } from '@/games/snake/settings'
-import type { ControlScheme, SnakeId } from '@/games/snake/types'
+import type { ControlScheme, PlayerMap } from '@/games/snake/types'
 
 // The settings' own default: seat 1 on WASD, seat 2 on the arrow keys.
 const DEFAULT_CONTROLS = DEFAULT_SETTINGS.controlScheme
@@ -11,7 +11,7 @@ const SCHEMES: ControlScheme[] = ['mouse', 'wasd', 'arrows', 'ijkl', 'numpad']
 // Every combination, including a same-scheme pair: the picker swaps on conflict and the pack's
 // playerSettings moves a clashing seat 2 for the match, but the copy must stay within its limits
 // whatever it's handed.
-const ALL_CONTROLS: Record<SnakeId, ControlScheme>[] = SCHEMES.flatMap((a) => SCHEMES.map((b) => ({ 1: a, 2: b })))
+const ALL_CONTROLS: PlayerMap<ControlScheme>[] = SCHEMES.flatMap((a) => SCHEMES.map((b) => ({ 1: a, 2: b })))
 // The fleet's own phrase for each scheme in the desktop two-player sentence.
 const PHRASE: Record<ControlScheme, string> = { mouse: 'the mouse', wasd: 'WASD', arrows: 'the arrow keys', ijkl: 'IJKL', numpad: 'the numpad' }
 
@@ -110,7 +110,7 @@ describe('getGuideSteps', () => {
   })
 
   it("draws hud's SeatDevicesHint with each seat's own device", () => {
-    const devices = (controls: Record<SnakeId, ControlScheme>) => (getGuideSteps({ touch: false, controls })[2].art as ReactElement<{ devices?: unknown }>).props.devices
+    const devices = (controls: PlayerMap<ControlScheme>) => (getGuideSteps({ touch: false, controls })[2].art as ReactElement<{ devices?: unknown }>).props.devices
     const [, , twoPlayer] = getGuideSteps({ touch: false, controls: DEFAULT_CONTROLS })
 
     expect((twoPlayer.art as ReactElement).type).toBe(SeatDevicesHint)
@@ -134,5 +134,25 @@ describe('getGuideSteps', () => {
     const [arrowsSteer] = getGuideSteps({ touch: false, controls: { 1: 'arrows', 2: 'wasd' } })
     // Arrow keys are drawn as arrow icons, not letters.
     expect((arrowsSteer.art as ReactElement<{ labels?: unknown }>).props.labels).toBeUndefined()
+  })
+
+  it('tells a party the last snake alive wins, and how its three or four sit and steer', () => {
+    for (const players of [3, 4] as const)
+      for (const touch of [true, false])
+        for (const controls of ALL_CONTROLS) {
+          const steps = getGuideSteps({ touch, controls: { ...controls, 3: 'ijkl', 4: 'numpad' }, party: { seats: ([1, 2, 3, 4] as const).slice(0, players), cpuSeats: [] } })
+          expect(steps).toHaveLength(3)
+          for (const step of steps) {
+            expect(step.title).toMatch(/^[A-Z]\S*(?: [A-Z]\S*)*$/)
+            expect(step.body.length).toBeLessThanOrEqual(90)
+            expect(step.art).toBeDefined()
+            if (touch) expect(step.body).not.toMatch(/\b(press|key|keys|mouse|drag)\b/i)
+            else expect(step.body).not.toMatch(/swipe/i)
+          }
+          expect(steps[1].body).toMatch(/last snake alive wins/)
+          // Nobody loses the game by going first, and there are never only two.
+          expect(steps[1].body).not.toMatch(/two snakes|first to crash/i)
+          expect(steps[2].title).toBe(`${players === 3 ? 'Three' : 'Four'} Players, One ${touch ? 'Tablet' : 'Computer'}`)
+        }
   })
 })

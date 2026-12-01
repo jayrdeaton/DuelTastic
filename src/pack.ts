@@ -8,6 +8,8 @@ import { trap } from '@/games/trap'
 import { turf } from '@/games/turf'
 import { HERO_FONTS, titleType } from '@/hero/fonts'
 import { HeroTitle } from '@/hero/HeroTitle'
+import { PARTY_SEAT_COLORS } from '@/shared/match/constants'
+import { PartyAchievementSection, PartyStatsProvider, partyStatsReducers, PartyStatsSection } from '@/shared/partyStats'
 
 // Trap's blue (player 1) and red (player 2), which match @rific/auto-paper's ColorPicker swatches
 // exactly ('Blue' / 'Red'), so a fresh seat shows as picked on the swatch page.
@@ -26,6 +28,7 @@ export const pack: PackDefinition = {
   // AlphaTastic), so Home doesn't carry one too.
   homePlayerPicker: false,
   seatColors: SEAT_COLORS,
+  partySeatColors: PARTY_SEAT_COLORS,
   // A new profile starts on seat 1's blue, as DuelTastic's Profiles screen did before the shell,
   // rather than auto-paper's first swatch (red, seat 2's): picked for seat 1, a red profile took
   // the CPU's color and swapped it to blue.
@@ -40,6 +43,11 @@ export const pack: PackDefinition = {
   fontFamily: MONO_FONT,
   // Titles in the hero's Orbitron (hero/fonts.ts' titleType); small labels stay in the monospace.
   titleStyle: titleType,
+  // Party rounds' stats and achievements, of the pack's own (shared/partyStats.tsx).
+  reducers: partyStatsReducers(games),
+  Provider: PartyStatsProvider,
+  StatsSections: PartyStatsSection,
+  AchievementSections: PartyAchievementSection,
   otaVersion: release.otaVersion
 }
 

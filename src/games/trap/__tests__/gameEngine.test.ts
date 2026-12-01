@@ -13,10 +13,12 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
   const base: GameState = {
     phase: 'playing',
     grid: { cols: 10, rows: 10 },
+    seats: [1, 2],
     players: {
       1: ps({ trail: [{ x: 2, y: 5 }], direction: 'right', color: '#3B82F6' }),
       2: ps({ trail: [{ x: 7, y: 5 }], direction: 'left', color: '#EF4444' })
     },
+    out: {},
     outcome: null,
     tick: 0,
     pickups: [],

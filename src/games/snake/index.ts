@@ -1,5 +1,7 @@
 import type { GameDefinition } from '@tastic/shell'
 
+import { partyOf } from '@/shared/match/guideCards'
+
 import { GameIcon } from './components/GameIcon'
 import { getGuideSteps, GUIDE_VERSION, guideActions, guideReducer, selectGuideVersionSeen } from './guide'
 import PlayScreen from './PlayScreen'
@@ -13,6 +15,8 @@ import { useLoadout } from './useLoadout'
 interface GuideInput {
   control1: ControlScheme
   control2: ControlScheme
+  control3: ControlScheme | undefined
+  control4: ControlScheme | undefined
 }
 
 // Snake, from its own app (the Snake repo) into DuelTastic. Its store keys are its own
@@ -24,6 +28,8 @@ export const snake: GameDefinition = {
   icon: GameIcon,
   // 'nobody' is Solo: one snake, scored, the run ending on the first crash.
   seatTwo: ['cpu', 'person', 'nobody'],
+  maxPlayers: 4,
+  partyCpus: true,
   // 2 Player splits side by side at a computer, and on a phone or tablet by the window's shape (see
   // useSeatSplit): face to face in a tall one, snake 1 at the bottom (a phone, always portrait), side by
   // side in a wide one (a landscape iPad). The loadout follows it.
@@ -42,11 +48,13 @@ export const snake: GameDefinition = {
     markSeen: guideActions.markSeen,
     selectInput: (state): GuideInput => {
       const s = playerSettings.select(state)
-      return { control1: s.controlScheme[1], control2: s.controlScheme[2] }
+      return { control1: s.controlScheme[1], control2: s.controlScheme[2], control3: s.controlScheme[3], control4: s.controlScheme[4] }
     },
-    getSteps: (input, { touch }) => {
-      const { control1, control2 } = input as GuideInput
-      return getGuideSteps({ touch, controls: { 1: control1, 2: control2 } })
-    }
+    getSteps: (input, context) => {
+      const { control1, control2, control3, control4 } = input as GuideInput
+      return getGuideSteps({ touch: context.touch, controls: { 1: control1, 2: control2, 3: control3, 4: control4 }, party: partyOf(context) })
+    },
+    // Over the board, the first time a match starts (useMatchControls, or Snake's PlayScreen, holds it)
+    atStart: true
   }
 }

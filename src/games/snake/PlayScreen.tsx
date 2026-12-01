@@ -6,32 +6,39 @@ import { broadcastDeviceUnlocks, resultFor } from '@tastic/achievements'
 import { computeContentBounds, useBackgroundPause, useSettledWindowDimensions } from '@tastic/core'
 import { computeGridSize } from '@tastic/grid'
 import { ConfirmDialog, useQuitConfirmation } from '@tastic/hud'
-import { liveplayActions, MatchChips, safeBack, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useProfiles } from '@tastic/shell'
+import { liveplayActions, MatchChips, safeBack, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useGuideCovering, usePartySeatColors, useProfiles } from '@tastic/shell'
 import { needsSharedNeutralZone } from '@tastic/split-screen'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Text } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useDispatch } from 'react-redux'
 
+import { boardStyle, useBigScreenParty } from '@/shared/match/boardFit'
+import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
+import { OutBanners } from '@/shared/match/OutBanners'
+import { seatToastSpots } from '@/shared/match/seatToastSpots'
+import { cpuSeatsFor, TWO_SEATS } from '@/shared/match/types'
+import { useFinishPartyRound } from '@/shared/partyStats'
 import { SeatToasters } from '@/shared/SeatToasters'
 import { useGameSound } from '@/shared/useGameSound'
 import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
-import { GameOverDialog, type GameOverOutcome, type GameOverSeatResult } from './components/GameOverDialog'
+import { GameOverDialog, type GameOverOutcome, type GameOverSeatResult, type PartySeatResult } from './components/GameOverDialog'
 import KeyboardInputLayer from './components/KeyboardInputLayer'
 import OnboardingOverlay from './components/OnboardingOverlay'
 import { SnakeBoard } from './components/SnakeBoard'
+import { SnakePartyHud } from './components/SnakePartyHud'
 import { SnakePowerupHud } from './components/SnakePowerupHud'
-import TouchInputLayer, { TouchInputMode } from './components/TouchInputLayer'
+import TouchInputLayer from './components/TouchInputLayer'
 import { MAX_BOARD_CONTENT_WIDTH, SNAKE_CELL_PX, SNAKE_GAME_OVER_DIALOG_HOLD_MS, snakeDeathFadeMs } from './constants/snake'
 import { SNAKE_SOUNDS } from './constants/sounds'
+import { usePartySeats } from './hooks/usePartySeats'
 import { useSeatSplit } from './hooks/useSeatSplit'
-import { SnakeMode, useSnakeState } from './hooks/useSnakeState'
+import { SnakeRoundMode, useSnakeState } from './hooks/useSnakeState'
 import { DEFAULT_SETTINGS } from './settings'
 import { snakeStats } from './stats'
-import { Direction, GamePhase, ProfileStats, SnakeId, SnakePowerupType, SnakeRoundSettings } from './types'
-import { seatToastSpots } from './utils/seatToastSpots'
+import { Direction, GamePhase, PlayerMap, ProfileStats, SnakeCount, SnakeId, SnakePowerupType, SnakeRoundSettings } from './types'
 import type { SeatRoundOutcome } from './utils/statsEngine'
 import { DEFAULT_PROFILE_STATS } from './utils/statsValidation'
 
@@ -39,31 +46,62 @@ import { DEFAULT_PROFILE_STATS } from './utils/statsValidation'
 // below for why this is passed instead of the device's real insets whenever the board isn't
 // actually bleeding under them.
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
-// Solo and Vs CPU have one human, seat 1.
+// Solo's one seat, and the only one with a person against the CPU.
 const SOLO_SEATS: readonly SnakeId[] = [1]
+const NO_SEATS: readonly SnakeId[] = []
+
+interface CommittedRound {
+  mode: SnakeRoundMode
+  settings: typeof DEFAULT_SETTINGS
+  // Every seat in the round, the CPU's included.
+  seats: readonly SnakeId[]
+  // The ones the CPU has, and the ones a person steers.
+  cpuSeats: readonly SnakeId[]
+  humanPlayers: readonly SnakeId[]
+}
 
 // Snake's play screen. The round the loadout committed (seat 2's Nobody is Solo, the CPU Vs CPU, a
-// person 2 Player), frozen at mount like every game's, so a settings change made mid-match (the
-// loadout stays mounted under this screen) only affects the next match. A direct link or a web
-// reload, with nothing committed, plays the defaults against the CPU.
+// person 2 Player, three or four players a party), frozen at mount like every game's, so a settings
+// change made mid-match (the loadout stays mounted under this screen) only affects the next match. A
+// direct link or a web reload, with nothing committed, plays the defaults against the CPU.
 export default function PlayScreen() {
-  const activeRound = useActiveRound('snake', DEFAULT_SETTINGS)
-  const [{ mode, settings: activeRoundSettings }] = useState<{ mode: SnakeMode; settings: typeof DEFAULT_SETTINGS }>(() => activeRound)
+  const activeRound = useActiveRound('snake', DEFAULT_SETTINGS, true)
+  // The seats stay the same arrays for the whole match, so a tick never hands the memoized input layers new ones.
+  const [{ mode, settings: activeRoundSettings, seats, cpuSeats, humanPlayers }] = useState<CommittedRound>(() => {
+    const { mode, settings, seats = mode === 'solo' ? SOLO_SEATS : TWO_SEATS } = activeRound
+    const cpuSeats = mode === 'solo' ? NO_SEATS : cpuSeatsFor(mode, activeRound.cpuSeats)
+    return { mode, settings, seats, cpuSeats, humanPlayers: seats.filter((seat) => !cpuSeats.includes(seat)) }
+  })
+  const party = mode === 'party'
 
   // Each snake is its seat's color: the shell paints the theme's primary and secondary in the two
-  // seats' colors (the seat button's pick, or the profile's own), the same as every game's pieces.
+  // seats' colors (the seat button's pick, or the profile's own), the same as every game's pieces, and
+  // a party's other seats have their own.
   const { colors: themeColors, dark } = useAutoPaperTheme()
-  const colors = useMemo<Record<SnakeId, string>>(() => ({ 1: themeColors.primary, 2: themeColors.secondary }), [themeColors.primary, themeColors.secondary])
+  const { colors: partyColors } = usePartySeatColors(seats, cpuSeats)
+  const colors = usePartySeats([partyColors[3], partyColors[4]], [themeColors.primary, themeColors.secondary])
 
   const { width, height } = useSettledWindowDimensions()
-  const fullScreen = activeRoundSettings.fullScreen
+  // A party on a big screen goes by a Full Screen of its own (useBigScreenParty), settled at mount.
+  const bigScreenNow = useBigScreenParty(mode)
+  const [bigScreenParty] = useState(bigScreenNow)
+  const fills = bigScreenParty && activeRoundSettings.partyFullScreen
+  const fullScreen = bigScreenParty ? fills : activeRoundSettings.fullScreen
   // Resolved once here (not inside the computeGridSize useMemo below) since designWidth/
   // designHeight and the cellPx prop passed to SnakeBoard both need the same resolved pixel size
   // too - see constants/snake.ts's own SNAKE_CELL_PX comment for what each tier actually means.
   const gridSizeTier = activeRoundSettings.gridSizeTier
   const cellPx = SNAKE_CELL_PX[gridSizeTier]
   const insets = useSafeAreaInsets()
-  const { gutterWidth } = computeContentBounds(width, MAX_BOARD_CONTENT_WIDTH)
+  // At a computer (the shell's useAtComputer) the chips stay up in the page's top corners for the
+  // whole match, so there's always a way out or into Settings; either dialog pauses play (see `paused`
+  // below). On a phone or tablet they only show before and after a round.
+  const atComputer = useAtComputer()
+  // A party's board fills the window: four people need every bit of it. But for a band down each side of
+  // it at a computer, where the chips and everyone's badges are (PartyCorner) - boardArea's padding, as in
+  // the shared MatchScreen, so the badges sit in the page's own corners.
+  const gutterWidth = party ? 0 : computeContentBounds(width, MAX_BOARD_CONTENT_WIDTH).gutterWidth
+  const chipBand = party && atComputer ? DESKTOP_CHIP_BAND : 0
   // The AVAILABLE width/height computeGridSize sizes the grid from - not just a visual crop applied
   // after the fact, so a wide desktop-web window genuinely gets a narrower board (fewer columns) and
   // a device's notch/status bar/home indicator genuinely gets a shorter one (fewer rows), instead of
@@ -71,10 +109,10 @@ export default function PlayScreen() {
   // setting, which also governs the actual grid a round plays on, not just its on-screen presentation:
   // width loses both the desktop-web gutter and the left/right safe-area insets, height loses the
   // top/bottom safe-area insets. Both ignored entirely once fullScreen is on, same as Trap's
-  // extendIntoSafeArea bypassing its own gutter+insets. Live (not frozen) - see boardScale's own
+  // extendIntoSafeArea bypassing its own gutter+insets. Live (not frozen) - see designWidth's own
   // comment below for how a live availableWidth/availableHeight and a frozen state.grid stay
   // reconciled across a resize instead of fighting each other.
-  const availableWidth = fullScreen ? width : width - insets.left - insets.right - 2 * gutterWidth
+  const availableWidth = (fullScreen ? width : width - insets.left - insets.right - 2 * gutterWidth) - 2 * chipBand
   const availableHeight = fullScreen ? height : height - insets.top - insets.bottom
   const grid = useMemo(() => computeGridSize(availableWidth, availableHeight, cellPx), [availableWidth, availableHeight, cellPx])
 
@@ -82,10 +120,11 @@ export default function PlayScreen() {
   const speedTier = activeRoundSettings.speedTier
   const arenaVariant = activeRoundSettings.arenaVariant
   const enabledPowerups = activeRoundSettings.enabledPowerups
-  // Only read in Vs CPU: Solo and 2 Player never hand it to the CPU or the stats.
+  // Every CPU's level, and only read where there is one: Solo and 2 Player never hand it to the CPU or the stats.
   const cpuDifficulty = activeRoundSettings.cpuDifficulty
   const controlScheme = activeRoundSettings.controlScheme
   const { recordRoundOutcome, stats } = snakeStats.useSnakeStats()
+  const finishPartyRound = useFinishPartyRound()
   const { lastSelected, profiles } = useProfiles()
   const { clear: clearToasts } = useToast()
   const showUnlockToasts = useUnlockToasts()
@@ -119,33 +158,41 @@ export default function PlayScreen() {
 
   // Mirrors BoxHockey's/AirHockey's/Pong's/Trap's identical onBackPress + ConfirmDialog
   // pair (rendered near SettingsDialog below): only interrupts with a "Quit Match?" confirmation
-  // when there's an actual score to lose, so backing out of a still-scoreless round (onboarding,
-  // or a round that ended 0-0) exits immediately instead of confirming nothing. Previously this
+  // when there's an actual score to lose (or, in a party, somebody already out of it), so backing out
+  // of a still-scoreless round (onboarding, or a round that ended 0-0) exits immediately instead of
+  // confirming nothing. Previously this
   // screen had no confirmation at all: its back button only ever showed during onboarding, where
   // this same zero-score case already made it a no-op. Now backed by @tastic/hud's shared
   // useQuitConfirmation (see that hook's own doc for why it owns only confirmVisible/requestBack/
   // cancelBack, not the ConfirmDialog JSX/copy itself). Called above useSnakeState, like AirHockey's,
   // because `paused` below (which useSnakeState takes) depends on confirmVisible: the getter reads
-  // humanScore/opponentScore, declared further down from useSnakeState's state, only lazily, inside
+  // scores/outCount, declared further down from useSnakeState's state, only lazily, inside
   // a real requestBack() call. Once the round is over (gameOver) its stats are already recorded and
   // nothing is lost, so back exits at once, the same as the result card's own Quit.
   const [settingsOpen, setSettingsOpen] = useState(false)
   const openSettings = useCallback(() => setSettingsOpen(true), [])
   const closeSettings = useCallback(() => setSettingsOpen(false), [])
-  const { confirmVisible, requestBack, cancelBack } = useQuitConfirmation(() => phase !== 'gameOver' && (humanScore > 0 || (opponentScore ?? 0) > 0), safeBack)
+  const { confirmVisible, requestBack, cancelBack } = useQuitConfirmation(() => phase !== 'gameOver' && (Object.values(scores).some((score) => score > 0) || outCount > 0), safeBack)
+  // The How to Play cards over the first game (the shell's useGuideCovering): it waits, countdown and
+  // all, until they're closed.
+  const guideCovering = useGuideCovering()
   // Leaving the app mid-match (home, app switch, a phone call, Control Center) latches a pause that
   // only the Paused dialog's Resume clears - see @tastic/core's useBackgroundPause. Skipped once the
   // match is over, or while a dialog already holds the pause by itself.
-  const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'gameOver' && !settingsOpen && !confirmVisible)
+  const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'gameOver' && !settingsOpen && !confirmVisible && !guideCovering)
   // Keeps the screen from dimming and locking while a match is up, unless Keep Awake is off in
   // Settings (read live, so the toggle applies mid-match). Expo only does this by itself in
   // development builds, and the OS auto-lock only counts screen touches, so tilt or keyboard
   // steering, or watching the CPU, could let a release build lock mid-match. The setting and the
   // expo-keep-awake module are @rific/core's, from @tastic/shell's Providers.tsx KeepAwakeBridge.
   useKeepAwake('game')
-  const paused = settingsOpen || confirmVisible || backgroundPaused
+  const paused = settingsOpen || confirmVisible || backgroundPaused || guideCovering
 
-  const { state, turn, activate, beginPlaying, retry, tickIntervalMs } = useSnakeState(grid, mode, roundSettings, cpuDifficulty, colors, cellPx, safeAreaInsetsPx, paused)
+  const { state, turn, activate, beginPlaying, retry, tickIntervalMs } = useSnakeState(grid, mode, roundSettings, cpuDifficulty, colors, cellPx, safeAreaInsetsPx, paused, seats.length as SnakeCount, cpuSeats)
+  const snakeOf = (seat: SnakeId) => state.snakes.find((s) => s.id === seat)
+  // A party's seats that are out so far, the same object until another is.
+  const { out } = state
+  const outCount = Object.keys(out).length
 
   // See localPhase's own comment above.
   const phase: GamePhase = state.phase === 'roundOver' ? 'gameOver' : localPhase
@@ -153,7 +200,7 @@ export default function PlayScreen() {
   // @tastic/shell's useBackBlock holds the route, as the pack's useMatchControls does, and handleQuit
   // (Quit Match?'s and Paused's Quit) gets past the block. The same test as the getter above, read
   // from the state that now exists.
-  const handleQuit = useBackBlock(phase !== 'gameOver' && ((state.snakes[0]?.score ?? 0) > 0 || (state.snakes[1]?.score ?? 0) > 0), requestBack)
+  const handleQuit = useBackBlock(phase !== 'gameOver' && (state.snakes.some((s) => s.score > 0) || outCount > 0), requestBack)
 
   const handleBeginPlaying = useCallback(() => {
     beginPlaying()
@@ -165,33 +212,39 @@ export default function PlayScreen() {
     setLocalPhase('onboarding')
   }, [retry])
 
+  // The screen's size settles after it opens (the status bar hides with it, which gives an iPad about 20pt
+  // more to play on), so a game nobody has begun is laid out again on the size it's got. Once begun, its
+  // grid stays and boardStyle fits that to the window.
+  const handleBoardLayout = () => {
+    if (phase === 'onboarding' && (grid.cols !== state.grid.cols || grid.rows !== state.grid.rows)) retry()
+  }
+
   // Each seat's current (committed) heading, straight from game state - passed down to both
   // TouchInputLayer and KeyboardInputLayer so each can gate its own turn sound/haptic on
   // isEffectiveTurn, mirroring Trap's identical currentDirections memo (and identical prop on
   // its own TouchInputLayer/TouchInputLayer.web) in its own play screen exactly - the feedback itself
-  // lives in the input layers there too, not here. 'up' is an arbitrary placeholder for a seat that
-  // doesn't exist yet (solo's snake 2); neither input layer ever actually looks it up for a seat no
+  // lives in the input layers there too, not here. 'up' is an arbitrary placeholder for solo's snake 2,
+  // which doesn't exist; neither input layer ever actually looks it up for a seat no
   // zone/key scheme is wired to.
   //
-  // Keyed on the two headings, not on state.snakes (a new array every tick), so the memoized input
+  // Keyed on the headings, not on state.snakes (a new array every tick), so the memoized input
   // layers only re-render on a turn (see Trap's TouchInputLayer for what a re-render costs there).
-  const direction1 = state.snakes.find((s) => s.id === 1)?.direction ?? 'up'
-  const direction2 = state.snakes.find((s) => s.id === 2)?.direction ?? 'up'
-  const currentDirections: Record<SnakeId, Direction> = useMemo(() => ({ 1: direction1, 2: direction2 }), [direction1, direction2])
+  const direction1 = snakeOf(1)?.direction ?? 'up'
+  const direction2 = snakeOf(2)?.direction ?? 'up'
+  const currentDirections = usePartySeats([snakeOf(3)?.direction, snakeOf(4)?.direction], [direction1, direction2])
 
-  // Vs CPU: snake 2 is never human-steered. Solo and Vs CPU both run TouchInputLayer's 'solo'
-  // mode (one full-board zone that only ever reports snakeId 1, see touchMode below), and
-  // KeyboardInputLayer only maps humanPlayers' keys, so nothing should report snake 2 here. The
-  // guard stays as a backstop: the CPU splice inside useSnakeState already drives snake 2's
-  // pendingDirection every tick, and a stray `turn(2, ...)` would have human input and the CPU
-  // fighting over the same seat. 2 Player forwards both zones as-is. See useSnakeState.ts's own
-  // module comment for the full responsibility split this mirrors.
+  // A CPU's snake is never human-steered. TouchInputLayer only lays zones for humanPlayers and
+  // KeyboardInputLayer only maps their keys, so nothing should report a CPU's snake here. The
+  // guard stays as a backstop: the CPU splice inside useSnakeState already drives those snakes'
+  // pendingDirection every tick, and a stray `turn` for one would have human input and the CPU
+  // fighting over the same seat. See useSnakeState.ts's own module comment for the full
+  // responsibility split this mirrors.
   const handleTurn = useCallback(
     (snakeId: SnakeId, direction: Direction) => {
-      if (mode === 'vsCpu' && snakeId !== 1) return
+      if (cpuSeats.includes(snakeId)) return
       turn(snakeId, direction)
     },
-    [mode, turn]
+    [cpuSeats, turn]
   )
 
   // Hoisted above handleActivate (which needs playActivate and selection). Only the clips this screen
@@ -201,9 +254,9 @@ export default function PlayScreen() {
   const playPickup = useGameSound(SNAKE_SOUNDS.pickup)
   const { notification, selection } = useVibration()
 
-  // Same vsCpu seat-gating as handleTurn above, for the identical reason: the CPU splice inside
-  // useSnakeState already decides snake 2's own activation every tick, so a stray activate(2) must
-  // never reach it (a backstop, as above: no Vs CPU input source reports seat 2). Only plays the
+  // Same seat-gating as handleTurn above, for the identical reason: the CPU splice inside
+  // useSnakeState already decides a CPU's own activation every tick, so a stray one for its snake must
+  // never reach it (a backstop, as above). Only plays the
   // activate sound and haptic for a MEANINGFUL activation (the seat actually had something held): a
   // bare tap with nothing to use is silent, matching how a no-op activation already produces no
   // visible effect.
@@ -216,15 +269,16 @@ export default function PlayScreen() {
   })
   const handleActivate = useCallback(
     (snakeId: SnakeId) => {
-      if (mode === 'vsCpu' && snakeId !== 1) return
+      if (cpuSeats.includes(snakeId)) return
       const { snakes, playActivate, selection } = activateRef.current
-      if (snakes.find((s) => s.id === snakeId)?.heldPowerup) {
+      const snake = snakes.find((s) => s.id === snakeId)
+      if (snake?.alive && snake.heldPowerup) {
         playActivate()
         selection()
       }
       activate(snakeId)
     },
-    [mode, activate]
+    [cpuSeats, activate]
   )
 
   // Fires once per snake the instant its heldPowerup transitions from empty to held - a board-wide
@@ -243,36 +297,25 @@ export default function PlayScreen() {
 
   // Whether each seat's own controls are currently Mesmerized (see types.ts's
   // SnakeControlEffect) - both input layers invert a mesmerized seat's resolved direction before
-  // calling onTurn. `false` for a seat that doesn't exist yet (e.g. seat 2 in Solo) rather than
+  // calling onTurn. `false` for solo's snake 2, which doesn't exist, rather than
   // throwing on a missing lookup.
-  const mesmerized1 = state.snakes.find((s) => s.id === 1)?.effects.control?.type === 'mesmerize'
-  const mesmerized2 = state.snakes.find((s) => s.id === 2)?.effects.control?.type === 'mesmerize'
-  const controlInverted: Record<SnakeId, boolean> = useMemo(() => ({ 1: mesmerized1, 2: mesmerized2 }), [mesmerized1, mesmerized2])
+  const isMesmerized = (snake: (typeof state.snakes)[number] | undefined) => snake && snake.effects.control?.type === 'mesmerize'
+  const mesmerized1 = isMesmerized(snakeOf(1)) ?? false
+  const mesmerized2 = isMesmerized(snakeOf(2)) ?? false
+  const controlInverted = usePartySeats([isMesmerized(snakeOf(3)), isMesmerized(snakeOf(4))], [mesmerized1, mesmerized2])
 
-  // The same for SnakePowerupHud.
-  const held1 = state.snakes.find((s) => s.id === 1)?.heldPowerup ?? null
-  const held2 = state.snakes.find((s) => s.id === 2)?.heldPowerup ?? null
-  const held = useMemo<Record<SnakeId, SnakePowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
-
-  // Solo/Vs CPU: only seat 1 is human (Vs CPU's seat 2 is the CPU, driven by the splice inside
-  // useSnakeState). 2 Player: both. KeyboardInputLayer's own web-only listener uses this to know
-  // which seats' control schemes to even look up, and touchMode below derives from it.
-  const humanPlayers: SnakeId[] = useMemo(() => (mode === 'twoPlayer' ? [1, 2] : [1]), [mode])
-
-  // Keyed off the number of HUMANS, not snakes: a lone human (Solo or Vs CPU) gets the whole board
-  // as one swipe/drag zone, and only 2 Player splits it into per-seat halves. Mirrors Trap's
-  // TouchInputLayer (`solo = humanPlayers.length === 1`) and OnboardingOverlay's identical
-  // humanPlayers-gated branch, whose full-board Vs CPU countdown tint now matches where a swipe
-  // actually registers. This used to be `mode === 'solo'`, which gave Vs CPU the two-seat split
-  // and silently dropped every swipe or drag that started in the CPU's half (2026-09-24, found
-  // while writing the how-to-play guide's "Your snake turns the way you swipe").
-  const touchMode: TouchInputMode = humanPlayers.length === 1 ? 'solo' : 'dual'
+  // The same for SnakePowerupHud, and a party's SnakePartyHud.
+  const held1 = snakeOf(1)?.heldPowerup ?? null
+  const held2 = snakeOf(2)?.heldPowerup ?? null
+  const held = useMemo<Record<1 | 2, SnakePowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
+  const partyHeld = usePartySeats([snakeOf(3)?.heldPowerup, snakeOf(4)?.heldPowerup], [held1, held2])
 
   // Snake 1 is always the human in every mode (solo's only snake, or Vs CPU's human seat); snake
   // 2 is the CPU in Vs CPU or the second human in 2 Player. See snakeEngine.ts's own spawn
-  // convention and snakeAi.ts's CPU_SNAKE_ID for why seat 2 is always the non-primary one.
+  // convention for why seat 2 is always the non-primary one.
   const humanScore = state.snakes[0]?.score ?? 0
   const opponentScore = state.snakes[1]?.score
+  const scores = usePartySeats([snakeOf(3)?.score, snakeOf(4)?.score], [humanScore, opponentScore ?? 0])
 
   // Each seat's own stats bucket: its selected profile's, or the device-wide one for a guest seat,
   // mirroring how @tastic/achievements' own device-vs-profile scope split works. Each seat's "BEST"
@@ -280,13 +323,12 @@ export default function PlayScreen() {
   // guest seats share the device one, so a guest's BEST can be the other guest's score.
   const seatStats = (seat: SnakeId): ProfileStats => (lastSelected[seat] ? (stats.profiles[lastSelected[seat]!] ?? DEFAULT_PROFILE_STATS) : stats)
 
-  // The engine's {type, winnerId} RoundOutcome as the winning seat, or null for a draw (or before
-  // the round has ended).
-  const winner: SnakeId | null = state.outcome?.type === 'win' ? state.outcome.winnerId : null
+  // The winning seat, or null for a draw (or before the round has ended).
+  const winner: SnakeId | null = state.outcome?.type === 'win' ? state.outcome.winner : null
 
   // The single Vs CPU card's win/loss/draw framing, from seat 1's (the human's) perspective. Solo
-  // has no outcome at all (undefined renders the plain score framing instead), and 2 Player's
-  // per-seat cards each get their own (see the GameOverDialog call below).
+  // has no outcome at all (undefined renders the plain score framing instead), and 2 Player's and a
+  // party's per-seat cards each get their own (see the GameOverDialog call below).
   const gameOverOutcome: GameOverOutcome | undefined = mode === 'solo' || !state.outcome ? undefined : resultFor(winner, 1)
 
   // Records stats/achievements exactly once per round, on the onboarding/playing -> gameOver
@@ -298,14 +340,19 @@ export default function PlayScreen() {
   // to false the moment recordRoundOutcome below actually lands.
   const hasRecordedRef = useRef(false)
   const [newHighScoreSeats, setNewHighScoreSeats] = useState<Partial<Record<SnakeId, boolean>>>({})
-  // Where each 2 Player seat's unlock toasts go (SeatToasters below): the half of the screen that's
-  // theirs, turned the way they read it, so seat 2, rotated 180° from seat 1 face to face, reads its
-  // own the right way up, and players side by side each get theirs on their own side.
-  const seatSplit = useSeatSplit()
-  const seatSpots = useMemo(() => seatToastSpots({ orientationMode: seatSplit.orientationMode, p1OnRight: seatSplit.p1OnRight }), [seatSplit.orientationMode, seatSplit.p1OnRight])
+  // Where each person's countdown, result card and unlock toasts go, in 2 Player and a party: the part of
+  // the screen that's theirs, turned the way they read it, so seat 2, rotated 180° from seat 1 face to face,
+  // reads its own the right way up, and players side by side each get theirs on their own side. One person
+  // among a party's CPUs has the countdown and card to themselves, and only their toasts go by it.
+  const { orientationMode, p1OnRight } = useSeatSplit()
+  // People on both ends of the screen, where the chips sit between them: three or four but at a computer, and
+  // two where 2 Player's are.
+  const faceToFace = humanPlayers.length > 2 ? !atComputer : needsSharedNeutralZone(orientationMode, humanPlayers.length)
+  const seatSpots = useMemo(() => (humanPlayers.length > 1 || party ? seatToastSpots(atComputer, orientationMode, p1OnRight, humanPlayers) : undefined), [atComputer, orientationMode, p1OnRight, humanPlayers, party])
 
   useEffect(() => {
-    if (phase !== 'gameOver') {
+    // A party's is below.
+    if (phase !== 'gameOver' || mode === 'party') {
       hasRecordedRef.current = false
       return
     }
@@ -318,7 +365,7 @@ export default function PlayScreen() {
     // types.ts's own SnakeEntity.peakLength comment), and this stat should credit the
     // high-water mark a snake actually reached. profileIds is seat-keyed so recordRoundOutcome can
     // bump each profile from its own seat and hand unlocks back split by seat below.
-    const seats: Partial<Record<SnakeId, SeatRoundOutcome>> = {}
+    const seatRounds: Partial<Record<SnakeId, SeatRoundOutcome>> = {}
     const newHighScore: Partial<Record<SnakeId, boolean>> = {}
     const profileIds: Partial<Record<SnakeId, string>> = {}
     // Every guest seat shares the device-wide bucket, and only the round's top human score lands in
@@ -328,19 +375,19 @@ export default function PlayScreen() {
       const snake = state.snakes.find((s) => s.id === seat)
       const score = snake?.score ?? 0
       const profileId = lastSelected[seat]
-      seats[seat] = { score, snakeLength: snake?.peakLength ?? 0 }
+      seatRounds[seat] = { score, snakeLength: snake?.peakLength ?? 0 }
       newHighScore[seat] = score > seatStats(seat).byMode[mode].bestScore && (Boolean(profileId) || score === topScore)
       if (profileId) profileIds[seat] = profileId
     }
     setNewHighScoreSeats(newHighScore)
-    const unlocked = recordRoundOutcome({ mode, seats, winner }, { cpuDifficulty, profileIds })
+    const unlocked = recordRoundOutcome({ mode, seats: seatRounds, winner }, { cpuDifficulty, profileIds })
 
     // Each human seat's own unlocks plus the device-wide ones that are really that seat's (all of
     // them for a guest, only scope: 'device' ones for a profile; see @tastic/achievements'
     // broadcastDeviceUnlocks), same as Trap. In 2 Player the device-wide ones go to the
     // round's winner only, both seats on a draw (audit F037). A round where nothing unlocked comes
     // back as {}.
-    const seatUnlocks = broadcastDeviceUnlocks(humanPlayers, unlocked.profiles, unlocked.device, profileIds, { winners: mode === 'twoPlayer' && winner !== null ? [winner] : undefined })
+    const seatUnlocks = broadcastDeviceUnlocks([...humanPlayers], unlocked.profiles, unlocked.device, profileIds, { winners: mode === 'twoPlayer' && winner !== null ? [winner] : undefined })
 
     // Toasts, each named for its seat's profile (see useUnlockToasts). 2 Player: both seats are
     // human and often physically opposite each other, so each seat's go to its own Toaster, in its
@@ -352,6 +399,28 @@ export default function PlayScreen() {
     else showUnlockToasts(seatUnlocks, SOLO_SEATS, { 1: ownerName(1) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- state.snakes is read once per gameOver entry, matching the roundOver effect below; adding it would re-run this on every tick.
   }, [phase, mode, stats, humanPlayers, winner, cpuDifficulty, lastSelected, profiles, recordRoundOutcome, showUnlockToasts])
+
+  // A party leaves Snake's own stats and achievements alone, and counts in the pack's, whose unlocks are
+  // toasted on each person's own stack. Once a game, as above, for the people in it.
+  const { outcome } = state
+  const hasRecordedPartyRef = useRef(false)
+  useEffect(() => {
+    if (!party || !outcome) {
+      hasRecordedPartyRef.current = false
+      return
+    }
+    if (hasRecordedPartyRef.current) return
+    hasRecordedPartyRef.current = true
+    const profileIds: Partial<Record<SnakeId, string>> = {}
+    const profileNames: Partial<Record<SnakeId, string>> = {}
+    for (const seat of humanPlayers) {
+      const profileId = lastSelected[seat]
+      if (!profileId) continue
+      profileIds[seat] = profileId
+      profileNames[seat] = profiles.find((p) => p.id === profileId)?.name
+    }
+    finishPartyRound({ gameId: 'snake', outcome, seatCount: seats.length, humanPlayers, profileIds, profileNames })
+  }, [party, outcome, seats, humanPlayers, lastSelected, profiles, finishPartyRound])
 
   // Crash sound + haptic - fires once, the instant the engine's own state.phase (not the derived,
   // onboarding-aware `phase` above) flips into 'roundOver', mirroring Trap's own immediate
@@ -372,6 +441,16 @@ export default function PlayScreen() {
     notification()
   }, [state.phase, playGameOver, notification])
 
+  // A party's snake going out while the rest play on sounds and buzzes as the game's end does above.
+  const prevOutCountRef = useRef(outCount)
+  useEffect(() => {
+    if (state.phase === 'playing' && outCount > prevOutCountRef.current) {
+      playGameOver()
+      notification()
+    }
+    prevOutCountRef.current = outCount
+  }, [state.phase, outCount, playGameOver, notification])
+
   // Gates GameOverDialog's own visibility behind the death-fade ceremony (see SnakeBoardCanvas.tsx's
   // own per-snake deathProgress animation) rather than showing it the instant phase flips -
   // mirrors Trap's identical showResultDialog effect. Reads state.snakes once per
@@ -380,11 +459,21 @@ export default function PlayScreen() {
   // (not just the first) is what makes a simultaneous double-death in 2P/Vs CPU wait for whichever
   // fade takes longer, rather than revealing the dialog over a still-fading loser.
   const [showGameOverDialog, setShowGameOverDialog] = useState(false)
+  // Who has pressed Play Again on a party's cards, which start the next game once every person has. Reset
+  // with the dialog, so the next one never opens already "ready".
+  const [retryReady, setRetryReady] = useState<Partial<Record<SnakeId, boolean>>>({})
+  // (The ref is the same, for two people pressing theirs in one batch.)
+  const retryReadyRef = useRef(retryReady)
+  const handleRequestRetry = useCallback(
+    (seat: SnakeId) => {
+      const ready = { ...retryReadyRef.current, [seat]: true }
+      retryReadyRef.current = ready
+      setRetryReady(ready)
+      if (humanPlayers.every((each) => ready[each])) handleRetry()
+    },
+    [humanPlayers, handleRetry]
+  )
 
-  // At a computer (the shell's useAtComputer) the chips stay up in the page's top corners for the
-  // whole match, so there's always a way out or into Settings; either dialog pauses play (see `paused`
-  // above). On a phone or tablet they only show before and after a round.
-  const atComputer = useAtComputer()
   // When the back and settings chips (the shell's MatchChips) show: play is off.
   const controlsVisible = atComputer || phase === 'onboarding' || (phase === 'gameOver' && showGameOverDialog)
 
@@ -416,28 +505,38 @@ export default function PlayScreen() {
     return () => {
       clearTimeout(timer)
       setShowGameOverDialog(false)
+      retryReadyRef.current = {}
+      setRetryReady({})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- state.snakes intentionally read once per roundOver entry, not tracked as a dep; see comment above.
   }, [state.phase])
 
   const bg = dark ? '#000000' : '#FFFFFF'
   const fgMuted = dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.5)'
-  // Each seat's snake color, tinting its GameOverDialog card's zone and Retry.
-  const seatColor = (seat: SnakeId): string => state.snakes[seat - 1]?.color ?? fgMuted
+  // Each seat's snake's color, as its game was started with: its countdown, its badge, its OUT banner and
+  // its GameOverDialog card's zone and Retry.
+  const color1 = snakeOf(1)?.color ?? fgMuted
+  const color2 = snakeOf(2)?.color ?? fgMuted
+  const seatColors = usePartySeats([snakeOf(3)?.color, snakeOf(4)?.color], [color1, color2])
 
   // One 2 Player seat's own card on GameOverDialog: its own result, its score against the other
   // seat's, and its own bucket's best (see seatStats above).
-  const gameOverSeatResult = (seat: SnakeId): GameOverSeatResult => {
-    const score = state.snakes.find((s) => s.id === seat)?.score ?? 0
+  const gameOverSeatResult = (seat: 1 | 2): GameOverSeatResult => {
+    const score = snakeOf(seat)?.score ?? 0
     return {
       outcome: resultFor(winner, seat),
       score,
       opponentScore: state.snakes.find((s) => s.id !== seat)?.score ?? 0,
       highScore: Math.max(seatStats(seat).byMode.twoPlayer.bestScore, score),
       isNewHighScore: newHighScoreSeats[seat] ?? false,
-      color: seatColor(seat)
+      color: seatColors[seat]
     }
   }
+
+  // A party's cards: each person's place and score.
+  const partyResults = party && outcome?.places ? (Object.fromEntries(humanPlayers.map((seat): [SnakeId, PartySeatResult] => [seat, { place: outcome.places![seat]!, shared: outcome.type === 'draw', score: scores[seat]!, color: seatColors[seat]! }])) as PlayerMap<PartySeatResult>) : undefined
+  // The one card's, in Solo and Vs CPU.
+  const bestScore = mode === 'party' ? 0 : seatStats(1).byMode[mode].bestScore
 
   // state.grid is already the round's own frozen design resolution - createInitialSnakeState only
   // ever runs again on retry (see useSnakeState.ts), so every snake body/food coordinate laid down
@@ -449,8 +548,8 @@ export default function PlayScreen() {
   // drawn cells stayed pinned to state.grid's own frozen pixel footprint - on a resize after a round
   // already started, the board would silently stop filling (or overflow) its own canvas instead of
   // visibly growing/shrinking with the window. designWidth/designHeight below are that frozen
-  // footprint made explicit; boardScale - the same live-size-over-design-size transform Trap's
-  // GameRound uses, and safe for the identical reason: TouchInputLayer's own zones are
+  // footprint made explicit; boardStyle - the same live-size-over-design-size transform every game's
+  // round uses, and safe for the identical reason: TouchInputLayer's own zones are
   // percentage-of-parent/pan-translation based, not absolute-pixel - scales the board+touch subtree
   // below as one rigid unit to fit the live window, so it now visibly tracks a resize without state
   // (or state.grid's own cols/rows) ever needing to change. Compared against availableWidth/
@@ -464,42 +563,45 @@ export default function PlayScreen() {
   // gutter or inset was ever applied.
   const designWidth = state.grid.cols * cellPx
   const designHeight = state.grid.rows * cellPx
-  const boardScale = Math.min(availableWidth / designWidth, availableHeight / designHeight)
 
-  const color1 = state.snakes[0]?.color ?? fgMuted
-  const color2 = state.snakes[1]?.color ?? fgMuted
-  const { orientationMode } = seatSplit
+  const playing = phase === 'playing'
   // The chips and the dialogs, rendered only when something in them changes: the screen renders on
   // every step, and a hidden dialog's hooks would run each time (the other games' MatchOverlays is
   // memoized for the same reason).
   const overlays = useMemo(() => {
     // The Quit Match? and Paused dialogs' shared message. Solo gets its own score-only message (no
-    // opponent to show a "-" pairing against); vsCpu/twoPlayer show both scores in each snake's own
+    // opponent to show a "-" pairing against); every other mode shows all the scores in each snake's own
     // color, same colored-segment convention the other apps use.
     const progressMessage =
       mode === 'solo' ? (
-        <Text style={{ color: color1 }}>Score: {humanScore}</Text>
+        <Text style={{ color: seatColors[1] }}>Score: {scores[1]}</Text>
       ) : (
-        <>
-          <Text style={{ color: color1 }}>{humanScore}</Text>
-          <Text style={{ color: fgMuted }}> - </Text>
-          <Text style={{ color: color2 }}>{opponentScore ?? 0}</Text>
-        </>
+        seats.map((seat, i) => (
+          <Fragment key={seat}>
+            {i > 0 && <Text style={{ color: fgMuted }}> - </Text>}
+            <Text style={{ color: seatColors[seat] }}>{scores[seat]}</Text>
+          </Fragment>
+        ))
       )
     return (
       <>
+        {/* A party's snakes that are out, while the rest play on. Under everything else here. */}
+        {party && playing && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={seatColors} />}
+
         {/* Kept as its own sibling of the board/gesture tree above, mirroring Trap's/BoxHockey's
         identically-motivated MatchOverlays split - its live window read's re-renders should never
         cascade into the board/touch-input subtree. showBack now matches showSettings' own
         gameOver gating (previously back-only during onboarding) - matches BoxHockey's/AirHockey's/
         Pong's identical always-available back button, so there's a consistent way out of a finished
-        round beyond GameOverDialog's own Home button. */}
-        <MatchChips playing={!controlsVisible} faceToFace={needsSharedNeutralZone(orientationMode, humanPlayers.length)} onBack={requestBack} onSettings={openSettings} />
+        round beyond GameOverDialog's own Home button. Three or four people sit round their screen,
+        whatever its shape, but at a computer. */}
+        <MatchChips playing={!controlsVisible} faceToFace={faceToFace} onBack={requestBack} onSettings={openSettings} />
         <SettingsDialog visible={settingsOpen} onDismiss={closeSettings} />
 
-        {/* 2 Player's unlock toasts, a Toaster per seat turned to face it (see the gameOver effect
-        above); every other toast stays on the app's main Toaster (@tastic/shell's Providers.tsx). */}
-        {mode === 'twoPlayer' && <SeatToasters spots={seatSpots} />}
+        {/* 2 Player's and a party's unlock toasts, a Toaster per person turned to face them (see the
+        gameOver effects above); every other toast stays on the app's main Toaster (@tastic/shell's
+        Providers.tsx). */}
+        {seatSpots && <SeatToasters spots={seatSpots} />}
 
         {/* Fleet-shared @tastic/hud ConfirmDialog, matching BoxHockey's/AirHockey's/Trap's/
         Pong's identical "Quit Match?" prompt - see onBackPress's own comment above for why it's
@@ -510,7 +612,10 @@ export default function PlayScreen() {
         <ConfirmDialog visible={backgroundPaused} title='Paused' message={progressMessage} confirmLabel='Resume' cancelLabel='Quit' icon='pause-circle-outline' destructive={false} onConfirm={resume} onCancel={handleQuit} />
       </>
     )
-  }, [mode, color1, color2, fgMuted, humanScore, opponentScore, controlsVisible, orientationMode, humanPlayers, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
+  }, [mode, party, playing, out, seats, seatColors, scores, fgMuted, controlsVisible, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, faceToFace, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
+  // Two or more people on one screen, each with their own part of it.
+  const shared = humanPlayers.length > 1
+  const safeEdges = { top: insets.top, bottom: insets.bottom, left: insets.left + gutterWidth, right: insets.right + gutterWidth }
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
       {/* The OS status bar is hidden on this screen only (the shell's RootLayout PLAY_OPTIONS), not on
@@ -522,23 +627,29 @@ export default function PlayScreen() {
       merely the right SIZE but mis-centered relative to it. fullScreen swaps in boardAreaFullBleed,
       bleeding the board all the way to the physical screen edge instead. Mirrors Trap's
       identical boardArea/boardAreaFullBleed split. */}
-      <View style={[styles.boardArea, fullScreen ? styles.boardAreaFullBleed : { top: insets.top, bottom: insets.bottom, left: insets.left + gutterWidth, right: insets.right + gutterWidth }]}>
-        <View style={{ width: designWidth, height: designHeight, transform: [{ scale: boardScale }] }}>
-          <SnakeBoard snakes={state.snakes} food={state.food} obstacles={state.obstacles} portals={state.portals} tunnels={state.tunnels} pickups={state.pickups} phase={state.phase} cellPx={cellPx} grid={state.grid} tick={state.tick} tickIntervalMs={tickIntervalMs} wrapEdges={wrapEdges} onboarding={phase === 'onboarding'} />
-          <TouchInputLayer mode={touchMode} enabled={phase === 'playing' && !paused} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} />
-          {enabledPowerups.length > 0 && <SnakePowerupHud held={held} solo={mode === 'solo'} />}
+      <View testID='board-area' style={[styles.boardArea, fullScreen ? styles.boardAreaFullBleed : safeEdges, { paddingHorizontal: chipBand }]} onLayout={handleBoardLayout}>
+        <View style={boardStyle({ size: { width: designWidth, height: designHeight }, room: { width: availableWidth, height: availableHeight }, grid: state.grid, cellPx, fills })}>
+          <SnakeBoard snakes={state.snakes} food={state.food} colors={seatColors} obstacles={state.obstacles} portals={state.portals} tunnels={state.tunnels} pickups={state.pickups} phase={state.phase} cellPx={cellPx} grid={state.grid} tick={state.tick} tickIntervalMs={tickIntervalMs} wrapEdges={wrapEdges} onboarding={phase === 'onboarding'} />
+          <TouchInputLayer humanPlayers={humanPlayers} enabled={playing && !paused} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} out={out} />
+          {!party && enabledPowerups.length > 0 && <SnakePowerupHud held={held} solo={mode === 'solo'} />}
         </View>
+        {/* Outside the scaled View: a badge is the same size however the board is scaled. */}
+        {party && <SnakePartyHud seats={seats} humanPlayers={humanPlayers} faceToFace={faceToFace} scores={scores} held={partyHeld} colors={seatColors} out={out} powerupsOn={enabledPowerups.length > 0} insets={safeAreaInsetsPx} />}
       </View>
-      <KeyboardInputLayer enabled={phase === 'playing' && !paused} humanPlayers={humanPlayers} controlScheme={controlScheme} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} />
+      <KeyboardInputLayer enabled={playing && !paused} humanPlayers={humanPlayers} controlScheme={controlScheme} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} out={out} />
 
-      {/* Unmounted (rather than merely hidden) while settings, the quit confirmation or the Paused
-      dialog is open: OnboardingOverlay's countdown timers are scheduled once on mount with no pause
+      {/* Unmounted (rather than merely hidden) while settings, the quit confirmation, the Paused
+      dialog or How to Play is open: OnboardingOverlay's countdown timers are scheduled once on mount with no pause
       hook of their own, so unmounting is what stops them ticking underneath any of those dialogs,
       and remounting on close is what restarts the count from '3' instead of resuming mid-count with
       stale timers. */}
-      {phase === 'onboarding' && !paused && state.snakes[0] && <OnboardingOverlay onComplete={handleBeginPlaying} humanPlayers={humanPlayers} seatSpots={mode === 'twoPlayer' ? seatSpots : undefined} colors={state.snakes[1] ? { snake1: state.snakes[0].color, snake2: state.snakes[1].color } : { snake1: state.snakes[0].color }} />}
+      {/* Each person's part of the countdown and the result sits over the board's own area, so its edge is the
+      board's. One person's covers the screen, and at a computer everyone's does. */}
+      <View style={[StyleSheet.absoluteFill, shared && !atComputer && !fullScreen && safeEdges]} pointerEvents='box-none'>
+        {phase === 'onboarding' && !paused && state.snakes[0] && <OnboardingOverlay onComplete={handleBeginPlaying} humanPlayers={humanPlayers} seatSpots={seatSpots} colors={seatColors} />}
 
-      {phase === 'gameOver' && showGameOverDialog && <GameOverDialog score={humanScore} highScore={Math.max(seatStats(1).byMode[mode].bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && state.outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} seatSpots={seatSpots} />}
+        {phase === 'gameOver' && showGameOverDialog && <GameOverDialog score={humanScore} highScore={Math.max(bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} partyResults={partyResults} retryReady={retryReady} onRequestRetry={handleRequestRetry} seatSpots={seatSpots} />}
+      </View>
 
       {overlays}
     </View>
@@ -549,7 +660,7 @@ const styles = StyleSheet.create({
   // See the boardArea View's own comment at its call site for what these two are switching between.
   boardArea: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'absolute' },
   boardAreaFullBleed: { bottom: 0, left: 0, right: 0, top: 0 },
-  // alignItems/justifyContent center the design-resolution board+touch View (see boardScale's own
+  // alignItems/justifyContent center the design-resolution board+touch View (see designWidth's own
   // comment) inside root's live bounds. Every other direct child here (KeyboardInputLayer,
   // OnboardingOverlay, GameOverDialog, MatchChips, SettingsDialog) positions itself via
   // StyleSheet.absoluteFill or explicit position:'absolute' styles of its own, so centering root

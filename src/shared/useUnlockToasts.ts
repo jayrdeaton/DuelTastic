@@ -25,8 +25,8 @@ export type SeatOwnerNames<Seat extends number> = Partial<Record<Seat, string | 
 /** Seat -> the @rific/toaster stack its unlocks go to, absent for the app's main Toaster. */
 export type SeatStacks<Seat extends number> = Partial<Record<Seat, string>>
 
-/** 2 Player's two stacks, each shown by one of SeatToasters' Toasters, in its seat's half of the screen, facing them. */
-export const SEAT_TOAST_STACKS = { 1: 'seat-1', 2: 'seat-2' } as const
+/** One toast stack per local seat, shown by SeatToasters in that seat's half of the screen. */
+export const SEAT_TOAST_STACKS = { 1: 'seat-1', 2: 'seat-2', 3: 'seat-3', 4: 'seat-4' } as const
 
 /** The line under an unlock toast's title: whose unlock it is, "<Name> unlocked" for a profile and the fleet's plain "Achievement unlocked" for a
  * guest (a guest's progress is the device's). */

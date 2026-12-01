@@ -4,12 +4,13 @@ import { KeyScheme } from '@tastic/input'
 
 import { SnakeMode } from '@/games/snake/hooks/useSnakeState'
 import { CpuDifficulty } from '@/games/snake/utils/snakeAi'
+import type { Places, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
 
-export type { GridCell, GridSize }
+export type { GridCell, GridSize, Places, PlayerMap, RoundOutcome }
 
 // Fresh types for Snake's own engine - deliberately NOT shared with Trap. Trap's
-// types are shaped around exactly-two-players-always (Record<Player, PlayerState>) and a trail
-// that only ever grows, never shrinks; Snake genuinely has 1-or-2 simulated participants and a
+// types are shaped around a rider a seat, two at least, and a trail that only ever grows, never
+// shrinks; Snake has one to four simulated participants and a
 // body that's a fixed-identity chain of cells (grow on eating, otherwise constant length), so it
 // gets its own SnakeEntity/SnakeGameState shape rather than reusing GameState/PlayerState as-is.
 
@@ -50,9 +51,13 @@ export type SnakePowerupType = 'sidewind' | 'coldblood' | 'scales' | 'constrict'
 // mouse a desktop has, same as they contend over keyboard keys.
 export type ControlScheme = KeyScheme | 'mouse'
 
-// 1 = near/bottom spawn, 2 = far/top spawn - meaningful only when two snakes share the board (Vs
-// CPU, 2 Player). A solo round is simply the one entry in a length-1 SnakeGameState.snakes.
-export type SnakeId = 1 | 2
+// A snake's seat. 1 = near/bottom spawn, 2 = far/top spawn - meaningful only when two snakes share the
+// board (Vs CPU, 2 Player). A solo round is simply the one entry in a length-1 SnakeGameState.snakes.
+// 3 and 4 are only in a party's (shared/match/playerZones.ts has where each sits).
+export type SnakeId = Player
+
+// How many snakes a round has: Solo's one, two in Vs CPU and 2 Player, a party's three or four.
+export type SnakeCount = 1 | 2 | 3 | 4
 
 // One active effect per axis - a same-axis activation replaces whatever was already there rather
 // than stacking (see snakeEngine.ts's applySnakePowerupActivation), mirroring Trap's
@@ -150,24 +155,28 @@ export interface SnakeEntity {
   peakLength: number
 }
 
-export type RoundOutcome = { type: 'win'; winnerId: SnakeId } | { type: 'draw' }
-
 // Scoped to exactly the simulation's own two phases. The outer onboarding countdown / game-over
 // dialog wrapper (see GamePhase below) is a `useSnakeState` (hook-layer) concern layered on top of
 // this in a later phase, never a snakeEngine.ts concern.
 export interface SnakeGameState {
   phase: 'playing' | 'roundOver'
   grid: GridSize
-  // Length 1 (Solo) or 2 (Vs CPU / 2 Player) - see snakeEngine.ts's createInitialSnakeState. Every
-  // pairwise rule (head-to-head, etc.) naturally does zero work when there's only one snake.
+  // Length 1 (Solo), 2 (Vs CPU / 2 Player) or 3 to 4 (a party) - see snakeEngine.ts's
+  // createInitialSnakeState. Every rule between snakes (head-to-head, etc.) naturally does zero work
+  // when there's only one.
   snakes: SnakeEntity[]
-  food: GridCell
+  // One piece, or a party's SNAKE_PARTY_FOOD_COUNT. The same array until one is eaten, and each piece
+  // keeps its place in it.
+  food: readonly GridCell[]
   // Matches the persisted Settings preference of the same name exactly - false (the default) means
   // walls kill; true wraps a step off one edge back onto the opposite one.
   wrapEdges: boolean
-  // Only ever populated when snakes.length === 2 - always null for solo, where the caller reads
-  // game-over directly off snakes[0].alive/.score instead.
+  // Always null for solo, where the caller reads game-over directly off snakes[0].alive/.score
+  // instead. A party's carries its places.
   outcome: RoundOutcome | null
+  // A party's snakes that are out and the place each took. The same object until another goes out, and
+  // empty in every other round, which its first death ends.
+  out: Places
   tick: number
   // Static per-round obstacle layout from the selected SnakeArenaVariant (see utils/arenas.ts's
   // buildArenaObstacles) - computed once in createInitialSnakeState and never mutated after.
@@ -211,13 +220,15 @@ export interface Settings {
   // board within the safe area; true uses the full raw window, ignoring both. Left out of the
   // loadout's Randomize: it's how the board fits the screen, not a match rule.
   fullScreen: boolean
+  // Full Screen in a party on a big screen, which goes by this and not the one above (useBigScreenParty).
+  partyFullScreen: boolean
   // The CPU's difficulty in Vs CPU. Solo is seat 2's Nobody (the pack's opponent), not a difficulty.
   cpuDifficulty: CpuDifficulty
   // Each seat's controls on desktop web (the mouse or a key cluster; see the loadout's seat
-  // control). The two seats always hold different values in a round (the pack's playerSettings
-  // distinctControls, and @tastic/input's assignSeatScheme in the picker), since seat 1 and seat 2
-  // share one desktop's keyboard and mouse.
-  controlScheme: Record<SnakeId, ControlScheme>
+  // control). A round's seats always hold different values (the pack's playerSettings
+  // distinctControls, and @tastic/input's assignSeatScheme in the picker), since they share one
+  // desktop's keyboard and mouse.
+  controlScheme: PlayerMap<ControlScheme>
   // Per-round tick speed, mirroring Trap's SpeedTier (see constants/snake.ts's
   // SNAKE_SPEED_TIER_INTERVAL_MS).
   speedTier: SnakeSpeedTier

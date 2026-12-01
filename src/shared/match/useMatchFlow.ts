@@ -3,13 +3,13 @@ import { useVibration } from '@rific/feedback-press'
 import { useToast } from '@rific/toaster'
 import { useBackgroundPause } from '@tastic/core'
 import { useQuitConfirmation } from '@tastic/hud'
-import { liveplayActions, safeBack, useAtComputer, useBackBlock } from '@tastic/shell'
+import { liveplayActions, safeBack, useAtComputer, useBackBlock, useGuideCovering } from '@tastic/shell'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import type { Action, Dispatch } from 'redux'
 
 import { ROUND_OVER_DIALOG_HOLD_MS } from '@/shared/match/constants'
-import type { GamePhase, Player, RoundOutcome } from '@/shared/match/types'
+import type { GamePhase, Places, Player, RoundOutcome } from '@/shared/match/types'
 import { useGameSound } from '@/shared/useGameSound'
 
 // A match's flow around whichever game is being played: everything a round screen does besides
@@ -33,7 +33,9 @@ export interface MatchControls {
   resume: () => void
   // Quit Match?'s and Paused's Quit: leaves the match, past the back block.
   quit: () => void
-  // Settings, Quit Match? or the Paused dialog is up: the game's steps (and clock) stop.
+  // The first match's How to Play cards are over the board, or about to be (the shell's useGuideCovering).
+  guideCovering: boolean
+  // Settings, Quit Match?, the Paused dialog or How to Play is up: the game's steps (and clock) stop.
   paused: boolean
   // Told the round's phase by useMatchFlow, which is the first to know it.
   trackPhase: (phase: GamePhase) => void
@@ -62,37 +64,46 @@ export function useMatchControls(roundHistory: RoundOutcome[]): MatchControls {
   // @tastic/shell's useBackBlock holds the route, and its quit() is Quit Match?'s and Paused's Quit,
   // which gets past the block (this file had its own copy until the shell took it, 2026-11-12).
   const quit = useBackBlock(shouldConfirmBack, requestBack)
+  // The How to Play cards over the first match: it waits, countdown and all, until they're closed.
+  const guideCovering = useGuideCovering()
   // Leaving the app mid-match latches a pause that only the Paused dialog's Resume clears (see
   // @tastic/core's useBackgroundPause). Skipped once the round is over, or while a dialog already
   // holds the pause.
-  const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'roundOver' && !settingsOpen && !confirmVisible)
+  const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'roundOver' && !settingsOpen && !confirmVisible && !guideCovering)
   // Keeps the screen awake while a match is up, unless Keep Awake is off in Settings (@rific/core's,
   // from Providers.tsx's KeepAwakeBridge). The OS auto-lock only counts touches, so keyboard
   // steering or watching the CPU could otherwise let a release build lock mid-match.
   useKeepAwake('game')
-  return { settingsOpen, setSettingsOpen, openSettings, closeSettings, matchOver, setMatchOver, confirmVisible, requestBack, cancelBack, backgroundPaused, resume, quit, paused: settingsOpen || confirmVisible || backgroundPaused, trackPhase }
+  return { settingsOpen, setSettingsOpen, openSettings, closeSettings, matchOver, setMatchOver, confirmVisible, requestBack, cancelBack, backgroundPaused, resume, quit, guideCovering, paused: settingsOpen || confirmVisible || backgroundPaused || guideCovering, trackPhase }
 }
 
 export interface UseMatchFlowParams {
   controls: MatchControls
   phase: GamePhase
   outcome: RoundOutcome | null
-  humanPlayers: Player[]
+  humanPlayers: readonly Player[]
+  // A party round's seats that are out so far (see MatchOverlays).
+  out?: Places
   rematch: () => void
   onRoundOutcome: (outcome: RoundOutcome) => void
+  onBegin: () => void
   // How long the round's end plays out on the board before its result card shows, read once when
   // the round ends (Trap waits for the slower crashed trail's death sequence).
   resultDelayMs: () => number
 }
 
 // After the game's state hook: what happens when a round ends and how the next one starts.
-export function useMatchFlow({ controls, phase, outcome, humanPlayers, rematch, onRoundOutcome, resultDelayMs }: UseMatchFlowParams) {
+export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rematch, onRoundOutcome, onBegin, resultDelayMs }: UseMatchFlowParams) {
   const { matchOver, setMatchOver, paused, trackPhase } = controls
   const dispatch = useDispatch<Dispatch<Action>>()
 
   useEffect(() => {
     trackPhase(phase)
   }, [phase, trackPhase])
+
+  useEffect(() => {
+    if (phase === 'playing') onBegin()
+  }, [phase, onBegin])
 
   const vibration = useVibration()
   const vibrationRef = useRef(vibration)
@@ -121,10 +132,21 @@ export function useMatchFlow({ controls, phase, outcome, humanPlayers, rematch, 
     prevPhaseRef.current = phase
   }, [phase, outcome, onRoundOutcome])
 
+  // Each seat going out while the rest play on sounds and buzzes as it does, as the round's end does above.
+  const outCount = out ? Object.keys(out).length : 0
+  const prevOutCountRef = useRef(outCount)
+  useEffect(() => {
+    if (phase === 'playing' && outCount > prevOutCountRef.current) {
+      vibrationRef.current.notification()
+      soundRef.current.playCrash()
+    }
+    prevOutCountRef.current = outCount
+  }, [phase, outCount])
+
   // The result card waits for the round's end to play out on the board, then shows. Which humans have
   // pressed Play Again resets with it, so a new round over never opens already "ready".
   const [showResultDialog, setShowResultDialog] = useState(false)
-  const [rematchReady, setRematchReady] = useState<Record<Player, boolean>>({ 1: false, 2: false })
+  const [rematchReady, setRematchReady] = useState<Partial<Record<Player, boolean>>>({})
   const resultDelayRef = useRef(resultDelayMs)
   useEffect(() => {
     resultDelayRef.current = resultDelayMs
@@ -137,7 +159,7 @@ export function useMatchFlow({ controls, phase, outcome, humanPlayers, rematch, 
     return () => {
       clearTimeout(timer)
       setShowResultDialog(false)
-      setRematchReady({ 1: false, 2: false })
+      setRematchReady({})
     }
   }, [phase])
 

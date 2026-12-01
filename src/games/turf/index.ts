@@ -1,5 +1,6 @@
 import type { GameDefinition } from '@tastic/shell'
 
+import { partyOf } from '@/shared/match/guideCards'
 import type { KeyScheme } from '@/shared/match/types'
 
 import { GameIcon } from './GameIcon'
@@ -15,6 +16,9 @@ import { useLoadout } from './useLoadout'
 interface GuideInput {
   control1: KeyScheme
   control2: KeyScheme
+  // Seats 3's and 4's: a party round's card reads them.
+  control3: KeyScheme | undefined
+  control4: KeyScheme | undefined
   crash: TurfCrashRule
 }
 
@@ -26,6 +30,8 @@ export const turf: GameDefinition = {
   blurb: 'Loop out from your ground to claim more. Cut their trail.',
   icon: GameIcon,
   seatTwo: ['cpu', 'person'],
+  maxPlayers: 4,
+  partyCpus: true,
   // The board is one tall, fixed split (see MatchScreen), so on a phone or tablet 2 Player is face to
   // face in any window; at a computer the players sit side by side, here and in the match's cards
   // (useAtComputer).
@@ -42,12 +48,14 @@ export const turf: GameDefinition = {
     selectVersionSeen: (state) => selectGuideVersionSeen(state),
     markSeen: guideActions.markSeen,
     selectInput: (state): GuideInput => {
-      const s = playerSettings.select(state)
-      return { control1: s.controlScheme[1], control2: s.controlScheme[2], crash: s.crash }
+      const { controlScheme, crash } = playerSettings.select(state)
+      return { control1: controlScheme[1], control2: controlScheme[2], control3: controlScheme[3], control4: controlScheme[4], crash }
     },
-    getSteps: (input, { touch }) => {
-      const { control1, control2, crash } = input as GuideInput
-      return getGuideSteps({ touch, keys: { 1: control1, 2: control2 }, crash })
-    }
+    getSteps: (input, context) => {
+      const { control1, control2, control3, control4, crash } = input as GuideInput
+      return getGuideSteps({ touch: context.touch, keys: { 1: control1, 2: control2, 3: control3, 4: control4 }, crash, party: partyOf(context) })
+    },
+    // Over the board, the first time a match starts (useMatchControls, or Snake's PlayScreen, holds it)
+    atStart: true
   }
 }

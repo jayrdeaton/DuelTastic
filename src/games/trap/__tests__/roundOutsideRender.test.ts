@@ -21,7 +21,7 @@ jest.mock('@/games/trap/utils/gameEngine', () => {
   }
 })
 
-const SETTINGS: RoundSettings = { speedTier: 'fast', speedRampEnabled: false, gameMode: 'vsCpu', cpuDifficulty: 'hard', gridSizeTier: 'medium', trailSpeedTier: 'off', controlScheme: { 1: 'wasd', 2: 'arrows' }, enabledPowerups: [], arenaVariant: 'open', extendIntoSafeArea: false, wrapEdges: false }
+const SETTINGS: RoundSettings = { speedTier: 'fast', speedRampEnabled: false, gameMode: 'vsCpu', cpuDifficulty: 'hard', gridSizeTier: 'medium', trailSpeedTier: 'off', controlScheme: { 1: 'wasd', 2: 'arrows' }, enabledPowerups: [], arenaVariant: 'open', extendIntoSafeArea: false, partyFullScreen: true, wrapEdges: false }
 const COLORS = { 1: '#3B82F6', 2: '#EF4444' }
 
 // One animation frame at a time, at the time it's given.

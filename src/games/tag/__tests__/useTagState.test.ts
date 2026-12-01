@@ -1,6 +1,8 @@
 import { act, renderHook } from '@testing-library/react-native'
 
-import { DEFAULT_TAG_OPTIONS } from '../constants'
+import { type Player, TWO_SEATS } from '@/shared/match/types'
+
+import { DEFAULT_TAG_OPTIONS, TAG_HEAT_MS } from '../constants'
 import { useTagState, type UseTagStateParams } from '../useTagState'
 
 // A requestAnimationFrame that advances with Jest's fake timers, as in Turf's hook tests.
@@ -14,7 +16,10 @@ function installFakeRaf() {
   rafGlobal.cancelAnimationFrame = () => {}
 }
 
-const PARAMS: UseTagStateParams = { width: 374, height: 836, cellPx: 22, intervalMs: 50, layout: 'faceToFace', p1OnRight: false, options: DEFAULT_TAG_OPTIONS, startingIt: 2, cpu: null, paused: false }
+const NO_CPUS: readonly Player[] = []
+const SEAT_TWO_CPU: readonly Player[] = [2]
+
+const PARAMS: UseTagStateParams = { seats: TWO_SEATS, width: 374, height: 836, cellPx: 22, intervalMs: 50, layout: 'faceToFace', p1OnRight: false, options: DEFAULT_TAG_OPTIONS, startingIt: 2, cpuSeats: NO_CPUS, cpuDifficulty: 'hard', paused: false }
 
 describe('useTagState', () => {
   beforeEach(() => {
@@ -135,7 +140,7 @@ describe('useTagState', () => {
   })
 
   it('lets the CPU steer seat 2', async () => {
-    const { result } = await renderHook(() => useTagState({ ...PARAMS, cpu: 'hard' }))
+    const { result } = await renderHook(() => useTagState({ ...PARAMS, cpuSeats: SEAT_TWO_CPU }))
     await act(async () => {
       result.current.beginPlaying()
     })
@@ -179,5 +184,129 @@ describe('useTagState', () => {
     expect(result.current.state.it).toBe(1)
     expect(result.current.state.tick).toBe(0)
     expect(result.current.timeLeftMs).toBe(DEFAULT_TAG_OPTIONS.roundSeconds * 1000)
+  })
+})
+
+// A party round of people. With CPUs among them: partyCpu.test.ts.
+describe('useTagState with four riders', () => {
+  const SEATS: readonly Player[] = [1, 2, 3, 4]
+  // On Tag's old cells at 50ms, with a round length no heat goes by.
+  const PARTY: UseTagStateParams = { ...PARAMS, seats: SEATS, width: 1320, height: 880, p1OnRight: true, options: { ...DEFAULT_TAG_OPTIONS, arena: 'open', roundSeconds: 1 } }
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+    installFakeRaf()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  const play = async (ms: number) => {
+    await act(async () => {
+      jest.advanceTimersByTime(ms)
+    })
+  }
+
+  it('takes four turns swiped in one tick, without rendering for any of them', async () => {
+    let renders = 0
+    const { result } = await renderHook(() => {
+      renders += 1
+      return useTagState(PARTY)
+    })
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    const headings = () => SEATS.map((seat) => result.current.state.players[seat]!.direction)
+    expect(headings()).toEqual(['up', 'down', 'left', 'right'])
+    const rendersBefore = renders
+    await act(async () => {
+      result.current.turn(1, 'left')
+      result.current.turn(2, 'right')
+      result.current.turn(3, 'down')
+      result.current.turn(4, 'up')
+    })
+    expect(renders).toBe(rendersBefore)
+    const starts = SEATS.map((seat) => result.current.state.players[seat]!.head)
+    await play(120)
+    expect(headings()).toEqual(['left', 'right', 'down', 'up'])
+    const moved = SEATS.map((seat, i) => [result.current.state.players[seat]!.head.x - starts[i].x, result.current.state.players[seat]!.head.y - starts[i].y].map(Math.sign))
+    expect(moved).toEqual([
+      [-1, 0],
+      [1, 0],
+      [0, 1],
+      [0, -1]
+    ])
+  })
+
+  it('plays Hot Potato in heats on their own clock, whatever the round length, until one rider is left', async () => {
+    // Each rides off into the edge nearest them and stays there, so nobody's tagged.
+    const { result } = await renderHook(() => useTagState(PARTY))
+    await act(async () => {
+      result.current.beginPlaying()
+      for (const seat of SEATS) result.current.turn(seat, seat === 2 || seat === 4 ? 'up' : 'down')
+    })
+    expect(result.current.timeLeftMs).toBe(TAG_HEAT_MS)
+    await play(1000)
+    expect(Math.ceil(result.current.timeLeftMs / 1000)).toBe(30)
+    await play(28000)
+    expect(result.current.state.out).toEqual({})
+    expect(Math.ceil(result.current.timeLeftMs / 1000)).toBe(2)
+    await play(1500)
+    expect(result.current.state.out).toEqual({ 2: 4 })
+    expect(result.current.state.phase).toBe('playing')
+    expect(Math.ceil(result.current.timeLeftMs / 1000)).toBe(30)
+
+    const out = result.current.state.out
+    await play(5000)
+    expect(result.current.state.out).toBe(out)
+    await play(60000)
+    expect(result.current.state.phase).toBe('roundOver')
+    expect(result.current.timeLeftMs).toBe(0)
+    expect(Object.values(result.current.state.outcome!.places!).sort()).toEqual([1, 2, 3, 4])
+    expect(result.current.state.tags).toBe(0)
+
+    // Play Again starts over with nobody out.
+    await act(async () => {
+      result.current.rematch()
+    })
+    expect(result.current.state.out).toEqual({})
+    expect(result.current.state.phase).toBe('onboarding')
+    expect(result.current.timeLeftMs).toBe(TAG_HEAT_MS)
+  })
+
+  // A heat is a whole number of ticks, which can come to a few ms over TAG_HEAT_MS (1143 of 26.25ms here).
+  it('never shows more than a heat on the clock', async () => {
+    const { result } = await renderHook(() => useTagState({ ...PARTY, cellPx: 5, intervalMs: 26.25 }))
+    expect(result.current.timeLeftMs).toBe(TAG_HEAT_MS)
+  })
+
+  it('plays Least Time It on the round’s clock, with everyone’s place', async () => {
+    const { result } = await renderHook(() => useTagState({ ...PARTY, options: { ...PARTY.options, rule: 'leastIt' } }))
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    expect(result.current.timeLeftMs).toBe(1000)
+    await play(1200)
+    expect(result.current.state.phase).toBe('roundOver')
+    // Seat 2 was It throughout; the others never.
+    expect(result.current.state.outcome).toEqual({ type: 'draw', places: { 1: 1, 2: 4, 3: 1, 4: 1 } })
+  })
+
+  it('hands React a new state only when something on screen changes', async () => {
+    let renders = 0
+    const { result } = await renderHook(() => {
+      renders++
+      return useTagState({ ...PARTY, intervalMs: 200 })
+    })
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    const before = renders
+    for (let frame = 0; frame < 62; frame++) await play(16)
+    expect(result.current.state.tick).toBeGreaterThanOrEqual(4)
+    // Four riders' steps and the clock's second over about 60 frames: 5 ticks, 5 or 6 of It's steps.
+    expect(renders - before).toBeGreaterThan(5)
+    expect(renders - before).toBeLessThan(25)
   })
 })

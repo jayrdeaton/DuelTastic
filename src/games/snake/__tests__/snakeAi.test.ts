@@ -2,7 +2,6 @@ import { isOppositeDirection } from '@tastic/grid'
 
 import { Direction, GridCell, SnakeEntity, SnakeGameState, SnakePowerupPickup } from '@/games/snake/types'
 import { applyCpuSnakePowerupActivation, applyCpuSnakeTurn, chooseCpuSnakeDirection, CPU_FLOOD_FILL_CAP, CpuDifficulty, shouldCpuActivateSnakePowerup } from '@/games/snake/utils/snakeAi'
-import { buildSnakeOccupiedSet } from '@/games/snake/utils/snakeEngine'
 
 // Fills in the fields every fixture needs regardless of what it's actually testing, so each call
 // site only has to spell out what's relevant to it - same pattern as snakeEngine.test.ts.
@@ -18,9 +17,10 @@ function makeState(overrides: Partial<SnakeGameState> = {}): SnakeGameState {
     phase: 'playing',
     grid: OPEN_GRID,
     snakes: [],
-    food: FAR_FOOD,
+    food: [FAR_FOOD],
     wrapEdges: false,
     outcome: null,
+    out: {},
     tick: 0,
     obstacles: [],
     portals: [],
@@ -67,7 +67,7 @@ describe('chooseCpuSnakeDirection', () => {
             occupied: new Set([`${testSnake.body[testSnake.body.length - 1].x},${testSnake.body[testSnake.body.length - 1].y}`]),
             difficulty,
             random: fixedRandom(value),
-            food: FAR_FOOD
+            food: [FAR_FOOD]
           })
           expect(isOppositeDirection(result, direction)).toBe(false)
         }
@@ -87,7 +87,7 @@ describe('chooseCpuSnakeDirection - single safe option', () => {
 
   it('always picks the one safe direction on hard, regardless of random', () => {
     for (const value of [0, 0.2, 0.5, 0.8, 0.999]) {
-      const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', random: fixedRandom(value), food: FAR_FOOD })
+      const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', random: fixedRandom(value), food: [FAR_FOOD] })
       expect(result).toBe('right')
     }
   })
@@ -103,7 +103,7 @@ describe('chooseCpuSnakeDirection - Scales', () => {
   // 1-row strip, head at (3,0) facing 'up' (out of bounds): 'left' opens onto 3 free cells, 'right'
   // is an obstacle with 35 free cells behind it, far enough apart that food-seeking can't tie them.
   const grid = { cols: 40, rows: 1 }
-  const food: GridCell = { x: 39, y: 0 }
+  const food: GridCell[] = [{ x: 39, y: 0 }]
   const cpu = (expiresAtTick: number | null) => snake({ id: 2, direction: 'up', body: [{ x: 3, y: 0 }], effects: { speed: null, control: null, shield: expiresAtTick === null ? null : { expiresAtTick } } })
 
   it('rides through toward more room while shielded, but never off the edge', () => {
@@ -126,7 +126,7 @@ describe('chooseCpuSnakeDirection - Scales', () => {
       pendingDirection: 'up',
       effects: { speed: { type: 'coldblood', multiplier: 0, expiresAtTick: 50 }, control: null, shield: null }
     })
-    const next = applyCpuSnakeTurn(makeState({ grid: { cols: 10, rows: 1 }, food: { x: 0, y: 0 }, snakes: [frozen] }), 2, 'hard')
+    const next = applyCpuSnakeTurn(makeState({ grid: { cols: 10, rows: 1 }, food: [{ x: 0, y: 0 }], snakes: [frozen] }), 2, 'hard')
     expect(next.snakes[0].pendingDirection).toBeNull()
     expect(next.snakes[0].queuedDirection).toBeNull()
   })
@@ -154,7 +154,7 @@ describe('chooseCpuSnakeDirection - determinism', () => {
       occupied: new Set(['4,4', '5,4']),
       difficulty: 'normal' as CpuDifficulty,
       random: fixedRandom(0.01), // below CPU_NORMAL_SUBOPTIMAL_CHANCE - exercises the runner-up branch too
-      food: { x: 6, y: 4 }
+      food: [{ x: 6, y: 4 }]
     }
 
     const first = chooseCpuSnakeDirection(params)
@@ -171,7 +171,7 @@ describe('chooseCpuSnakeDirection - determinism', () => {
         { x: 8, y: 3 }
       ]
     })
-    const state = makeState({ snakes: [testSnake], food: { x: 8, y: 10 } })
+    const state = makeState({ snakes: [testSnake], food: [{ x: 8, y: 10 }] })
 
     const first = applyCpuSnakeTurn(state, 2, 'easy', fixedRandom(0.3))
     const second = applyCpuSnakeTurn(state, 2, 'easy', fixedRandom(0.3))
@@ -205,10 +205,10 @@ describe('chooseCpuSnakeDirection - boosted lookahead (ownSteps)', () => {
     })
     const occupied = new Set(['7,5']) // the obstacle two cells ahead
 
-    const oneStep = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', food: foodAtRightLanding, ownSteps: 1 })
+    const oneStep = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', food: [foodAtRightLanding], ownSteps: 1 })
     expect(oneStep).toBe('right') // fine for a single, unboosted step
 
-    const twoStep = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', food: foodAtRightLanding, ownSteps: 2 })
+    const twoStep = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied, difficulty: 'hard', food: [foodAtRightLanding], ownSteps: 2 })
     expect(twoStep).not.toBe('right') // continuing right would die on the boosted second step
   })
 })
@@ -229,7 +229,7 @@ describe('chooseCpuSnakeDirection - food on a large board', () => {
       ]
     })
     const occupied = new Set(testSnake.body.map((cell) => `${cell.x},${cell.y}`))
-    const food: GridCell = { x: 40, y: 5 }
+    const food: GridCell[] = [{ x: 40, y: 5 }]
     expect(countReachableCellsWithin(grid, { x: 6, y: 5 }, 34)).toBeGreaterThan(CPU_FLOOD_FILL_CAP)
 
     const result = chooseCpuSnakeDirection({ snake: testSnake, grid, occupied, difficulty: 'hard', food })
@@ -251,7 +251,7 @@ describe('chooseCpuSnakeDirection - pickup-seeking', () => {
         { x: 10, y: 11 }
       ]
     })
-    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: FAR_FOOD, pickups })
+    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: [FAR_FOOD], pickups })
     expect(result).toBe('up')
   })
 
@@ -267,7 +267,7 @@ describe('chooseCpuSnakeDirection - pickup-seeking', () => {
     // 'easy' still has a 50% chance to ignore scoring altogether - force the scored branch via a
     // random draw above CPU_EASY_RANDOM_CHANCE so this test actually exercises tie-breaking, not
     // the random-safe-move branch.
-    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'easy', random: fixedRandom(0.99), food: FAR_FOOD, pickups })
+    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'easy', random: fixedRandom(0.99), food: [FAR_FOOD], pickups })
     expect(result).not.toBe('up')
   })
 
@@ -281,7 +281,7 @@ describe('chooseCpuSnakeDirection - pickup-seeking', () => {
       ],
       heldPowerup: 'sidewind'
     })
-    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: FAR_FOOD, pickups, heldPowerup: 'sidewind' })
+    const result = chooseCpuSnakeDirection({ snake: testSnake, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: [FAR_FOOD], pickups, heldPowerup: 'sidewind' })
     expect(result).not.toBe('up')
   })
 })
@@ -312,7 +312,7 @@ describe('shouldCpuActivateSnakePowerup', () => {
 
   it('returns false when the CPU holds nothing', () => {
     const state = makeState({ snakes: twoSnakes({ heldPowerup: null }) })
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard', buildSnakeOccupiedSet(state.snakes))).toBe(false)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard')).toBe(false)
   })
 
   it('pops a held scales when cornered, on every difficulty (defensiveCounters is always on)', () => {
@@ -326,21 +326,20 @@ describe('shouldCpuActivateSnakePowerup', () => {
       ]
     })
     for (const difficulty of ['easy', 'normal', 'hard'] as CpuDifficulty[]) {
-      expect(shouldCpuActivateSnakePowerup(state, 2, difficulty, buildSnakeOccupiedSet(state.snakes, state.obstacles))).toBe(true)
+      expect(shouldCpuActivateSnakePowerup(state, 2, difficulty)).toBe(true)
     }
   })
 
   it('does not pop scales when there is plenty of open room', () => {
     const state = makeState({ snakes: twoSnakes({ heldPowerup: 'scales' }) })
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard', buildSnakeOccupiedSet(state.snakes))).toBe(false)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard')).toBe(false)
   })
 
   it('uses sidewind opportunistically on normal/hard when there is plenty of room, never on easy', () => {
     const state = makeState({ snakes: twoSnakes({ heldPowerup: 'sidewind' }) })
-    const occupied = buildSnakeOccupiedSet(state.snakes)
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard', occupied)).toBe(true)
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'normal', occupied)).toBe(true)
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'easy', occupied)).toBe(false)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard')).toBe(true)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'normal')).toBe(true)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'easy')).toBe(false)
   })
 
   it('uses an offensive item when the opponent is nearly boxed in, never on easy', () => {
@@ -369,9 +368,8 @@ describe('shouldCpuActivateSnakePowerup', () => {
         { x: 9, y: 5 }
       ]
     })
-    const occupied = buildSnakeOccupiedSet(state.snakes, state.obstacles)
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard', occupied, fixedRandom(0.99))).toBe(true)
-    expect(shouldCpuActivateSnakePowerup(state, 2, 'easy', occupied, fixedRandom(0.99))).toBe(false)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'hard', fixedRandom(0.99))).toBe(true)
+    expect(shouldCpuActivateSnakePowerup(state, 2, 'easy', fixedRandom(0.99))).toBe(false)
   })
 })
 
@@ -410,14 +408,14 @@ describe('applyCpuSnakeTurn - mesmerize compensation', () => {
 
   it('hard always compensates - the queued direction matches the unmesmerized best choice exactly', () => {
     const state = makeState({ snakes: [mesmerizedCpu] })
-    const unmesmerizedChoice = chooseCpuSnakeDirection({ snake: { ...mesmerizedCpu, effects: { speed: null, control: null, shield: null } }, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: FAR_FOOD })
+    const unmesmerizedChoice = chooseCpuSnakeDirection({ snake: { ...mesmerizedCpu, effects: { speed: null, control: null, shield: null } }, grid: OPEN_GRID, occupied: new Set(), difficulty: 'hard', food: [FAR_FOOD] })
     const next = applyCpuSnakeTurn(state, 2, 'hard', fixedRandom(0.99))
     expect(next.snakes[0].pendingDirection ?? next.snakes[0].direction).toBe(unmesmerizedChoice)
   })
 
   it('easy never compensates - the queued direction is the inverted (not the raw best) choice', () => {
     const state = makeState({ snakes: [mesmerizedCpu] })
-    const unmesmerizedChoice = chooseCpuSnakeDirection({ snake: { ...mesmerizedCpu, effects: { speed: null, control: null, shield: null } }, grid: OPEN_GRID, occupied: new Set(), difficulty: 'easy', random: fixedRandom(0), food: FAR_FOOD })
+    const unmesmerizedChoice = chooseCpuSnakeDirection({ snake: { ...mesmerizedCpu, effects: { speed: null, control: null, shield: null } }, grid: OPEN_GRID, occupied: new Set(), difficulty: 'easy', random: fixedRandom(0), food: [FAR_FOOD] })
     const next = applyCpuSnakeTurn(state, 2, 'easy', fixedRandom(0))
     expect(next.snakes[0].pendingDirection ?? next.snakes[0].direction).not.toBe(unmesmerizedChoice)
   })

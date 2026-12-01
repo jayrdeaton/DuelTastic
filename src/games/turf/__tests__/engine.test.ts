@@ -1,10 +1,11 @@
 import type { Direction, GridCell } from '@tastic/grid'
 
+import type { Player } from '@/shared/match/types'
 import { type Effects, PICKUP_EDGE_MARGIN, PICKUP_FAIR_SLACK, PICKUP_MIN_DISTANCE, PICKUP_SPREAD, speedMultiplier } from '@/shared/powerups'
 
 import { TURF_EFFECT_TICKS, TURF_FLIGHT_TICKS } from '../constants'
 import { applyTurfActivation, applyTurfTurn, countGround, createTurfState, finishTurfOnTime, groundShare, homeCell, startTurf, tickTurf, TURF_HOME_RADIUS } from '../engine'
-import { DEFAULT_TURF_RULES, type TurfPowerup, type TurfRules, type TurfSeat, type TurfState } from '../types'
+import { DEFAULT_TURF_RULES, type TurfPowerup, type TurfRules, type TurfState } from '../types'
 
 const HOME: TurfRules = { arena: 'open', crash: 'home', ownTrailDeadly: true, powerups: [] }
 
@@ -20,14 +21,14 @@ function setup(p1: Start, p2: Start, { cols = 20, rows = 20, radius = 0 } = {}):
 }
 
 // Replaces everyone's ground with exactly these cells.
-function withGround(state: TurfState, ground: Partial<Record<TurfSeat, GridCell[]>>): TurfState {
+function withGround(state: TurfState, ground: Partial<Record<Player, GridCell[]>>): TurfState {
   const owner = new Uint8Array(state.grid.cols * state.grid.rows)
   for (const seat of [1, 2] as const) for (const c of ground[seat] ?? []) owner[c.y * state.grid.cols + c.x] = seat
   return { ...state, owner, ground: countGround(owner) }
 }
 
 // Runs `ticks` ticks, applying `turns[i]` just before tick i (counting from 0).
-function run(state: TurfState, ticks: number, turns: Record<number, Partial<Record<TurfSeat, Direction>>> = {}, rules: TurfRules = DEFAULT_TURF_RULES): TurfState {
+function run(state: TurfState, ticks: number, turns: Record<number, Partial<Record<Player, Direction>>> = {}, rules: TurfRules = DEFAULT_TURF_RULES): TurfState {
   let s = state
   for (let i = 0; i < ticks; i++) {
     for (const seat of [1, 2] as const) {
@@ -407,17 +408,17 @@ describe('groundShare', () => {
 })
 
 // Gives a seat a powerup to use.
-function holding(state: TurfState, seat: TurfSeat, held: TurfPowerup): TurfState {
-  return { ...state, players: { ...state.players, [seat]: { ...state.players[seat], held } } }
+function holding(state: TurfState, seat: Player, held: TurfPowerup): TurfState {
+  return { ...state, players: { ...state.players, [seat]: { ...state.players[seat]!, held } } }
 }
 
-function withEffects(state: TurfState, seat: TurfSeat, effects: Partial<Effects>): TurfState {
-  const p = state.players[seat]
+function withEffects(state: TurfState, seat: Player, effects: Partial<Effects>): TurfState {
+  const p = state.players[seat]!
   return { ...state, players: { ...state.players, [seat]: { ...p, effects: { ...p.effects, ...effects } } } }
 }
 
 // Holds the powerup and uses it straight away.
-const use = (state: TurfState, seat: TurfSeat, type: TurfPowerup) => applyTurfActivation(holding(state, seat, type), seat)
+const use = (state: TurfState, seat: Player, type: TurfPowerup) => applyTurfActivation(holding(state, seat, type), seat)
 
 const withPickup = (state: TurfState, type: TurfPowerup, cell: GridCell): TurfState => ({ ...state, pickups: [{ id: 'test', type, cell }] })
 

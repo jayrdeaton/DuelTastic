@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { SNAKE_SPEED_TIER_INTERVAL_MS } from '@/games/snake/constants/snake'
-import { Direction, GamePhase, GridSize, SnakeGameState, SnakeId, SnakeRoundSettings } from '@/games/snake/types'
-import { CpuDifficulty, playSnakeCpu } from '@/games/snake/utils/snakeAi'
-import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeState, tickSnake } from '@/games/snake/utils/snakeEngine'
+import { Direction, GamePhase, GridSize, SnakeCount, SnakeGameState, SnakeId, SnakeRoundSettings } from '@/games/snake/types'
+import { CpuDifficulty, playSnakeCpus } from '@/games/snake/utils/snakeAi'
+import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeState, endOnceCpusAreAlone, tickSnake } from '@/games/snake/utils/snakeEngine'
+import { cpuSeatsFor } from '@/shared/match/types'
 
 // The three ways to play (see the plan's Context section) - lives here rather than in
 // types/index.ts since it's a screen/hook-layer routing concern, not part of the pure engine's own
@@ -13,17 +14,9 @@ import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeSt
 // into types/index.ts for it.
 export type SnakeMode = 'solo' | 'vsCpu' | 'twoPlayer'
 
-// Solo is the one true no-rival mode (a single simulated snake); Vs CPU and 2 Player both need a
-// second simulated snake on the board - a bot in one case, a second human in the other - so they
-// share the exact same 2-snake createInitialSnakeState/tickSnake shape and differ only in *who*
-// drives snake 2's turns (see the CPU splice below, and the module-level comment on `turn`).
-function snakeCountForMode(mode: SnakeMode): 1 | 2 {
-  return mode === 'solo' ? 1 : 2
-}
-
-// By convention the CPU always occupies snake id 2 (the far seat) - matches Trap's
-// `CPU_PLAYER: Player = 2` and snakeAi.ts's own module comment.
-const CPU_SNAKE_ID: SnakeId = 2
+// The same, or a party: three or four players, the CPU any of them but seat 1. Its own type because
+// Snake's stats (SnakeMode's, one bucket a mode) don't count a party.
+export type SnakeRoundMode = SnakeMode | 'party'
 
 // The most ticks one frame catches up before the rest are dropped.
 const MAX_CATCH_UP_TICKS = 4
@@ -42,9 +35,12 @@ const MAX_CATCH_UP_TICKS = 4
 // cellPx/safeAreaInsetsPx default to 1/all-zero (no margin) - see createInitialSnakeState's own
 // comment for why: this hook's caller (PlayScreen) is what decides whether safeAreaInsetsPx is
 // actually the device's real insets or zeroed out (see that screen's own fullScreen branch).
-export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRoundSettings, cpuDifficulty: CpuDifficulty, colors?: Partial<Record<SnakeId, string>>, cellPx: number = 1, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, paused: boolean = false) {
-  const snakeCount = snakeCountForMode(mode)
-
+// `snakeCount` is how many snakes are on the board: Solo is the one true no-rival mode (a single
+// simulated snake); Vs CPU and 2 Player both need a second - a bot in one case, a second human in the
+// other - and differ only in *who* drives snake 2's turns (see the CPU splice below, and the comment on
+// `turn`). A party hands in its three or four. `cpuSeats` is the snakes the CPU drives, snake 2 in Vs CPU
+// and whichever of a party's were handed to it, all of them at `cpuDifficulty`.
+export function useSnakeState(grid: GridSize, mode: SnakeRoundMode, settings: SnakeRoundSettings, cpuDifficulty: CpuDifficulty, colors?: Partial<Record<SnakeId, string>>, cellPx: number = 1, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, paused: boolean = false, snakeCount: SnakeCount = mode === 'solo' ? 1 : 2, cpuSeats: readonly SnakeId[] = cpuSeatsFor(mode === 'solo' ? 'twoPlayer' : mode)) {
   const fresh = useCallback(() => createInitialSnakeState(grid, snakeCount, settings, colors, Math.random, cellPx, safeAreaInsetsPx), [grid, snakeCount, settings, colors, cellPx, safeAreaInsetsPx])
   const [state, setState] = useState(fresh)
   // The round as played: ticks run in the frame loop against this, and React gets the result once a
@@ -96,8 +92,8 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
   //     CPU splice below drives snake 2's pendingDirection directly, every tick, via
   //     applyCpuSnakeTurn - a screen that mistakenly wired the far zone to call `turn(2, ...)` in
   //     Vs CPU would have human input and the CPU fighting over the same seat's pendingDirection.
-  //   - 2 Player: both zones call `turn` with their own seat's id (1 and 2) - no CPU splice runs in
-  //     this mode, so there's no controller to contend with.
+  //   - 2 Player and a party: every person's zone calls `turn` with their own seat's id. A party's CPU
+  //     seats have no zone, like Vs CPU's.
   // In short: `turn` is a dumb, always-available choke point; *wiring* is what makes a given seat
   // human-controlled, CPU-controlled, or unreachable in a given mode, and that wiring lives in the
   // screen/TouchInputLayer layer, not here. `activate` below shares this exact same shape.
@@ -150,10 +146,9 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
     accumulatorRef.current = 0
     turnsRef.current = []
 
-    // One tick of the round. In Vs CPU the CPU decides its powerup and its turn for THIS tick
-    // immediately before it's played, the same cadence a human's queued tap-then-swipe would land at.
-    // Every other mode (solo, twoPlayer) has no CPU seat.
-    const playTick = (before: SnakeGameState): SnakeGameState => tickSnake(mode === 'vsCpu' ? playSnakeCpu(before, CPU_SNAKE_ID, cpuDifficulty, hasPowerups) : before, Math.random)
+    // One tick of the round. Each CPU decides its powerup and its turn for THIS tick immediately before
+    // it's played, the same cadence a human's queued tap-then-swipe would land at.
+    const playTick = (before: SnakeGameState): SnakeGameState => endOnceCpusAreAlone(tickSnake(playSnakeCpus(before, cpuSeats, cpuDifficulty, hasPowerups), Math.random), cpuSeats)
 
     const loop = (timestamp: number) => {
       if (!active) return
@@ -188,7 +183,7 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
         rafRef.current = null
       }
     }
-  }, [phase, paused, mode, cpuDifficulty, tickIntervalMs, hasPowerups, commit])
+  }, [phase, paused, cpuSeats, cpuDifficulty, tickIntervalMs, hasPowerups, commit])
 
   return { state, turn, activate, beginPlaying, retry, tickIntervalMs }
 }

@@ -4,28 +4,30 @@ import { safeBack } from '@tastic/shell'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { View } from 'react-native'
 
+import { boardStyle } from '@/shared/match/boardFit'
 import { deathAnimationDurationMs, GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
 import { boardStructureColor } from '@/shared/match/structureColor'
 import TouchInputLayer from '@/shared/match/TouchInputLayer'
-import { type Direction, humanPlayersFor, type Player } from '@/shared/match/types'
+import type { Direction, PlayerMap } from '@/shared/match/types'
 import { useMatchControls, useMatchFlow } from '@/shared/match/useMatchFlow'
 import { useGameSound } from '@/shared/useGameSound'
 
 import { TURF_RESULT_HOLD_MS, TURF_SPEED_INTERVAL_MS } from './constants'
+import { turfPlaces } from './engine'
 import { DEFAULT_SETTINGS } from './settings'
 import { turfStats } from './stats'
 import TurfBoardHost from './TurfBoardHost'
-import { TurfHud } from './TurfHud'
-import type { TurfOptions, TurfSeat, TurfSettings } from './types'
+import { TurfHud, TurfPartyBadge } from './TurfHud'
+import type { TurfOptions, TurfSettings } from './types'
 import { useTurfState } from './useTurfState'
 
 // A Turf match inside the shared frame (MatchScreen): Turf's own state, board and score badges, in the
 // same match as every game (useMatchControls, useMatchFlow and MatchOverlays: the countdown, the round
 // cards, Play Again, Quit Match?, the Paused dialog and Settings), steered with the same swipes and
 // keys.
-function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, colors, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome }: MatchRoundProps<TurfSettings>) {
+function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin }: MatchRoundProps<TurfSettings>) {
   const [width] = useState(widthAtMount)
   const [height] = useState(heightAtMount)
   const [orientationMode] = useState(orientationModeAtMount)
@@ -37,26 +39,34 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   const cellPx = GRID_CELL_PX[settings.gridSizeTier]
   const intervalMs = scaleMsForCellPx(TURF_SPEED_INTERVAL_MS[settings.speedTier], cellPx)
   const options = useMemo<TurfOptions>(() => ({ arena: settings.arena, crash: settings.crash, ownTrailDeadly: settings.ownTrailDeadly, powerups: settings.powerups, roundSeconds: settings.roundSeconds }), [settings.arena, settings.crash, settings.ownTrailDeadly, settings.powerups, settings.roundSeconds])
-  const { state, turn, activate, beginPlaying, rematch, timeLeftMs } = useTurfState({ width, height, cellPx, intervalMs, safeAreaInsetsPx, layout: orientationMode, p1OnRight, options, cpu: gameMode === 'vsCpu' ? settings.cpuDifficulty : null, paused: controls.paused })
+  const { state, turn, activate, beginPlaying, rematch, timeLeftMs } = useTurfState({ seats, width, height, cellPx, intervalMs, safeAreaInsetsPx, layout: orientationMode, p1OnRight, options, cpuSeats, cpuDifficulty: settings.cpuDifficulty, paused: controls.paused })
 
-  const humanPlayers = useMemo(() => humanPlayersFor(gameMode), [gameMode])
   // Keyed on the values in them, not on state.players (a new object every tick), so the memoized
   // TouchInputLayer only re-renders when one of them changes (see its own comment). tangled too.
-  const direction1 = state.players[1].direction
-  const direction2 = state.players[2].direction
-  const currentDirections = useMemo<Record<Player, Direction>>(() => ({ 1: direction1, 2: direction2 }), [direction1, direction2])
+  const { 1: rider1, 2: rider2, 3: rider3, 4: rider4 } = state.players
+  const direction1 = rider1.direction
+  const direction2 = rider2.direction
+  const direction3 = rider3?.direction
+  const direction4 = rider4?.direction
+  const currentDirections = useMemo<PlayerMap<Direction>>(() => ({ 1: direction1, 2: direction2, ...(direction3 && { 3: direction3 }), ...(direction4 && { 4: direction4 }) }), [direction1, direction2, direction3, direction4])
   // Tangle reverses a person's swipes and keys in the input layer, as Hack does in Trap.
-  const tangled1 = state.players[1].effects.reverse !== null
-  const tangled2 = state.players[2].effects.reverse !== null
-  const tangled = useMemo<Record<Player, boolean>>(() => ({ 1: tangled1, 2: tangled2 }), [tangled1, tangled2])
+  const tangled1 = rider1.effects.reverse !== null
+  const tangled2 = rider2.effects.reverse !== null
+  const tangled3 = rider3 && rider3.effects.reverse !== null
+  const tangled4 = rider4 && rider4.effects.reverse !== null
+  const tangled = useMemo<PlayerMap<boolean>>(() => ({ 1: tangled1, 2: tangled2, ...(tangled3 !== undefined && { 3: tangled3 }), ...(tangled4 !== undefined && { 4: tangled4 }) }), [tangled1, tangled2, tangled3, tangled4])
   // A crash plays out on the board as in Trap (TurfBoard's RiderCrash) and the result card waits
-  // for the slower one; a round that ends on the clock holds on the final board for a beat instead.
+  // for the slower of the ones that ended the round; a round that ends on the clock holds on the final
+  // board for a beat instead.
   const resultDelayMs = () => {
-    const out = ([1, 2] as TurfSeat[]).filter((seat) => !state.players[seat].alive)
-    if (out.length === 0) return TURF_RESULT_HOLD_MS
-    return Math.max(...out.map((seat) => deathAnimationDurationMs(state.players[seat].trail.length + (state.players[seat].leftFrom ? 1 : 0)).totalMs))
+    const last = seats
+      .filter((seat) => !state.out[seat])
+      .map((seat) => state.players[seat]!)
+      .filter(({ alive }) => !alive)
+    if (last.length === 0) return TURF_RESULT_HOLD_MS
+    return Math.max(...last.map(({ trail, leftFrom }) => deathAnimationDurationMs(trail.length + (leftFrom ? 1 : 0)).totalMs))
   }
-  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, rematch, onRoundOutcome, resultDelayMs })
+  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, resultDelayMs })
 
   // A crash that sends a rider home (Crash Sends Home) lands with the crash sound and a buzz, as a
   // crash that ends the round does (useMatchFlow).
@@ -74,19 +84,22 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
 
   // The cells there are to own.
   const totalCells = useMemo(() => state.blocked.length - state.blocked.reduce((sum, value) => sum + value, 0), [state.blocked])
+  const powerupsOn = options.powerups.length > 0
+  // A party's badges read each player's place; a round for two's read the other's share.
+  const places = gameMode === 'party' && turfPlaces(state)
   const { colors: themeColors } = useAutoPaperTheme()
-  const boardScale = Math.min(liveWidth / width, liveHeight / height)
 
   return (
     <>
-      <View style={{ width, height, transform: [{ scale: boardScale }] }}>
-        <TurfBoardHost grid={state.grid} cellPx={cellPx} owner={state.owner} obstacles={state.obstacles} portals={state.portals} players={state.players} colors={colors} orientationMode={orientationMode} p1OnRight={p1OnRight} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={boardStructureColor(themeColors)} pickups={state.pickups} pickupColor={themeColors.tertiary} />
-        <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} />
+      <View style={boardStyle({ size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills })}>
+        <TurfBoardHost grid={state.grid} cellPx={cellPx} owner={state.owner} obstacles={state.obstacles} portals={state.portals} seats={seats} players={state.players} colors={colors} orientationMode={orientationMode} p1OnRight={p1OnRight} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={boardStructureColor(themeColors)} pickups={state.pickups} pickupColor={pickupColor} />
+        <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} out={state.out} />
       </View>
 
-      {state.phase !== 'onboarding' && <TurfHud insets={safeAreaInsetsPx} ground1={state.ground[1]} ground2={state.ground[2]} totalCells={totalCells} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={options.powerups.length > 0} />}
+      {state.phase !== 'onboarding' && places && seats.map((seat) => <TurfPartyBadge key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} insets={safeAreaInsetsPx} ground={state.ground[seat]!} totalCells={totalCells} place={places[seat]!} secondsLeft={Math.ceil(timeLeftMs / 1000)} color={colors[seat]!} held={state.players[seat]!.held} powerupsOn={powerupsOn} />)}
+      {state.phase !== 'onboarding' && !places && <TurfHud insets={safeAreaInsetsPx} ground1={state.ground[1]} ground2={state.ground[2]} totalCells={totalCells} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={powerupsOn} />}
 
-      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
+      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>
   )
 }

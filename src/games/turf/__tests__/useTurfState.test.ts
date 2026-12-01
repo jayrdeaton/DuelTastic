@@ -1,5 +1,7 @@
 import { act, renderHook } from '@testing-library/react-native'
 
+import { type Player, TWO_SEATS } from '@/shared/match/types'
+
 import { DEFAULT_TURF_OPTIONS } from '../constants'
 import type { TurfOptions } from '../types'
 import { useTurfState, type UseTurfStateParams } from '../useTurfState'
@@ -29,9 +31,27 @@ function installFakeRaf() {
   rafGlobal.cancelAnimationFrame = () => {}
 }
 
-const PARAMS: UseTurfStateParams = { width: 400, height: 800, cellPx: 8, intervalMs: 50, layout: 'faceToFace', p1OnRight: false, options: DEFAULT_TURF_OPTIONS, cpu: null, paused: false }
+const NO_CPUS: readonly Player[] = []
+const SEAT_TWO: readonly Player[] = [2]
+const SEATS_TWO_AND_FOUR: readonly Player[] = [2, 4]
+const SEATS_TWO_TO_FOUR: readonly Player[] = [2, 3, 4]
 
-const PARAMS_VS_CPU: UseTurfStateParams = { ...PARAMS, cpu: 'hard' }
+const PARAMS: UseTurfStateParams = { seats: TWO_SEATS, width: 400, height: 800, cellPx: 8, intervalMs: 50, layout: 'faceToFace', p1OnRight: false, options: DEFAULT_TURF_OPTIONS, cpuSeats: NO_CPUS, cpuDifficulty: 'hard', paused: false }
+
+const PARTY: UseTurfStateParams = { ...PARAMS, seats: [1, 2, 3, 4] }
+
+const PARAMS_VS_CPU: UseTurfStateParams = { ...PARAMS, cpuSeats: SEAT_TWO }
+
+// The CPUs' dice, the same every run.
+function seedRandom(seed: number) {
+  let a = seed
+  jest.spyOn(Math, 'random').mockImplementation(() => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  })
+}
 
 describe('useTurfState', () => {
   beforeEach(() => {
@@ -40,6 +60,7 @@ describe('useTurfState', () => {
   })
 
   afterEach(() => {
+    jest.restoreAllMocks()
     jest.useRealTimers()
   })
 
@@ -81,6 +102,39 @@ describe('useTurfState', () => {
     expect(p1.direction).toBe(back)
     if (across === 'left') expect(p1.head.x).toBe(start.head.x - 1)
     else expect(p1.head.y).toBe(start.head.y - 1)
+  })
+
+  it('takes a turn from each of four riders inside one tick, without rendering for any', async () => {
+    let renders = 0
+    const { result } = await renderHook(() => {
+      renders += 1
+      return useTurfState(PARTY)
+    })
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    // The pinwheel: up, down, left and right. Each turns a quarter turn to its right.
+    const turns = { 1: 'right', 2: 'left', 3: 'up', 4: 'down' } as const
+    const rendersBefore = renders
+    await act(async () => {
+      for (const seat of PARTY.seats) result.current.turn(seat, turns[seat])
+    })
+    expect(renders).toBe(rendersBefore)
+    await act(async () => {
+      jest.advanceTimersByTime(100)
+    })
+    for (const seat of PARTY.seats) expect(result.current.state.players[seat]!.direction).toBe(turns[seat])
+  })
+
+  it('keeps a count of claims for every seat in the round', async () => {
+    const { result } = await renderHook(() => useTurfState({ ...PARTY, seats: [1, 2, 3] }))
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    await act(async () => {
+      jest.advanceTimersByTime(200)
+    })
+    expect(result.current.state.events.captured).toEqual({ 1: 0, 2: 0, 3: 0 })
   })
 
   it('steps at its interval once playing', async () => {
@@ -132,7 +186,7 @@ describe('useTurfState', () => {
   })
 
   it('lets the CPU steer seat 2', async () => {
-    const { result } = await renderHook(() => useTurfState({ ...PARAMS, cpu: 'hard', options: { ...DEFAULT_TURF_OPTIONS, crash: 'home' } }))
+    const { result } = await renderHook(() => useTurfState({ ...PARAMS_VS_CPU, options: { ...DEFAULT_TURF_OPTIONS, crash: 'home' } }))
     await act(async () => {
       result.current.beginPlaying()
     })
@@ -142,6 +196,73 @@ describe('useTurfState', () => {
     // Riding straight down from its start, it would have long since claimed nothing; a CPU loops and
     // claims ground.
     expect(result.current.state.ground[2]).toBeGreaterThan(49)
+  })
+
+  it('lets the CPU steer its seats of a party, and leaves the people theirs', async () => {
+    seedRandom(7)
+    const { result } = await renderHook(() => useTurfState({ ...PARTY, width: 800, height: 1000, cpuSeats: SEATS_TWO_AND_FOUR, options: { ...DEFAULT_TURF_OPTIONS, crash: 'home' } }))
+    const start = result.current.state
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    await act(async () => {
+      jest.advanceTimersByTime(1000)
+    })
+    // Everyone's moving, the people straight on as they were.
+    for (const seat of PARTY.seats) expect(result.current.state.players[seat]!.head).not.toEqual(start.players[seat]!.head)
+    for (const seat of [1, 3] as const) expect(result.current.state.players[seat]!.direction).toBe(start.players[seat]!.direction)
+    await act(async () => {
+      jest.advanceTimersByTime(4000)
+    })
+    for (const seat of [2, 4] as const) expect(result.current.state.ground[seat]).toBeGreaterThan(49)
+    // Riding straight on, a person claims nothing.
+    for (const seat of [1, 3] as const) expect(result.current.state.ground[seat]).toBeLessThanOrEqual(49)
+  })
+
+  it('ends a party round when the last person in it goes out, the CPUs left placed by their ground', async () => {
+    seedRandom(7)
+    const { result } = await renderHook(() => useTurfState({ ...PARTY, width: 800, height: 1000, cpuSeats: SEATS_TWO_TO_FOUR }))
+    const { out } = result.current.state
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    // Player 1 never steers: straight up the board and off the top.
+    await act(async () => {
+      jest.advanceTimersByTime(8000)
+    })
+    const { phase, outcome, players, ground, seats, events } = result.current.state
+    expect(phase).toBe('roundOver')
+    expect(outcome?.reason).toBe('cpus')
+    expect(players[1].alive).toBe(false)
+    expect(events.crashed).toEqual([1])
+    expect(outcome?.places).toEqual({ 1: 4, ...Object.fromEntries(SEATS_TWO_TO_FOUR.map((seat) => [seat, 1 + seats.filter((other) => ground[other]! > ground[seat]!).length])) })
+    // It went out as the round ended, so the board's crash plays out before the card shows.
+    expect(result.current.state.out).toBe(out)
+    expect(result.current.timeLeftMs).toBeGreaterThan(0)
+  })
+
+  it('plays on with a person in it, and starts over with everyone in', async () => {
+    seedRandom(7)
+    const { result } = await renderHook(() => useTurfState({ ...PARTY, width: 800, height: 1000, cpuSeats: SEATS_TWO_AND_FOUR }))
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    // Player 3 rides straight off the left edge, player 1 turning in circles at home.
+    const circle = { up: 'right', right: 'down', down: 'left', left: 'up' } as const
+    for (let i = 0; i < 40; i++) {
+      await act(async () => {
+        result.current.turn(1, circle[result.current.state.players[1].direction])
+        jest.advanceTimersByTime(100)
+      })
+    }
+    expect(result.current.state.players[3]!.alive).toBe(false)
+    expect(result.current.state.phase).toBe('playing')
+    expect(result.current.state.out).toEqual({ 3: 4 })
+    await act(async () => {
+      result.current.rematch()
+    })
+    expect(result.current.state.phase).toBe('onboarding')
+    expect(result.current.state.out).toEqual({})
   })
 
   it('turns up a pickup once playing with powerups on, and none with them off', async () => {

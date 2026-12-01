@@ -2,20 +2,31 @@ import { type Direction, type GridCell, type GridSize, isInBounds, isOppositeDir
 
 import { buildArenaObstacles, buildArenaPortals } from '@/shared/match/arenas'
 import { GRID_CELL_PX } from '@/shared/match/constants'
-// Shared with Trap and Turf: each rider starts at the middle of its own half, facing the
-// other. Moves to shared/ when this repo takes the pack layout.
 import { startingStateFor } from '@/shared/match/grid'
+import { nearestRider } from '@/shared/match/nearestRider'
+import { finishRound, outPlace, rankBy } from '@/shared/match/places'
 import { NO_TURNS, takeTurn } from '@/shared/match/turnQueue'
+import { type Places, type Player, type PlayerMap, TWO_SEATS } from '@/shared/match/types'
 import { activateEffect, expireEffects, isFrozen, isShielded, newPickup, NO_EFFECTS, pickupCell, speedMultiplier, takePickup } from '@/shared/powerups'
 
-import { TAG_DAZE_MS, TAG_EFFECT_MS, TAG_FREEZE_MS, TAG_IT_SPEED, TAG_MIN_PILLARS, TAG_PILLAR_MARGIN_PX, TAG_PILLAR_MARGIN_TIGHT_PX, TAG_PILLAR_SIZE_PX, TAG_PILLAR_SPACING_PX, TAG_PILLAR_SPACING_TIGHT_PX, TAG_POWERUP_EFFECTS, TAG_POWERUPS, TAG_REACH_PX, TAG_SPEED_INTERVAL_MS, TAG_TAIL_CELLS, TAG_UNIT_PX } from './constants'
-import type { TagArena, TagEvents, TagLayout, TagMeasures, TagOutcome, TagPillar, TagPlayer, TagPowerup, TagRule, TagSeat, TagState } from './types'
-
-const SEATS: readonly TagSeat[] = [1, 2]
+import { TAG_DAZE_MS, TAG_EFFECT_MS, TAG_FREEZE_MS, TAG_HEAT_MS, TAG_IT_SPEED, TAG_MIN_PILLARS, TAG_PILLAR_MARGIN_PX, TAG_PILLAR_MARGIN_TIGHT_PX, TAG_PILLAR_SIZE_PX, TAG_PILLAR_SPACING_PX, TAG_PILLAR_SPACING_TIGHT_PX, TAG_POWERUP_EFFECTS, TAG_POWERUPS, TAG_REACH_PX, TAG_SPEED_INTERVAL_MS, TAG_TAIL_CELLS, TAG_UNIT_PX } from './constants'
+import type { TagArena, TagEvents, TagLayout, TagMeasures, TagPillar, TagPlayer, TagPowerup, TagRule, TagState } from './types'
 
 const NO_EVENTS = (): TagEvents => ({ tagged: null, dazed: [], collected: [] })
 
-export const otherSeat = (seat: TagSeat): TagSeat => (seat === 1 ? 2 : 1)
+// Nobody's out: one object for every round that starts, so it stays the same until someone is.
+const NOBODY_OUT: Places = {}
+
+// What each of a round's seats has.
+export function bySeat<T>(seats: readonly Player[], of: (seat: Player) => T): PlayerMap<T> {
+  return Object.fromEntries(seats.map((seat) => [seat, of(seat)])) as Record<Player, T>
+}
+
+// The seats still in, in seat order.
+export const ridersIn = (state: Pick<TagState, 'seats' | 'out'>): readonly Player[] => state.seats.filter((seat) => state.out[seat] === undefined)
+
+// Who starts a round as It: the seats take turns, seat 2 first.
+export const startingItFor = (seats: readonly Player[], roundsPlayed: number): Player => seats[(roundsPlayed + 1) % seats.length]
 
 export function cellIndex(cell: GridCell, grid: GridSize): number {
   return cell.y * grid.cols + cell.x
@@ -53,6 +64,7 @@ export function measuresFor(cellPx: number, intervalMs: number): TagMeasures {
     reach: TAG_REACH_PX / cellPx,
     freezeTicks: ticks(TAG_FREEZE_MS),
     dazeTicks: ticks(TAG_DAZE_MS),
+    heatTicks: ticks(TAG_HEAT_MS),
     effectTicks: Object.fromEntries(TAG_POWERUPS.map((p) => [p, ticks(TAG_EFFECT_MS[p])])) as Record<TagPowerup, number>
   }
 }
@@ -60,6 +72,11 @@ export function measuresFor(cellPx: number, intervalMs: number): TagMeasures {
 // How much of It's freeze is left, 1 just tagged to 0 free to move.
 export function freezeLeft(state: TagState): number {
   return Math.min(1, Math.max(0, state.frozenThrough - state.tick - state.sinceTick) / state.measures.freezeTicks)
+}
+
+// How many ticks of the heat are left, or null in a round that isn't played in heats.
+export function heatTicksLeft(state: TagState): number | null {
+  return state.heatEndsAt === null ? null : Math.max(0, state.heatEndsAt - state.tick - state.sinceTick)
 }
 
 // Where pillars `size` cells square go along one side of the board: evenly spaced, centered, and
@@ -106,14 +123,18 @@ export function pillarsFor(grid: GridSize, avoid: readonly GridCell[], cellPx: n
 }
 
 export interface CreateTagStateParams {
+  // Every seat in the round: two, or a party's three or four.
+  seats?: readonly Player[]
   grid: GridSize
   layout: TagLayout
   p1OnRight?: boolean
+  // With three or four riders, Hot Potato is played in heats.
+  rule?: TagRule
   arena?: TagArena
   // Who starts the round as It.
-  it?: TagSeat
+  it?: Player
   // Where each rider starts and which way it's heading, instead of the layout's default.
-  starts?: Partial<Record<TagSeat, { head: GridCell; direction: Direction }>>
+  starts?: Partial<Record<Player, { head: GridCell; direction: Direction }>>
   // The board's cell size in px and the milliseconds per cell, for TagMeasures: by default the shared
   // medium grid size at the normal speed.
   cellPx?: number
@@ -122,9 +143,14 @@ export interface CreateTagStateParams {
   unsafe?: Uint8Array
 }
 
-export function createTagState({ grid, layout, p1OnRight = false, arena = 'pillars', it = 2, starts = {}, cellPx = GRID_CELL_PX.medium, intervalMs = TAG_SPEED_INTERVAL_MS.normal, unsafe = new Uint8Array(grid.cols * grid.rows) }: CreateTagStateParams): TagState {
-  const start = (seat: TagSeat) => starts[seat] ?? startingStateFor(seat, grid, layout, p1OnRight)
-  const pillarBlocks = arena === 'pillars' ? pillarsFor(grid, [start(1).head, start(2).head], cellPx) : []
+export function createTagState({ seats = TWO_SEATS, grid, layout, p1OnRight = false, rule = 'hotPotato', arena = 'pillars', it = 2, starts = {}, cellPx = GRID_CELL_PX.medium, intervalMs = TAG_SPEED_INTERVAL_MS.normal, unsafe = new Uint8Array(grid.cols * grid.rows) }: CreateTagStateParams): TagState {
+  const party = seats.length > 2
+  const startOf = bySeat(seats, (seat) => starts[seat] ?? startingStateFor(seat, grid, layout, p1OnRight, seats.length))
+  const heads = seats.map((seat) => startOf[seat]!.head)
+  // A party's pillars keep clear of where a start would be at the other end too, so they're mirrored end
+  // to end with three riders as well (four start at cells that are each other's mirrors already).
+  const mirrored = party ? heads.map(({ x, y }) => ({ x: grid.cols - 1 - x, y: grid.rows - 1 - y })) : []
+  const pillarBlocks = arena === 'pillars' ? pillarsFor(grid, [...heads, ...mirrored], cellPx) : []
   const obstacles =
     arena === 'pillars'
       ? pillarBlocks.flatMap((p) => {
@@ -132,18 +158,19 @@ export function createTagState({ grid, layout, p1OnRight = false, arena = 'pilla
           for (let y = p.y; y < p.y + p.height; y++) for (let x = p.x; x < p.x + p.width; x++) cells.push({ x, y })
           return cells
         })
-      : buildArenaObstacles(arena, grid, layout, p1OnRight)
+      : buildArenaObstacles(arena, grid, layout, p1OnRight, seats.length)
   const pillars = arena === 'pillars' ? pillarBlocks : obstacles.map((cell) => ({ x: cell.x, y: cell.y, width: 1, height: 1 }))
-  const portals = buildArenaPortals(arena, grid, layout, p1OnRight)
+  const portals = buildArenaPortals(arena, grid, layout, p1OnRight, seats.length)
   const blocked = new Uint8Array(grid.cols * grid.rows)
   for (const cell of obstacles) {
     blocked[cell.y * grid.cols + cell.x] = 1
   }
-  const player = (seat: TagSeat): TagPlayer => {
-    const { head, direction } = start(seat)
+  const players = bySeat(seats, (seat): TagPlayer => {
+    const { head, direction } = startOf[seat]!
     return { head, direction, ...NO_TURNS, recent: [head], stride: 0, held: null, effects: NO_EFFECTS(), dazedThrough: 0, stuck: false }
-  }
-  return { phase: 'onboarding', grid, pillars, portals, blocked, unsafe, players: { 1: player(1), 2: player(2) }, pickups: [], it, frozenThrough: 0, itTicks: { 1: 0, 2: 0 }, tags: 0, outcome: null, tick: 0, sinceTick: 0, events: NO_EVENTS(), measures: measuresFor(cellPx, intervalMs) }
+  })
+  const measures = measuresFor(cellPx, intervalMs)
+  return { phase: 'onboarding', seats, grid, pillars, portals, blocked, unsafe, players, out: NOBODY_OUT, pickups: [], it, taggedBy: null, frozenThrough: 0, heatEndsAt: party && rule === 'hotPotato' ? measures.heatTicks : null, itTicks: bySeat(seats, () => 0), tags: 0, outcome: null, tick: 0, sinceTick: 0, events: NO_EVENTS(), measures }
 }
 
 export function startTag(state: TagState): TagState {
@@ -160,9 +187,9 @@ export function startTag(state: TagState): TagState {
 // step after, so a quick up-then-left gets both; a swipe back the other way from the last turn
 // changes it instead, and a third is dropped. A turn still waiting for its opening is replaced by a
 // new swipe, as it always was, so a player is never stuck behind a turn that can't happen yet.
-export function applyTagTurn(state: TagState, seat: TagSeat, direction: Direction): TagState {
-  if (state.phase !== 'playing') return state
-  const p = state.players[seat]
+export function applyTagTurn(state: TagState, seat: Player, direction: Direction): TagState {
+  if (state.phase !== 'playing' || state.out[seat] !== undefined) return state
+  const p = state.players[seat]!
   const queue = (pendingDirection: Direction | null, queuedDirection: Direction | null): TagState => ({ ...state, players: { ...state.players, [seat]: { ...p, pendingDirection, queuedDirection } } })
   const { pendingDirection: pending, queuedDirection: queued } = p
   if (pending === null) return direction === p.direction ? state : queue(direction, null)
@@ -191,49 +218,58 @@ function step(state: TagState, p: TagPlayer): TagPlayer | null {
 // fall short on rounding.
 const EPSILON = 1e-6
 
-// Plays part of the tick under way (the one after state.tick) for both riders: each one's stride
-// grows by its speed over that part, and it steps whenever its stride makes a whole cell. A rider
+// Plays part of the tick under way (the one after state.tick) for every rider still in: each one's
+// stride grows by its speed over that part, and it steps whenever its stride makes a whole cell. A rider
 // covers a cell a tick, It a little more (TAG_IT_SPEED), twice that under Dash, half under Mud, none
 // under Freeze, a newly tagged It none until its freeze is over, and a dazed rider none until its
 // daze is. A step into the edge or a pillar is a bump: the rider is dazed for its daze ticks and its
 // steps for the rest of the tick are lost, and it isn't dazed again until it has moved. Whenever It
-// (not frozen either way, nor dazed) is touching the other rider (not Safe), at the start or after
-// any step, the other rider is It: frozen for its freeze ticks while the old It gets away. Passing
-// within a cell of a box picks it up, as in every game.
+// (not frozen either way, nor dazed) is touching a runner (not Safe; the nearest of them, and the next
+// seat round of two as near), at the start or after any step, that runner is It: frozen for its freeze
+// ticks while the old It gets away. Passing within a cell of a box picks it up, as in every game.
 function ride(state: TagState, part: number, events: TagEvents): TagState {
   const tick = state.tick + 1
   const { reach, freezeTicks, dazeTicks } = state.measures
-  const players: Record<TagSeat, TagPlayer> = { 1: state.players[1], 2: state.players[2] }
-  let { it, frozenThrough, tags, pickups } = state
+  const riders = ridersIn(state)
+  const players: PlayerMap<TagPlayer> = { ...state.players }
+  let { it, taggedBy, frozenThrough, tags, pickups } = state
   const tagIfTouching = () => {
-    const runner = otherSeat(it)
-    if (tick > frozenThrough && !isFrozen(players[it].effects, tick) && !isDazed(players[it], tick) && !isShielded(players[runner].effects, tick) && touching(players[1].head, players[2].head, reach)) {
-      it = otherSeat(it)
-      frozenThrough = tick + freezeTicks
-      tags++
-      events.tagged = it
-      players[it] = { ...players[it], stride: 0 }
-    }
+    const chaser = players[it]!
+    if (tick <= frozenThrough || isFrozen(chaser.effects, tick) || isDazed(chaser, tick)) return
+    const inReach = riders.filter((seat) => seat !== it && !isShielded(players[seat]!.effects, tick) && touching(chaser.head, players[seat]!.head, reach))
+    const runner = nearestRider(it, inReach, (seat) => players[seat]!.head)
+    if (runner === null) return
+    taggedBy = it
+    it = runner
+    frozenThrough = tick + freezeTicks
+    tags++
+    events.tagged = it
+    players[it] = { ...players[it]!, stride: 0 }
   }
 
-  const steps: Record<TagSeat, number> = { 1: 0, 2: 0 }
-  for (const seat of SEATS) {
-    if ((seat === it && tick <= frozenThrough) || isDazed(players[seat], tick)) continue
+  const steps = bySeat(riders, () => 0)
+  let most = 0
+  for (const seat of riders) {
+    const player = players[seat]!
+    if ((seat === it && tick <= frozenThrough) || isDazed(player, tick)) continue
     // In hundredths of a cell.
-    const stride = players[seat].stride + (seat === it ? Math.round(TAG_IT_SPEED * 100) : 100) * speedMultiplier(players[seat].effects, tick) * part
-    steps[seat] = Math.floor((stride + EPSILON) / 100)
-    players[seat] = { ...players[seat], stride: Math.max(0, stride - steps[seat] * 100) }
+    const stride = player.stride + (seat === it ? Math.round(TAG_IT_SPEED * 100) : 100) * speedMultiplier(player.effects, tick) * part
+    const whole = Math.floor((stride + EPSILON) / 100)
+    steps[seat] = whole
+    most = Math.max(most, whole)
+    players[seat] = { ...player, stride: Math.max(0, stride - whole * 100) }
   }
 
   tagIfTouching()
-  for (let i = 0; i < Math.max(steps[1], steps[2]); i++) {
-    for (const seat of SEATS) {
+  for (let i = 0; i < most; i++) {
+    for (const seat of riders) {
+      const player = players[seat]!
       // A rider tagged or dazed this tick stands still from then on.
-      if (i >= steps[seat] || (seat === it && tick <= frozenThrough) || isDazed(players[seat], tick)) continue
-      const moved = step(state, players[seat])
+      if (i >= steps[seat]! || (seat === it && tick <= frozenThrough) || isDazed(player, tick)) continue
+      const moved = step(state, player)
       if (!moved) {
-        if (!players[seat].stuck) {
-          players[seat] = { ...players[seat], stuck: true, stride: 0, dazedThrough: tick + dazeTicks }
+        if (!player.stuck) {
+          players[seat] = { ...player, stuck: true, stride: 0, dazedThrough: tick + dazeTicks }
           events.dazed.push(seat)
         }
         continue
@@ -241,34 +277,51 @@ function ride(state: TagState, part: number, events: TagEvents): TagState {
       players[seat] = moved
       const took = takePickup(pickups, moved.head)
       if (took) {
-        players[seat] = { ...players[seat], held: took.taken.type }
+        players[seat] = { ...moved, held: took.taken.type }
         pickups = took.rest
         events.collected.push(seat)
       }
     }
     tagIfTouching()
   }
-  return { ...state, players, pickups, it, frozenThrough, tags, sinceTick: state.sinceTick + part }
+  return { ...state, players, pickups, it, taggedBy, frozenThrough, tags, sinceTick: state.sinceTick + part }
 }
 
 // Finishes the tick under way: with powerups on a new box turns up once the last one's taken,
-// effects run out, and whoever's It is charged the tick.
+// effects run out, whoever's It is charged the tick, and the heat ends if this was its last.
 function endTick(state: TagState, powerups: readonly TagPowerup[], random: () => number): TagState {
   const tick = state.tick + 1
-  const players: Record<TagSeat, TagPlayer> = { 1: state.players[1], 2: state.players[2] }
+  const riders = ridersIn(state)
+  const players: PlayerMap<TagPlayer> = { ...state.players }
   let { pickups } = state
   if (powerups.length > 0 && pickups.length === 0) {
     // Its footprint clear of pillars, so it can be reached from every side, and of the cells under a
     // cutout in Full Screen (state.unsafe).
-    const cell = pickupCell({ grid: state.grid, heads: [players[1].head, players[2].head], blocked: (i) => state.blocked[i] === 1 || state.unsafe[i] === 1 }, random)
+    const cell = pickupCell({ grid: state.grid, heads: riders.map((seat) => players[seat]!.head), blocked: (i) => state.blocked[i] === 1 || state.unsafe[i] === 1 }, random)
     if (cell) pickups = [newPickup(tick, cell, powerups, random)]
   }
-  for (const seat of SEATS) players[seat] = { ...players[seat], effects: expireEffects(players[seat].effects, tick) }
-  const itTicks = { ...state.itTicks, [state.it]: state.itTicks[state.it] + 1 }
-  return { ...state, tick, sinceTick: 0, players, pickups, itTicks }
+  for (const seat of riders) players[seat] = { ...players[seat]!, effects: expireEffects(players[seat]!.effects, tick) }
+  const itTicks = { ...state.itTicks, [state.it]: state.itTicks[state.it]! + 1 }
+  const ended: TagState = { ...state, tick, sinceTick: 0, players, pickups, itTicks }
+  return tick === state.heatEndsAt ? endHeat(ended) : ended
 }
 
-// Plays dt ticks (one by default) for both riders. The round screen plays a little each frame, so
+// Ends a heat of a party's Hot Potato: It is out, off the board, with the last place left. The next heat
+// starts at once from where everyone is, its It being whoever tagged the rider who went out, so the chase
+// carries on from where it stopped, or the runner nearest them when nobody still in did (they were It all
+// heat): frozen and unable to tag for as long as any new It. With one rider left, they've won the round.
+function endHeat(state: TagState): TagState {
+  const { it: loser, taggedBy, measures, tick } = state
+  const left = ridersIn(state).filter((seat) => seat !== loser)
+  const out: Places = { ...state.out, [loser]: outPlace(left.length) }
+  const players: PlayerMap<TagPlayer> = { ...state.players, [loser]: { ...state.players[loser]!, ...NO_TURNS, held: null, effects: NO_EFFECTS() } }
+  if (left.length === 1) return { ...state, phase: 'roundOver', players, out, outcome: finishRound([left], out) }
+  const it = taggedBy !== null && left.includes(taggedBy) ? taggedBy : nearestRider(loser, left, (seat) => players[seat]!.head)!
+  players[it] = { ...players[it]!, stride: 0 }
+  return { ...state, players, out, it, taggedBy: null, frozenThrough: tick + measures.freezeTicks, heatEndsAt: tick + measures.heatTicks }
+}
+
+// Plays dt ticks (one by default) for every rider. The round screen plays a little each frame, so
 // each rider steps on its own clock: It, being faster, steps more often rather than now and then
 // two cells at once, which drew as a lurch forward every few cells.
 export function tickTag(state: TagState, powerups: readonly TagPowerup[] = [], random: () => number = Math.random, dt = 1): TagState {
@@ -277,8 +330,8 @@ export function tickTag(state: TagState, powerups: readonly TagPowerup[] = [], r
   let s = state
   let left = dt
   // Each pass either uses up what's left or reaches the end of the tick (sinceTick never stops
-  // within EPSILON of it), so this ends after a pass or two a tick.
-  while (left > 0) {
+  // within EPSILON of it), so this ends after a pass or two a tick. The last heat's end is the round's.
+  while (left > 0 && s.phase === 'playing') {
     const part = Math.min(left, 1 - s.sinceTick)
     s = ride(s, part, events)
     left -= part
@@ -287,25 +340,32 @@ export function tickTag(state: TagState, powerups: readonly TagPowerup[] = [], r
   return { ...s, events }
 }
 
-// Uses the rider's held powerup, for a tap, their powerup key or the CPU: Dash and Safe on the rider,
-// Freeze and Tangle on the other one (a speed effect replaces whatever speed effect its target
-// already had). Safe only works for the rider being chased; It keeps holding it.
-export function applyTagActivation(state: TagState, seat: TagSeat): TagState {
+// Uses the rider's held powerup, for a tap, their powerup key or a CPU: Dash and Safe on the rider,
+// Freeze, Mud and Tangle on It when a runner uses it and on the nearest runner when It does (a speed
+// effect replaces whatever speed effect its target already had). Safe only works for a rider being
+// chased; It keeps holding it.
+export function applyTagActivation(state: TagState, seat: Player): TagState {
   if (state.phase !== 'playing') return state
-  const { held } = state.players[seat]
+  const { held } = state.players[seat]!
   if (!held || (held === 'safe' && state.it === seat)) return state
-  return { ...state, players: activateEffect(state.players, seat, TAG_POWERUP_EFFECTS[held], state.tick + state.measures.effectTicks[held]) }
+  const other = state.it === seat ? nearestRider(seat, ridersIn(state), (rider) => state.players[rider]!.head)! : state.it
+  return { ...state, players: activateEffect(state.players, seat, other, TAG_POWERUP_EFFECTS[held], state.tick + state.measures.effectTicks[held]) }
 }
 
-// Ends a round on the clock. Hot Potato: whoever's It loses. Least Time It: whoever spent less of the
-// round as It wins, the same time is a draw.
+// Ends a party's Hot Potato as its last person goes out, with only CPUs (`cpuSeats`) left, so nobody has to
+// watch them finish: ranked as at a buzzer, It last and the rest sharing the place above. The other rounds
+// put nobody out before they end.
+export function finishTagWithoutPeople(state: TagState, cpuSeats: readonly Player[]): TagState {
+  if (state.phase !== 'playing' || state.heatEndsAt === null || ridersIn(state).some((seat) => !cpuSeats.includes(seat))) return state
+  return { ...finishTagOnTime(state, 'hotPotato'), heatEndsAt: state.tick }
+}
+
+// Ends a round on its one clock (a party's Hot Potato has heats instead, endHeat). Hot Potato: whoever's
+// It loses. Least Time It: whoever spent least of the round as It wins, the same time is a draw.
 export function finishTagOnTime(state: TagState, rule: TagRule): TagState {
   if (state.phase !== 'playing') return state
-  let outcome: TagOutcome
-  if (rule === 'hotPotato') outcome = { type: 'win', winner: otherSeat(state.it) }
-  else {
-    const { 1: a, 2: b } = state.itTicks
-    outcome = a === b ? { type: 'draw' } : { type: 'win', winner: a < b ? 1 : 2 }
-  }
-  return { ...state, phase: 'roundOver', outcome, events: NO_EVENTS() }
+  const riders = ridersIn(state)
+  const ranked = rule === 'hotPotato' ? [riders.filter((seat) => seat !== state.it), [state.it]] : rankBy(riders, (seat) => -state.itTicks[seat]!)
+  const { places, ...result } = finishRound(ranked, state.out)
+  return { ...state, phase: 'roundOver', outcome: state.seats.length > 2 ? { ...result, places } : result, events: NO_EVENTS() }
 }

@@ -1,7 +1,29 @@
 # 2 to 4 players: the plan
 
-A draft for Jay to review (2026-11-25). Nothing here is built yet. The open choices are under Decisions at the end, each with a
-recommendation.
+Written 2026-11-25, built 2026-11-30 on the Decisions' defaults. What's built, and what isn't, is right below; the rest is the plan
+as it was written. How the code works is in CLAUDE.md, "Parties".
+
+## Where it stands (2026-11-30)
+
+- **Built:** phases 1 to 4, 6 and 7. The packages (`@tastic/input`, `profile`, `split-screen`,
+  `hud`, `shell`: section 4), the match frame (section 3), all four games (section 5), powerup targeting (section 6), CPUs in party
+  seats (section 7), party stats and five party achievements (section 8) and the How to Play cards (section 9). `maxPlayers: 4` and
+  `partyCpus` are set on all four games.
+- **The packages are released** (2026-12-01): `@tastic/input` 0.6.0, `split-screen` 0.7.0, `profile` 0.32.0, `hud` 0.42.0 and `shell`
+  0.26.0, and DuelTastic is on them.
+- **Still to do:** phase 5 (an iPad with several people, section 12) and the Decisions (still the defaults, for Jay to change).
+- **CPUs** (section 7 left how to Jay, 2026-11-30): player 1's opponent menu asks how many players, how many CPUs and their level, on phones too.
+  People have the first seats and CPUs the rest, and the screen is shared by the people alone: one has all of it, two a half each,
+  three and four their quarters. All CPUs play at one level, player 1's. A round ends once the last person is out, with first place
+  shared by whoever still rides (Turf goes by ground, Snake by score). Their colors are worked out from the people's rather than
+  picked (Jay, 2026-12-01), and Snake's food and stripes in a party from every snake's. A party on a tablet
+  has a Full Screen of its own, on by default.
+- **Changed from the plan while building:** the shell keeps `Seat` as 1 and 2 and adds `PartySeat`, since PuckTastic's types are
+  built on `Seat`; the opponent menu's Player row stays as it is where there's no room for a party, rather than becoming one row
+  saying 2 Players; the OUT banner sits at its player's edge of the screen, not the middle of their quarter, so it isn't over
+  whoever still rides there; every place is in `RoundOutcome.places` rather than an order of going out, which Turf's and Tag's clocks
+  needed; Snake's corner pillars move out of the way of its party starts; and Tag's Round Length is hidden in Hot Potato, whose
+  party heats have their own.
 
 ## What it is
 

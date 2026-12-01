@@ -1,16 +1,17 @@
-import { SeatDevicesHint, SwipeHint } from '@tastic/hud/guide'
+import { SeatDevicesHint, SeatDiagram, SwipeHint } from '@tastic/hud/guide'
 import { isValidElement, type ReactElement } from 'react'
 
+import { trap } from '@/games/trap'
 import { getGuideSteps } from '@/games/trap/constants/guideSteps'
-import type { KeyScheme, Player } from '@/games/trap/types'
+import type { KeyScheme, Player, PlayerMap } from '@/games/trap/types'
 
-const DEFAULT_KEYS: Record<Player, KeyScheme> = { 1: 'wasd', 2: 'arrows' }
+const DEFAULT_KEYS: PlayerMap<KeyScheme> = { 1: 'wasd', 2: 'arrows' }
 
 // Every KeyScheme, typed as a record so adding a scheme to the union fails typecheck here until it's
 // listed, which keeps the exhaustive body-length check below exhaustive.
 const SCHEME_SET: Record<KeyScheme, true> = { mouse: true, wasd: true, arrows: true, ijkl: true, numpad: true }
 const SCHEMES = Object.keys(SCHEME_SET) as KeyScheme[]
-const EVERY_PAIR: Record<Player, KeyScheme>[] = SCHEMES.flatMap((p1) => SCHEMES.map((p2) => ({ 1: p1, 2: p2 })))
+const EVERY_PAIR: PlayerMap<KeyScheme>[] = SCHEMES.flatMap((p1) => SCHEMES.map((p2) => ({ 1: p1, 2: p2 })))
 
 function textOf(touch: boolean, keys = DEFAULT_KEYS) {
   return getGuideSteps({ touch, keys })
@@ -80,7 +81,7 @@ describe('getGuideSteps', () => {
   })
 
   it("draws the desktop two-player card with hud's shared SeatDevicesHint, each seat's own device", () => {
-    const devices = (keys: Record<Player, KeyScheme>) => (getGuideSteps({ touch: false, keys })[2].art as ReactElement<{ devices: readonly string[] }>).props.devices
+    const devices = (keys: PlayerMap<KeyScheme>) => (getGuideSteps({ touch: false, keys })[2].art as ReactElement<{ devices: readonly string[] }>).props.devices
     const [, , twoPlayer] = getGuideSteps({ touch: false, keys: DEFAULT_KEYS })
 
     expect(isValidElement(twoPlayer.art)).toBe(true)
@@ -94,5 +95,33 @@ describe('getGuideSteps', () => {
     for (const step of getGuideSteps({ touch: false, keys })) {
       expect(step.body.length).toBeLessThanOrEqual(90)
     }
+  })
+})
+
+describe("a party's cards", () => {
+  const KEYS: PlayerMap<KeyScheme> = { 1: 'wasd', 2: 'arrows', 3: 'ijkl', 4: 'numpad' }
+
+  it.each([
+    [3, 'Three'],
+    [4, 'Four']
+  ] as const)('end on how %i people sit, in place of the two-player card', (players, word) => {
+    const party = { seats: players === 3 ? ([1, 2, 3] as const) : ([1, 2, 3, 4] as const), cpuSeats: [] }
+    const touch = getGuideSteps({ touch: true, keys: KEYS, party })
+    expect(touch).toHaveLength(3)
+    expect(touch[1].title).toBe('Last One Riding Wins')
+    expect(touch[2].title).toBe(`${word} Players, One Tablet`)
+    expect((touch[2].art as ReactElement).type).toBe(SeatDiagram)
+    const desktop = getGuideSteps({ touch: false, keys: KEYS, party })
+    expect(desktop[2].title).toBe(`${word} Players, One Computer`)
+    expect(desktop[2].body).toMatch(players === 3 ? /^WASD, the arrow keys and IJKL/ : /^WASD, the arrow keys, IJKL and the numpad/)
+    for (const step of [...touch, ...desktop]) expect(step.body.length).toBeLessThanOrEqual(90)
+  })
+
+  it('come with a party round only', () => {
+    const input = { control1: 'wasd', control2: 'arrows', control3: 'ijkl', control4: 'numpad' }
+    const last = (mode: 'party' | 'twoPlayer' | 'vsCpu', partySeats?: readonly Player[]) => trap.guide.getSteps(input, { touch: true, mode, partySeats }).at(-1)!.title
+    expect(last('party', [1, 2, 3, 4])).toBe('Four Players, One Tablet')
+    expect(last('twoPlayer')).toBe('Two Players, One Phone')
+    expect(last('vsCpu')).toBe('Two Players, One Phone')
   })
 })

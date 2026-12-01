@@ -1,8 +1,8 @@
 import { act, renderHook } from '@testing-library/react-native'
 
 import { SNAKE_SPEED_TIER_INTERVAL_MS } from '@/games/snake/constants/snake'
-import { useSnakeState } from '@/games/snake/hooks/useSnakeState'
-import { SnakeRoundSettings } from '@/games/snake/types'
+import { type SnakeRoundMode, useSnakeState } from '@/games/snake/hooks/useSnakeState'
+import type { SnakeCount, SnakeId, SnakeRoundSettings } from '@/games/snake/types'
 
 // Whether each tick was played while React was rendering the game (see 'the round' below).
 let mockRendering = false
@@ -21,6 +21,9 @@ jest.mock('@/games/snake/utils/snakeEngine', () => {
 const GRID = { cols: 30, rows: 30 }
 const SETTINGS: SnakeRoundSettings = { wrapEdges: true, speedTier: 'normal', arenaVariant: 'open', enabledPowerups: [] }
 const INTERVAL = SNAKE_SPEED_TIER_INTERVAL_MS.normal
+// The CPU's seats, the same arrays from render to render, as the play screen's are.
+const CPUS_2_4 = [2, 4] as const
+const CPUS_2_3_4 = [2, 3, 4] as const
 
 // Regression coverage for F084/F085: the tick loop used to run whenever the round was 'playing',
 // with no way to hold it, so the snakes kept moving behind an open dialog or a backgrounded app.
@@ -112,6 +115,125 @@ describe('useSnakeState turns', () => {
     // A U-turn: only both swipes, one a tick, can leave it heading back the way it came.
     expect(result.current.state.snakes[0].alive).toBe(true)
     expect(result.current.state.snakes[0].direction).toBe(back)
+  })
+
+  it("takes a party's four turns in one tick, without rendering for any of them", async () => {
+    let renders = 0
+    const { result } = await renderHook(() => {
+      renders += 1
+      return useSnakeState(GRID, 'party', SETTINGS, 'normal', undefined, 1, undefined, false, 4)
+    })
+    await act(async () => {
+      result.current.beginPlaying()
+    })
+    expect(result.current.state.snakes.map((s) => [s.id, s.direction])).toEqual([
+      [1, 'up'],
+      [2, 'down'],
+      [3, 'left'],
+      [4, 'right']
+    ])
+    const rendersBefore = renders
+    await act(async () => {
+      result.current.turn(4, 'up')
+      result.current.turn(1, 'right')
+      result.current.turn(3, 'down')
+      result.current.turn(2, 'left')
+    })
+    expect(renders).toBe(rendersBefore)
+    await act(async () => {
+      jest.advanceTimersByTime(INTERVAL * 2)
+    })
+    expect(result.current.state.snakes.map((s) => [s.id, s.direction])).toEqual([
+      [1, 'right'],
+      [2, 'left'],
+      [3, 'down'],
+      [4, 'up']
+    ])
+  })
+})
+
+// A CPU's snake moves by itself, in whichever of a round's seats it is; a person's only by their turns.
+describe("useSnakeState's CPUs", () => {
+  const OPEN: SnakeRoundSettings = { ...SETTINGS, wrapEdges: false }
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+    // The same food every time.
+    jest.spyOn(Math, 'random').mockReturnValue(0.5)
+  })
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.useRealTimers()
+  })
+
+  async function playFor(ticks: number, mode: SnakeRoundMode, cpuSeats?: readonly SnakeId[], settings = OPEN, snakeCount: SnakeCount = mode === 'party' ? 4 : 2) {
+    const headings: Partial<Record<SnakeId, Set<string>>> = {}
+    const rendered = await renderHook(() => {
+      const game = useSnakeState(GRID, mode, settings, 'hard', undefined, 1, undefined, false, snakeCount, cpuSeats)
+      for (const { id, direction } of game.state.snakes) (headings[id] ??= new Set()).add(direction)
+      return game
+    })
+    await act(async () => rendered.result.current.beginPlaying())
+    for (let i = 0; i < ticks; i++) await act(async () => jest.advanceTimersByTime(INTERVAL))
+    return { ...rendered, turned: (Object.keys(headings).map(Number) as SnakeId[]).filter((id) => headings[id]!.size > 1) }
+  }
+
+  it('drive the snakes in their seats and leave the people’s alone', async () => {
+    expect((await playFor(10, 'party', CPUS_2_4)).turned).toEqual([2, 4])
+    expect((await playFor(10, 'party', CPUS_2_3_4)).turned).toEqual([2, 3, 4])
+    expect((await playFor(10, 'party')).turned).toEqual([])
+  })
+
+  it('is snake 2 against the CPU, and none with two people', async () => {
+    expect((await playFor(9, 'vsCpu')).turned).toEqual([2])
+    expect((await playFor(9, 'twoPlayer')).turned).toEqual([])
+  })
+
+  it('end the round when the last person goes out, ranked by score', async () => {
+    // Snake 1 rides straight into the edge.
+    const { result } = await playFor(30, 'party', CPUS_2_3_4)
+    const { state } = result.current
+    expect(state.phase).toBe('roundOver')
+    expect(state.snakes.map((s) => s.alive)).toEqual([false, true, true, true])
+    const { places } = state.outcome!
+    expect(places![1]).toBe(4)
+    const left = ([2, 3, 4] as const).map((id) => ({ place: places![id]!, score: state.snakes[id - 1].score }))
+    for (const a of left) for (const b of left) expect(Math.sign(b.score - a.score)).toBe(Math.sign(a.place - b.place))
+    // It stays over.
+    const { tick } = state
+    await act(async () => jest.advanceTimersByTime(INTERVAL * 4))
+    expect(result.current.state.tick).toBe(tick)
+  })
+
+  it('play on while a person is in', async () => {
+    // Snakes 1 and 3 are people's. Snake 3 turns off its straight way to the edge, so it's out after snake 1.
+    const { result } = await playFor(4, 'party', CPUS_2_4)
+    await act(async () => result.current.turn(3, 'up'))
+    const isAlive = (id: SnakeId) => result.current.state.snakes[id - 1].alive
+    for (let i = 0; i < 20; i++) await act(async () => jest.advanceTimersByTime(INTERVAL))
+    expect([1, 2, 3, 4].map((id) => isAlive(id as SnakeId))).toEqual([false, true, true, true])
+    expect(result.current.state).toMatchObject({ phase: 'playing', outcome: null, out: { 1: 4 } })
+    for (let i = 0; i < 10; i++) await act(async () => jest.advanceTimersByTime(INTERVAL))
+    expect([1, 2, 3, 4].map((id) => isAlive(id as SnakeId))).toEqual([false, true, false, true])
+    expect(result.current.state).toMatchObject({ phase: 'roundOver', outcome: { places: { 1: 4, 3: 3 } } })
+  })
+
+  it('are none of a party of people, which goes on to its last snake', async () => {
+    const { result } = await playFor(4, 'party')
+    await act(async () => result.current.turn(3, 'up'))
+    // The other three ride straight into their edges together.
+    for (let i = 0; i < 30; i++) await act(async () => jest.advanceTimersByTime(INTERVAL))
+    expect(result.current.state).toMatchObject({ phase: 'roundOver', outcome: { type: 'win', winner: 3, places: { 1: 2, 2: 2, 3: 1, 4: 2 } } })
+  })
+
+  it('come back for the next game on retry', async () => {
+    const { result } = await playFor(30, 'party', CPUS_2_3_4)
+    await act(async () => result.current.retry())
+    expect(result.current.state).toMatchObject({ phase: 'playing', tick: 0, outcome: null, out: {} })
+    await act(async () => result.current.beginPlaying())
+    await act(async () => jest.advanceTimersByTime(INTERVAL * 4))
+    expect(result.current.state.snakes.every((s) => s.alive)).toBe(true)
+    expect(result.current.state.tick).toBeGreaterThan(0)
   })
 })
 

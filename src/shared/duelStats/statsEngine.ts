@@ -3,7 +3,7 @@ import type { Profile } from '@tastic/profile'
 
 import { DEFAULT_PROFILE_STATS } from '@/shared/duelStats/statsValidation'
 import type { ProfileStats, StatsState } from '@/shared/duelStats/types'
-import type { CpuDifficulty, GameMode, Player, RoundOutcome } from '@/shared/match/types'
+import type { CpuDifficulty, Player, PlayerMap, RoundOutcome, TwoSeatMode } from '@/shared/match/types'
 
 // Colors need at least this many recorded games before they're eligible for "best performing
 // color" - otherwise a single lucky win reads as a fluke 100% win rate. Aliases the shared
@@ -11,9 +11,10 @@ import type { CpuDifficulty, GameMode, Player, RoundOutcome } from '@/shared/mat
 export const COLOR_STATS_MIN_SAMPLE = DEFAULT_MIN_SAMPLE
 
 export interface RoundContext {
-  gameMode: GameMode
+  // A party round isn't recorded here (see shared/partyStats.tsx).
+  gameMode: TwoSeatMode
   cpuDifficulty: CpuDifficulty
-  colors: Record<Player, string>
+  colors: PlayerMap<string>
   // Seat -> profile id, present only for seats that had a saved profile selected this round -
   // absent/empty is the common case (nobody set up a profile) and touches `profiles` not at all.
   // vsCpu's CPU seat never has an entry (see MatchScreen's profileIds), so the loop below
@@ -57,7 +58,7 @@ function bumpTwoPlayer(prev: StatsState['twoPlayer'], p1Won: boolean, p2Won: boo
 // getProfileStatsView) rather than just played/wins/losses/draws. twoPlayer.p1Wins/p2Wins bump on
 // `seat === 1/2 && result === 'win'` - i.e. always this profile's OWN win, regardless of which seat
 // they sat in that particular round (see types/index.ts's ProfileStats doc comment).
-function bumpProfileForSeat(profiles: Record<string, ProfileStats>, profileId: string, seat: Player, outcome: RoundOutcome, context: RoundContext, now: Date): Record<string, ProfileStats> {
+function bumpProfileForSeat(profiles: Record<string, ProfileStats>, profileId: string, seat: 1 | 2, outcome: RoundOutcome, context: RoundContext, now: Date): Record<string, ProfileStats> {
   const prev = profiles[profileId] ?? DEFAULT_PROFILE_STATS
   const result = seatResult(outcome, seat)
 
@@ -74,14 +75,14 @@ export function applyRoundOutcome(prev: StatsState, outcome: RoundOutcome, conte
   const isFirstGameEver = prev.vsCpu.played + prev.twoPlayer.played === 0
   const firstGameResult = isFirstGameEver ? seatResult(outcome, 1) : prev.firstGameResult
 
-  // Human is always seat 1 in vsCpu mode (see cpuAi.ts's CPU_PLAYER).
+  // Human is always seat 1 in vsCpu mode (see match/types.ts's cpuSeatsFor).
   const vsCpu = context.gameMode === 'vsCpu' ? bumpVsCpu(prev.vsCpu, seatResult(outcome, 1), context.cpuDifficulty) : prev.vsCpu
   const twoPlayer = context.gameMode === 'vsCpu' ? prev.twoPlayer : bumpTwoPlayer(prev.twoPlayer, outcome.type === 'win' && outcome.winner === 1, outcome.type === 'win' && outcome.winner === 2, outcome.type === 'draw')
 
   // Both seats' colors are tracked unconditionally, regardless of gameMode - color choice is the
   // one thing tracked uniformly across vsCpu and twoPlayer (see types/index.ts's StatsState).
   let colors = prev.colors
-  for (const seat of [1, 2] as Player[]) {
+  for (const seat of [1, 2] as const) {
     colors = applyResultToBucket(colors, context.colors[seat].toLowerCase(), seatResult(outcome, seat))
   }
 
@@ -90,7 +91,7 @@ export function applyRoundOutcome(prev: StatsState, outcome: RoundOutcome, conte
   // profileIds construction, not re-checked here).
   let profiles = prev.profiles
   if (context.profileIds) {
-    for (const seat of [1, 2] as Player[]) {
+    for (const seat of [1, 2] as const) {
       const profileId = context.profileIds[seat]
       if (!profileId) continue
       profiles = bumpProfileForSeat(profiles, profileId, seat, outcome, context, now)

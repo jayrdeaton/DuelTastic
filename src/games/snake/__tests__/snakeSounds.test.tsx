@@ -36,7 +36,7 @@ describe("Snake's sounds", () => {
   })
 
   it('opens the turn sound alone for swipes', async () => {
-    await render(<TouchInputLayer {...input} mode='solo' />)
+    await render(<TouchInputLayer {...input} humanPlayers={[1]} />)
     expect(mockOpened).toEqual([{ source: SNAKE_SOUNDS.turn, enabled: true }])
   })
 
@@ -53,7 +53,7 @@ describe("Snake's sounds", () => {
   })
 
   it('opens the tick and the go for the countdown', async () => {
-    await render(<OnboardingOverlay onComplete={jest.fn()} humanPlayers={[1]} colors={{ snake1: '#2196f3' }} />)
+    await render(<OnboardingOverlay onComplete={jest.fn()} humanPlayers={[1]} colors={{ 1: '#2196f3', 2: '#f44336' }} />)
     expect(mockOpened.map((o) => o.source)).toEqual([SNAKE_SOUNDS.countdownTick, SNAKE_SOUNDS.countdownGo])
   })
 

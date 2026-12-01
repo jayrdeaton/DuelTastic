@@ -1,44 +1,29 @@
 import { cellKey, isInBounds, stepCell, wrapCell } from '@tastic/grid'
 
-import { SNAKE_POWERUP_CONSTRICT_FRACTION, SNAKE_POWERUP_EFFECT_DURATION_TICKS } from '@/games/snake/constants/snake'
-import { Direction, GridCell, GridSize, RoundOutcome, SnakeControlEffect, SnakeEntity, SnakeGameState, SnakeId, SnakePortal, SnakeRoundSettings, SnakeShieldEffect, SnakeSpeedEffect, SnakeTunnel } from '@/games/snake/types'
+import { SNAKE_PARTY_FOOD_COUNT, SNAKE_POWERUP_CONSTRICT_FRACTION, SNAKE_POWERUP_EFFECT_DURATION_TICKS } from '@/games/snake/constants/snake'
+import { Direction, GridCell, GridSize, Places, RoundOutcome, SnakeControlEffect, SnakeCount, SnakeEntity, SnakeGameState, SnakeId, SnakePortal, SnakeRoundSettings, SnakeShieldEffect, SnakeSpeedEffect, SnakeTunnel } from '@/games/snake/types'
+import { nearestRider } from '@/shared/match/nearestRider'
+import { finishRound, outPlace, rankBy } from '@/shared/match/places'
 import { NO_TURNS, queueTurn, takeTurn } from '@/shared/match/turnQueue'
 
 import { buildArenaObstacles, buildArenaPortals, buildArenaTunnels } from './arenas'
-import { faceToFaceSpawnPoint, soloSpawnPoint } from './grid'
+import { SNAKE_START_LENGTH, snakeIdsFor, type SnakeSpawn, spawnPointFor, startingBody } from './grid'
 
-// Every snake starts as a straight 3-segment body - long enough to have a real tail distinct from
-// its head (so the tail-vacate rule below has something to demonstrate) without any board being
-// too small to spawn one.
-export const SNAKE_START_LENGTH = 3
+export { SNAKE_START_LENGTH }
 
 // Default per-seat colors, for any caller that doesn't supply its own `colors` (the engine's tests).
 // In the pack every round passes the seats' colors in (see createInitialSnakeState's own `colors`
 // param), from the theme the shell paints in the seat colors, so a snake is its seat's color, the
-// same blue and red as every other DuelTastic game. These two were Snake's own seat colors when it
-// was its own app.
-export const SNAKE_COLORS: Record<SnakeId, string> = { 1: '#2E7D32', 2: '#FBC02D' }
+// same blue and red as every other DuelTastic game. The first two were Snake's own seat colors when
+// it was its own app.
+export const SNAKE_COLORS: Record<SnakeId, string> = { 1: '#2E7D32', 2: '#FBC02D', 3: '#1565C0', 4: '#6A1B9A' }
 
-const REVERSE_DIRECTION: Record<Direction, Direction> = { up: 'down', down: 'up', left: 'right', right: 'left' }
+const NOBODY_OUT: Places = {}
 
-// Lays out a fresh snake's body trailing straight behind its head, opposite its direction of
-// travel - e.g. a snake heading 'up' gets a tail trailing downward, toward its own board edge (see
-// faceToFaceSpawnPoint's own comment for why that matters in the 2-snake case). Oldest-first,
-// matching SnakeEntity.body's convention: index 0 is the tail, the last element is the head.
-function buildInitialBody(head: GridCell, direction: Direction, length: number): GridCell[] {
-  const body: GridCell[] = [head]
-  let cursor = head
-  for (let i = 1; i < length; i++) {
-    cursor = stepCell(cursor, REVERSE_DIRECTION[direction])
-    body.unshift(cursor)
-  }
-  return body
-}
-
-function buildSnake(id: SnakeId, spawn: { head: GridCell; direction: Direction }, color: string): SnakeEntity {
+function buildSnake(id: SnakeId, spawn: SnakeSpawn, color: string): SnakeEntity {
   return {
     id,
-    body: buildInitialBody(spawn.head, spawn.direction, SNAKE_START_LENGTH),
+    body: startingBody(spawn),
     direction: spawn.direction,
     ...NO_TURNS,
     alive: true,
@@ -51,13 +36,13 @@ function buildSnake(id: SnakeId, spawn: { head: GridCell; direction: Direction }
   }
 }
 
-// Every cell any snake currently occupies, plus the round's static arena obstacles - the "what's
+// Every cell any living snake currently occupies, plus the round's static arena obstacles - the "what's
 // blocked" set CPU pathing reads from (see snakeAi.ts). `obstacles` defaults to [] so any existing call site/test
 // that only ever passed `snakes` keeps compiling and behaves exactly as before (an 'open' round has
 // none anyway).
 export function buildSnakeOccupiedSet(snakes: SnakeEntity[], obstacles: GridCell[] = []): Set<string> {
   const occupied = new Set<string>()
-  for (const { body } of snakes) for (const cell of body) occupied.add(cellKey(cell))
+  for (const { alive, body } of snakes) if (alive) for (const cell of body) occupied.add(cellKey(cell))
   for (const cell of obstacles) occupied.add(cellKey(cell))
   return occupied
 }
@@ -90,7 +75,7 @@ export function buildTunnelCellSet(tunnels: SnakeTunnel[]): Set<string> {
 // `taken` is every list of cells it can't be: bodies and obstacles, and cells that are technically empty
 // but still shouldn't host a collectible - portal and tunnel cells (one could never be landed on in a
 // portal, see buildArenaPortals' own redirect-before-any-check behavior), cells under a cutout, and the
-// OTHER live collectible's own cell (food and a pickup are on the board at once). By number rather than
+// OTHER live collectibles' own cells (food and a pickup are on the board at once). By number rather than
 // by a key a cell, and only for a collectible that's due: the board is scanned a column at a time.
 function pickRandomEmptyCell(grid: GridSize, taken: readonly (readonly GridCell[])[], random: () => number): GridCell | null {
   const { cols, rows } = grid
@@ -150,16 +135,14 @@ function buildUnsafeAreaCells(grid: GridSize, cellPx: number, insetsPx: { top: n
 }
 
 // `settings.arenaVariant`/`settings.enabledPowerups` default this round's obstacle layout and
-// powerup pool; `snakeCount` is 1 (Solo) or 2 (Vs CPU / 2 Player) - identical spawn either way for
-// 2, a face-to-face pair on opposite halves of the board. `colors` lets the loadout's per-round color
-// pickers override the SNAKE_COLORS defaults. `random` defaults to Math.random so every existing
+// powerup pool; `snakeCount` is 1 (Solo), 2 (Vs CPU / 2 Player) - identical spawn either way for
+// 2, a face-to-face pair on opposite halves of the board - or a party's 3 or 4 (spawnPointFor).
+// `colors` lets the loadout's per-round color pickers override the SNAKE_COLORS defaults. `random` defaults to Math.random so every existing
 // call site behaves normally, while a test can inject a seeded/fixed generator. `cellPx`/
 // `safeAreaInsetsPx` default to 1/all-zero (no margin) - see buildUnsafeAreaCells above - so every
 // existing call site/test (predating safe-area avoidance) stays byte-identical.
-export function createInitialSnakeState(grid: GridSize, snakeCount: 1 | 2, settings: SnakeRoundSettings, colors?: Partial<Record<SnakeId, string>>, random: () => number = Math.random, cellPx: number = 1, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }): SnakeGameState {
-  const color1 = colors?.[1] ?? SNAKE_COLORS[1]
-  const color2 = colors?.[2] ?? SNAKE_COLORS[2]
-  const snakes: SnakeEntity[] = snakeCount === 1 ? [buildSnake(1, soloSpawnPoint(grid), color1)] : [buildSnake(1, faceToFaceSpawnPoint(1, grid), color1), buildSnake(2, faceToFaceSpawnPoint(2, grid), color2)]
+export function createInitialSnakeState(grid: GridSize, snakeCount: SnakeCount, settings: SnakeRoundSettings, colors?: Partial<Record<SnakeId, string>>, random: () => number = Math.random, cellPx: number = 1, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }): SnakeGameState {
+  const snakes = snakeIdsFor(snakeCount).map((id) => buildSnake(id, spawnPointFor(id, grid, snakeCount), colors?.[id] ?? SNAKE_COLORS[id]))
 
   const obstacles = buildArenaObstacles(settings.arenaVariant, grid, snakeCount)
   const portals = buildArenaPortals(settings.arenaVariant, grid, snakeCount)
@@ -174,9 +157,11 @@ export function createInitialSnakeState(grid: GridSize, snakeCount: 1 | 2, setti
 
   // Falls back to the origin cell only if the board is so small every cell is already blocked -
   // never expected on any real playable grid, but keeps this total rather than throwing.
-  const food = pickRandomEmptyCell(grid, [...snakes.map((s) => s.body), obstacles, ...keptClear({ portals, tunnels, unsafeCells })], random) ?? { x: 0, y: 0 }
+  const food: GridCell[] = []
+  const pieces = snakeCount > 2 ? SNAKE_PARTY_FOOD_COUNT : 1
+  while (food.length < pieces) food.push(pickRandomEmptyCell(grid, [...snakes.map((s) => s.body), obstacles, ...keptClear({ portals, tunnels, unsafeCells }), food], random) ?? { x: 0, y: 0 })
 
-  return { phase: 'playing', grid, snakes, food, wrapEdges: settings.wrapEdges, outcome: null, tick: 0, obstacles, portals, tunnels, enabledPowerups, pickups: [], unsafeCells }
+  return { phase: 'playing', grid, snakes, food, wrapEdges: settings.wrapEdges, outcome: null, out: NOBODY_OUT, tick: 0, obstacles, portals, tunnels, enabledPowerups, pickups: [], unsafeCells }
 }
 
 // Queues a turn for the next tick, two deep (the shared queueTurn, Trap's rule): never a 180° back
@@ -205,8 +190,8 @@ export function stepsForSnake(effects: SnakeEntity['effects']): number {
 }
 
 // Effect expiry - cleared once `tick` has fully consumed the effect's own expiresAtTick. Applied
-// unconditionally, every tick, to every snake (harmless for a snake that died this same tick, since
-// the round is already over) - mirrors Trap's own `expire`.
+// unconditionally, every tick, to every snake (harmless for a snake that died this same tick, which
+// is done with them) - mirrors Trap's own `expire`.
 function expireEffects(effects: SnakeEntity['effects'], tick: number): SnakeEntity['effects'] {
   return {
     speed: effects.speed && tick >= effects.speed.expiresAtTick ? null : effects.speed,
@@ -236,9 +221,25 @@ function trimSnakeBodyAtCell(body: GridCell[], cell: GridCell): GridCell[] {
 // Which body (index into `bodies`) a shielded snake broke through at `cell`, or -1 for an obstacle.
 // Runs after the breaker's own move has committed, so the breaker's new head (its last cell, which
 // is `cell` itself) is skipped; anything else at `cell`, including an older cell of the breaker's
-// own body, is what it broke through.
-function locateBrokenBody(bodies: GridCell[][], cell: GridCell, breaker: number): number {
-  return bodies.findIndex((body, k) => body.some((c, idx) => (k !== breaker || idx < body.length - 1) && c.x === cell.x && c.y === cell.y))
+// own body, is what it broke through. `gone` is the bodies that were no longer there to break through.
+function locateBrokenBody(bodies: GridCell[][], cell: GridCell, breaker: number, gone: readonly boolean[]): number {
+  return bodies.findIndex((body, k) => !gone[k] && body.some((c, idx) => (k !== breaker || idx < body.length - 1) && c.x === cell.x && c.y === cell.y))
+}
+
+function headOf(snake: SnakeEntity): GridCell {
+  return snake.body[snake.body.length - 1]
+}
+
+// The snake a powerup aimed at the opponent hits, used by `snakeId`: in a party the nearest still alive
+// (shared/match/nearestRider.ts). Null with nobody left to hit.
+export function aimedAt(snakes: readonly SnakeEntity[], snakeId: SnakeId): SnakeEntity | null {
+  const living = snakes.filter((s) => s.alive)
+  const target = nearestRider(
+    snakeId,
+    living.map((s) => s.id),
+    (id) => headOf(living.find((s) => s.id === id)!)
+  )
+  return living.find((s) => s.id === target) ?? null
 }
 
 // Activation-side counterpart to applySnakeTurnIntent - the single choke point a held powerup's
@@ -246,7 +247,7 @@ function locateBrokenBody(bodies: GridCell[][], cell: GridCell, breaker: number)
 // applyCpuSnakePowerupActivation). Clears the activating snake's single-slot inventory in every
 // branch. Same-axis effects replace rather than stack (see types/index.ts's SnakePlayerEffects).
 // Sidewind/Scales are self-targeted and work fine solo; Coldblood/Constrict/Mesmerize/Frenzy target
-// the opponent and no-op (still clearing the held slot) if there isn't one - defensive only, since
+// the opponent (aimedAt) and no-op (still clearing the held slot) if there isn't one - defensive only, since
 // createInitialSnakeState's own solo-mode filtering already keeps these four out of solo's spawn
 // pool entirely.
 export function applySnakePowerupActivation(state: SnakeGameState, snakeId: SnakeId): SnakeGameState {
@@ -254,7 +255,7 @@ export function applySnakePowerupActivation(state: SnakeGameState, snakeId: Snak
   const snake = state.snakes.find((s) => s.id === snakeId)
   if (!snake || !snake.alive || !snake.heldPowerup) return state
 
-  const opponent = state.snakes.find((s) => s.id !== snakeId) ?? null
+  const opponent = aimedAt(state.snakes, snakeId)
   const type = snake.heldPowerup
   const tick = state.tick
 
@@ -303,6 +304,26 @@ export function applySnakePowerupActivation(state: SnakeGameState, snakeId: Snak
   return { ...state, snakes: state.snakes.map((s) => (s.id === snakeId ? withCleared(s) : s.id === opponent.id ? { ...s, effects: { ...s.effects, speed } } : s)) }
 }
 
+// How a round ends once no more than one snake is left alive: `died` the snakes that died on the tick
+// that ended it, `out` a party's places already taken. Solo has nobody to beat, so no outcome, and two
+// snakes need only who won. A party's is its places: the last snake alive first, or, when the last of
+// them died together, the highest score, the same score sharing first as a draw between them.
+function outcomeOf(snakes: readonly SnakeEntity[], died: readonly SnakeEntity[], out: Places): RoundOutcome | null {
+  const alive = snakes.find((s) => s.alive)
+  if (snakes.length === 1) return null
+  if (snakes.length === 2) return alive ? { type: 'win', winner: alive.id } : { type: 'draw' }
+  const scoreOf = (id: SnakeId) => died.find((s) => s.id === id)!.score
+  return finishRound(
+    alive
+      ? [[alive.id]]
+      : rankBy(
+          died.map((s) => s.id),
+          scoreOf
+        ),
+    out
+  )
+}
+
 // Advances the round exactly one tick, in 1-2 sub-steps per snake depending on any active speed
 // effect (Sidewind/Frenzy cover 2 cells this call; Coldblood covers 0) - mirrors Trap's
 // tickGame's own sub-step loop. Each snake still resolves exactly one queued direction for the
@@ -319,16 +340,17 @@ export function applySnakePowerupActivation(state: SnakeGameState, snakeId: Snak
 // entirely (see types/index.ts's own SnakeTunnel comment for why no per-snake exclusion layer is
 // needed here, unlike Trap's equivalent). Scales (an active shield: tick <= its
 // expiresAtTick) negates every hit until it runs out, never used up by one, the same rule as
-// Trap's Shield. Walls and out-of-bounds always kill. A head-on where exactly one of the two is shielded is won by the
-// shielded snake, which moves into the cell while the other dies; both or neither shielded stays a
-// mutual crash. A shielded body or obstacle hit survives and moves into the cell (breaking
-// through), and the body it hit, if it belongs to a live snake (the breaker's own included), loses
-// every cell at or behind the hit cell. If anyone dies this sub-step, their crashCell is recorded
-// and their own move never commits, while every survivor's move still does; the loop then stops,
-// since the round is over the instant anyone dies. Otherwise, each stepping snake's move commits
-// (grow-and-keep-tail if it landed on food, slide otherwise), then pickup collection is checked at
+// Trap's Shield. Walls and out-of-bounds always kill. Two or more snakes entering one cell is a head-on
+// for all of them: exactly one of them shielded wins it and moves into the cell while the rest die;
+// none or several shielded is a crash for them all. A shielded body or obstacle hit survives and moves
+// into the cell (breaking through), and the body it hit, if it belongs to a live snake (the breaker's own included), loses
+// every cell at or behind the hit cell. A snake that dies this sub-step has its crashCell recorded
+// and its own move never commits, while every survivor's move still does; the loop then stops
+// if that leaves no more than one alive, since the round is over (in a party the rest ride on, and the
+// dead snake's body is out of their way from the next sub-step). Each surviving snake's move commits
+// (grow-and-keep-tail if it landed on food, slide otherwise), and pickup collection is checked at
 // the exact landed cell, snake-index order, so at most one snake can claim a given pickup in one
-// sub-step. Break-through trims apply after the commits on both paths.
+// sub-step. Break-through trims apply after the commits.
 export function tickSnake(state: SnakeGameState, random: () => number = Math.random): SnakeGameState {
   if (state.phase !== 'playing') return state
 
@@ -352,10 +374,13 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
   // Food eaten this tick, counted as each growing move commits: a break-through trim can shrink a
   // body in the same tick, so the score can't be read off the change in length.
   const foodEaten = snakes.map(() => 0)
+  // Which pieces were eaten: each is replaced once the tick is over.
+  const eaten = state.food.map(() => false)
   let pickups = state.pickups
   let food = state.food
 
-  substep: for (let step = 1; step <= maxSteps; step++) {
+  for (let step = 1; step <= maxSteps; step++) {
+    const gone = dead.slice()
     const stepping = snakes.map((_, i) => !dead[i] && step <= steps[i])
 
     const nextCell: (GridCell | null)[] = bodies.map((body, i) => {
@@ -367,10 +392,11 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
 
     const outOfBounds = nextCell.map((cell, i) => stepping[i] && !isInBounds(cell!, grid))
     const wallDeath = outOfBounds.map((oob, i) => stepping[i] && oob)
-    const growing = nextCell.map((cell, i) => stepping[i] && !wallDeath[i] && cell!.x === food.x && cell!.y === food.y)
+    // Which piece of food each lands on, or -1.
+    const landsOn = nextCell.map((cell, i) => (stepping[i] && !wallDeath[i] ? food.findIndex((piece) => piece.x === cell!.x && piece.y === cell!.y) : -1))
 
     // The tails of snakes stepping, surviving and not growing this sub-step: cells about to be empty.
-    const vacating = bodies.filter((_, i) => stepping[i] && !wallDeath[i] && !growing[i]).map((body) => body[0])
+    const vacating = bodies.filter((_, i) => stepping[i] && !wallDeath[i] && landsOn[i] === -1).map((body) => body[0])
 
     const shieldActive = snakes.map((s) => s.effects.shield !== null && tick <= s.effects.shield.expiresAtTick)
     const headOn = snakes.map(() => false)
@@ -378,17 +404,14 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
 
     const stepDead = wallDeath.slice()
     for (let i = 0; i < count; i++) {
-      if (stepDead[i] || !stepping[i]) continue
-      for (let j = i + 1; j < count; j++) {
-        if (stepDead[j] || !stepping[j]) continue
-        if (nextCell[i]!.x === nextCell[j]!.x && nextCell[i]!.y === nextCell[j]!.y) {
-          headOn[i] = true
-          headOn[j] = true
-          // Exactly one side shielded wins the head-on outright; both or neither shielded is the
-          // usual mutual crash.
-          if (!(shieldActive[i] && !shieldActive[j])) stepDead[i] = true
-          if (!(shieldActive[j] && !shieldActive[i])) stepDead[j] = true
-        }
+      if (!stepping[i] || wallDeath[i] || headOn[i]) continue
+      const met: number[] = []
+      for (let j = i; j < count; j++) if (stepping[j] && !wallDeath[j] && nextCell[j]!.x === nextCell[i]!.x && nextCell[j]!.y === nextCell[i]!.y) met.push(j)
+      if (met.length === 1) continue
+      const shielded = met.filter((k) => shieldActive[k])
+      for (const k of met) {
+        headOn[k] = true
+        if (shielded.length !== 1 || k !== shielded[0]) stepDead[k] = true
       }
     }
 
@@ -396,59 +419,36 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
       if (stepDead[i] || !stepping[i] || headOn[i]) continue
       const cell = nextCell[i]!
       if (tunnelCellSet.size > 0 && tunnelCellSet.has(cellKey(cell))) continue
-      if (isAmong(cell, obstacles) || (bodies.some((body, k) => !dead[k] && isAmong(cell, body)) && !isAmong(cell, vacating))) {
+      if (isAmong(cell, obstacles) || (bodies.some((body, k) => !gone[k] && isAmong(cell, body)) && !isAmong(cell, vacating))) {
         if (shieldActive[i]) brokeThrough[i] = true
         else stepDead[i] = true
       }
     }
 
-    const anyDied = stepDead.some((d, i) => d && !dead[i])
-    if (anyDied) {
-      // A dying snake's move on THIS sub-step never commits (crashCell alone records where it
-      // would have landed - see SnakeEntity.crashCell's own comment: the body array stays exactly
-      // as of its last successful sub-step, the original single-step engine's own convention,
-      // generalized unchanged). A snake that DIDN'T die on this sub-step, though, still commits its
-      // own move here even though the tick as a whole is about to end - dying is per-snake, not a
-      // global "nothing else happened this tick" flag, and the original single-pass engine (and
-      // every test written against it) already relied on a survivor's own successful move landing
-      // on the same tick a rival crashes (e.g. one snake eating food the exact tick the other steps
-      // into its body). Only stepping snakes are touched; a 0-step (frozen) snake was never in the
-      // running to begin with.
-      for (let i = 0; i < count; i++) {
-        if (!stepping[i]) continue
-        if (stepDead[i] && !dead[i]) {
-          dead[i] = true
-          crashCell[i] = nextCell[i]
-          continue
-        }
-        if (dead[i]) continue
-        bodies[i] = growing[i] ? [...bodies[i], nextCell[i]!] : [...bodies[i].slice(1), nextCell[i]!]
-        if (growing[i]) foodEaten[i]++
-        if (enabledPowerups.length > 0 && pickups.length > 0) {
-          const landed = nextCell[i]!
-          const found = pickups.find((pu) => pu.cell.x === landed.x && pu.cell.y === landed.y)
-          if (found) {
-            heldPowerup[i] = found.type
-            pickups = pickups.filter((pu) => pu.id !== found.id)
-          }
-        }
+    // A dying snake's move on THIS sub-step never commits (crashCell alone records where it would have
+    // landed - see SnakeEntity.crashCell's own comment: the body array stays exactly as of its last
+    // successful sub-step), and a snake that DIDN'T die still commits its own, whoever else did: e.g.
+    // one snake eating food the exact tick another steps into its body. Only stepping snakes are
+    // touched; a 0-step (frozen) snake was never in the running to begin with.
+    for (let i = 0; i < count; i++) {
+      if (!stepping[i]) continue
+      const landed = nextCell[i]!
+      if (stepDead[i]) {
+        dead[i] = true
+        crashCell[i] = landed
+        continue
       }
-    } else {
-      for (let i = 0; i < count; i++) {
-        if (!stepping[i]) continue
-        bodies[i] = growing[i] ? [...bodies[i], nextCell[i]!] : [...bodies[i].slice(1), nextCell[i]!]
-        if (growing[i]) foodEaten[i]++
+      if (landsOn[i] === -1) bodies[i] = [...bodies[i].slice(1), landed]
+      else {
+        bodies[i] = [...bodies[i], landed]
+        foodEaten[i]++
+        eaten[landsOn[i]] = true
       }
-
       if (enabledPowerups.length > 0 && pickups.length > 0) {
-        for (let i = 0; i < count; i++) {
-          if (!stepping[i]) continue
-          const landed = nextCell[i]!
-          const found = pickups.find((pu) => pu.cell.x === landed.x && pu.cell.y === landed.y)
-          if (found) {
-            heldPowerup[i] = found.type
-            pickups = pickups.filter((pu) => pu.id !== found.id)
-          }
+        const found = pickups.find((pu) => pu.cell.x === landed.x && pu.cell.y === landed.y)
+        if (found) {
+          heldPowerup[i] = found.type
+          pickups = pickups.filter((pu) => pu.id !== found.id)
         }
       }
     }
@@ -459,11 +459,11 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
     // trimmed.
     for (let i = 0; i < count; i++) {
       if (!brokeThrough[i] || dead[i]) continue
-      const owner = locateBrokenBody(bodies, nextCell[i]!, i)
+      const owner = locateBrokenBody(bodies, nextCell[i]!, i, gone)
       if (owner !== -1 && !dead[owner]) bodies[owner] = trimSnakeBodyAtCell(bodies[owner], nextCell[i]!)
     }
 
-    if (anyDied) break substep
+    if (stepDead.includes(true) && dead.filter((each) => !each).length <= 1) break
   }
 
   const diedThisTick = dead.map((d, i) => d && aliveBefore[i])
@@ -487,36 +487,48 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
     }
   })
 
-  const ateFood = foodEaten.some((n) => n > 0)
-  if (ateFood) {
-    food = pickRandomEmptyCell(grid, [...bodies, obstacles, ...keptClear(state), pickups.slice(0, 1).map((pu) => pu.cell)], random) ?? food
+  // The bodies a collectible can't turn up under. A snake that was already dead is out of the way, and
+  // one that died on this tick is still there, starting to fade.
+  const inTheWay = bodies.filter((_, i) => aliveBefore[i])
+  if (eaten.includes(true)) {
+    const pieces = [...food]
+    eaten.forEach((wasEaten, k) => {
+      if (!wasEaten) return
+      const others = pieces.filter((_, j) => j !== k)
+      pieces[k] = pickRandomEmptyCell(grid, [...inTheWay, obstacles, ...keptClear(state), others, pickups.slice(0, 1).map((pu) => pu.cell)], random) ?? pieces[k]
+    })
+    food = pieces
   }
 
-  // Exactly one pickup on the board at a time, like the one apple - the instant it's collected (or
+  // Exactly one pickup on the board at a time - the instant it's collected (or
   // none has spawned yet this round) a replacement appears immediately, next tick.
   if (enabledPowerups.length > 0 && pickups.length === 0) {
-    const cell = pickRandomEmptyCell(grid, [...bodies, obstacles, ...keptClear(state), [food]], random)
+    const cell = pickRandomEmptyCell(grid, [...inTheWay, obstacles, ...keptClear(state), food], random)
     if (cell) {
       const type = enabledPowerups[Math.floor(random() * enabledPowerups.length)]
       pickups = [...pickups, { id: pickupId(tick, cell), type, cell }]
     }
   }
 
-  let phase: SnakeGameState['phase'] = state.phase
-  let outcome: RoundOutcome | null = state.outcome
+  const died = nextSnakes.filter((_, i) => diedThisTick[i])
+  if (died.length === 0) return { ...state, tick, snakes: nextSnakes, food, pickups }
 
-  if (count === 2) {
-    const [aDied, bDied] = diedThisTick
-    if (aDied && bDied) {
-      phase = 'roundOver'
-      outcome = { type: 'draw' }
-    } else if (aDied || bDied) {
-      phase = 'roundOver'
-      outcome = { type: 'win', winnerId: aDied ? nextSnakes[1].id : nextSnakes[0].id }
-    }
-  } else if (diedThisTick[0]) {
-    phase = 'roundOver'
-  }
+  // In a party a snake that dies is out and the rest play on, until no more than one is left.
+  const left = nextSnakes.filter((s) => s.alive).length
+  const out = count > 2 && left > 0 ? { ...state.out, ...Object.fromEntries(died.map((s) => [s.id, outPlace(left)])) } : state.out
+  if (left > 1) return { ...state, tick, snakes: nextSnakes, food, pickups, out }
+  return { ...state, phase: 'roundOver', outcome: outcomeOf(nextSnakes, died, out), out, tick, snakes: nextSnakes, food, pickups }
+}
 
-  return { ...state, phase, outcome, tick, snakes: nextSnakes, food, pickups }
+// A party's game is over once the last person in it goes out, however many of its CPUs are left: the ones
+// still alive are ranked by score, the same score side by side. The hook calls it after every tick.
+export function endOnceCpusAreAlone(state: SnakeGameState, cpuSeats: readonly SnakeId[]): SnakeGameState {
+  if (state.phase !== 'playing' || state.snakes.length <= 2 || cpuSeats.length === 0) return state
+  const left = state.snakes.filter((s) => s.alive)
+  if (left.some((s) => !cpuSeats.includes(s.id))) return state
+  const ranked = rankBy(
+    left.map((s) => s.id),
+    (id) => left.find((s) => s.id === id)!.score
+  )
+  return { ...state, phase: 'roundOver', outcome: finishRound(ranked, state.out) }
 }

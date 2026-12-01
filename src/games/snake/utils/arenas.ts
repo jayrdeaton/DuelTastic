@@ -1,18 +1,17 @@
 import { isInBounds } from '@tastic/grid'
 
-import { GridCell, GridSize, SnakeArenaVariant, SnakePortal, SnakeTunnel } from '@/games/snake/types'
+import { GridCell, GridSize, SnakeArenaVariant, SnakeCount, SnakePortal, SnakeTunnel } from '@/games/snake/types'
 
-import { faceToFaceSpawnPoint, soloSpawnPoint } from './grid'
+import { snakeIdsFor, spawnPointFor, startingBody } from './grid'
 
 // Ported from Trap's utils/arenas.ts, with its OrientationMode axis-abstraction dropped
 // entirely: Snake's grid model has no side-by-side layout (see grid.ts's own comment on
 // faceToFaceSpawnPoint) - "along" is always grid.rows (the split axis, y) and "cross" is always
 // grid.cols (the shared axis, x), so there's no mode parameter anywhere in this file. Solo mode
-// (one snake, no second head to mirror against) passes soloSpawnPoint as both head1 and head2 below
-// (see spawnHeadsFor), which produces correct, board-centered layouts with no special-casing:
-// isGroupClear's two clearance checks collapse harmlessly to one real check, and buildGauntlet's own
-// axisSum/axisCenter mirror-math reduces exactly to mirroring around that single spawn point when
-// both heads are equal.
+// (one snake, no second head to mirror against) has its one spawn point as both ends of the board
+// (see startsFor), which produces correct, board-centered layouts with no special-casing:
+// buildGauntlet's own axisSum/axisCenter mirror-math reduces exactly to mirroring around that single
+// spawn point.
 //
 // Every tuning constant below is rescaled from Trap's own (tuned at its GRID_CELL_PX.medium =
 // 8px) by roughly SNAKE_CELL_PX.medium/8 ≈ 2.25x fewer cells per axis for the same physical screen -
@@ -30,6 +29,13 @@ export const PILLAR_CORNER_ALONG_OFFSET_FRACTION = 0.2
 export const PILLAR_CORNER_CROSS_OFFSET_FRACTION = 0.3
 export const PILLAR_BLOCK_RADIUS_CELLS = 1
 export const PILLAR_SPAWN_CLEARANCE_CELLS = 2
+// A party's snakes start a quarter of the way in from each corner, just where the corner pips are in a
+// round for two, so its pips are further out across the board and closer in along it: clear of the
+// starts, and at least PARTY_PILLAR_LANE_CLEARANCE_CELLS outside the columns they set off up and down,
+// with a lane left between them and the edge. A phone's bigger cells haven't the room, and go without.
+export const PARTY_PILLAR_CORNER_ALONG_OFFSET_FRACTION = 0.15
+export const PARTY_PILLAR_CORNER_CROSS_OFFSET_FRACTION = 0.35
+export const PARTY_PILLAR_LANE_CLEARANCE_CELLS = PILLAR_BLOCK_RADIUS_CELLS + 1
 
 // ─── Portals ────────────────────────────────────────────────────────────────
 export const PORTAL_CORNER_MARGIN_CELLS = 3
@@ -38,7 +44,7 @@ export const PORTAL_MIN_ROWS = 14
 export const PORTAL_SPAWN_CLEARANCE_CELLS = 2
 export const PORTAL_MIN_PAIR_DISTANCE_CELLS = 4
 
-function buildPortals(grid: GridSize, head1: GridCell, head2: GridCell): SnakePortal[] {
+function buildPortals(grid: GridSize, { clearOf }: Starts): SnakePortal[] {
   if (grid.cols < PORTAL_MIN_COLS || grid.rows < PORTAL_MIN_ROWS) return []
 
   const m = PORTAL_CORNER_MARGIN_CELLS
@@ -54,7 +60,7 @@ function buildPortals(grid: GridSize, head1: GridCell, head2: GridCell): SnakePo
     [topLeft, bottomRight],
     [topRight, bottomLeft]
   ] as const) {
-    if (!isGroupClear([a, b], grid, head1, head2, PORTAL_SPAWN_CLEARANCE_CELLS)) continue
+    if (!isGroupClear([a, b], grid, clearOf, PORTAL_SPAWN_CLEARANCE_CELLS)) continue
     if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < PORTAL_MIN_PAIR_DISTANCE_CELLS) continue
     portals.push({ a, b })
   }
@@ -82,11 +88,11 @@ function chebyshevDistance(a: GridCell, b: GridCell): number {
   return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
 }
 
-// A group survives only if EVERY member clears both bounds and spawn distance from both heads -
+// A group survives only if EVERY member clears both bounds and spawn distance from every start -
 // never partially, which is what guarantees a pillar/wall can never appear favoring one snake over
-// the other. In solo mode head1 === head2 (see spawnHeadsFor), so this collapses to one real check.
-function isGroupClear(group: GridCell[], grid: GridSize, head1: GridCell, head2: GridCell, clearanceCells: number): boolean {
-  return group.every((cell) => isInBounds(cell, grid) && chebyshevDistance(cell, head1) >= clearanceCells && chebyshevDistance(cell, head2) >= clearanceCells)
+// another.
+function isGroupClear(group: GridCell[], grid: GridSize, clearOf: readonly GridCell[], clearanceCells: number): boolean {
+  return group.every((cell) => isInBounds(cell, grid) && clearOf.every((start) => chebyshevDistance(cell, start) >= clearanceCells))
 }
 
 // A pip's own footprint - a square block of cells centered on (alongC, crossC), radius cells in
@@ -103,29 +109,33 @@ function blockCells(alongC: number, crossC: number, radius: number): GridCell[] 
   return cells
 }
 
-function buildPillars(grid: GridSize, head1: GridCell, head2: GridCell): GridCell[] {
+function buildPillars(grid: GridSize, { party, columns, clearOf }: Starts): GridCell[] {
   const alongLength = grid.rows
   const crossLength = grid.cols
   if (alongLength < PILLAR_MIN_ALONG_LENGTH || crossLength < PILLAR_MIN_CROSS_LENGTH) return []
 
   const alongCenter = Math.floor(alongLength / 2)
   const crossCenter = Math.floor(crossLength / 2)
-  const alongOffset = Math.round(alongLength * PILLAR_CORNER_ALONG_OFFSET_FRACTION)
-  const crossOffset = Math.round(crossLength * PILLAR_CORNER_CROSS_OFFSET_FRACTION)
+  const alongOffset = Math.round(alongLength * (party ? PARTY_PILLAR_CORNER_ALONG_OFFSET_FRACTION : PILLAR_CORNER_ALONG_OFFSET_FRACTION))
+  const crossOffset = Math.round(crossLength * (party ? PARTY_PILLAR_CORNER_CROSS_OFFSET_FRACTION : PILLAR_CORNER_CROSS_OFFSET_FRACTION))
+  const nearCross = party ? Math.min(crossCenter - crossOffset, columns[0] - PARTY_PILLAR_LANE_CLEARANCE_CELLS) : crossCenter - crossOffset
+  const farCross = party ? Math.max(crossCenter + crossOffset, columns[1] + PARTY_PILLAR_LANE_CLEARANCE_CELLS) : crossCenter + crossOffset
   const obstacles: GridCell[] = []
 
   // The quincunx's middle pip - dropped alone (no mirror needed: it already sits equidistant from
   // both heads by construction).
   const centerBlock = blockCells(alongCenter, crossCenter, PILLAR_BLOCK_RADIUS_CELLS)
-  if (isGroupClear(centerBlock, grid, head1, head2, PILLAR_SPAWN_CLEARANCE_CELLS)) obstacles.push(...centerBlock)
+  if (isGroupClear(centerBlock, grid, clearOf, PILLAR_SPAWN_CLEARANCE_CELLS)) obstacles.push(...centerBlock)
 
   // The four corner pips, as two along-axis mirror pairs - each pair validated atomically so a
-  // corner pip near one head can never appear without its mirror near the other.
-  const nearCrossPair = [...blockCells(alongCenter - alongOffset, crossCenter - crossOffset, PILLAR_BLOCK_RADIUS_CELLS), ...blockCells(alongCenter + alongOffset, crossCenter - crossOffset, PILLAR_BLOCK_RADIUS_CELLS)]
-  if (isGroupClear(nearCrossPair, grid, head1, head2, PILLAR_SPAWN_CLEARANCE_CELLS)) obstacles.push(...nearCrossPair)
-
-  const farCrossPair = [...blockCells(alongCenter - alongOffset, crossCenter + crossOffset, PILLAR_BLOCK_RADIUS_CELLS), ...blockCells(alongCenter + alongOffset, crossCenter + crossOffset, PILLAR_BLOCK_RADIUS_CELLS)]
-  if (isGroupClear(farCrossPair, grid, head1, head2, PILLAR_SPAWN_CLEARANCE_CELLS)) obstacles.push(...farCrossPair)
+  // corner pip near one head can never appear without its mirror near the other's. A party has a head
+  // near each of the four, so there it's all of them or none.
+  const nearCrossPair = [...blockCells(alongCenter - alongOffset, nearCross, PILLAR_BLOCK_RADIUS_CELLS), ...blockCells(alongCenter + alongOffset, nearCross, PILLAR_BLOCK_RADIUS_CELLS)]
+  const farCrossPair = [...blockCells(alongCenter - alongOffset, farCross, PILLAR_BLOCK_RADIUS_CELLS), ...blockCells(alongCenter + alongOffset, farCross, PILLAR_BLOCK_RADIUS_CELLS)]
+  const lanesLeft = !party || (nearCross - PILLAR_BLOCK_RADIUS_CELLS > 0 && farCross + PILLAR_BLOCK_RADIUS_CELLS < crossLength - 1)
+  for (const group of party ? [[...nearCrossPair, ...farCrossPair]] : [nearCrossPair, farCrossPair]) {
+    if (lanesLeft && isGroupClear(group, grid, clearOf, PILLAR_SPAWN_CLEARANCE_CELLS)) obstacles.push(...group)
+  }
 
   return obstacles
 }
@@ -146,13 +156,10 @@ function computeGapStarts(crossLength: number, gapWidth: number): [number, numbe
   return [first, second]
 }
 
-function buildGauntlet(grid: GridSize, head1: GridCell, head2: GridCell): GridCell[] {
+function buildGauntlet(grid: GridSize, { near, far, clearOf }: Starts): GridCell[] {
   const alongLength = grid.rows
   const crossLength = grid.cols
   if (alongLength < GAUNTLET_MIN_ALONG_LENGTH || crossLength < GAUNTLET_MIN_CROSS_LENGTH) return []
-
-  const head1Along = head1.y
-  const head2Along = head2.y
 
   const wallCount = alongLength >= GAUNTLET_THREE_WALL_MIN_ALONG_LENGTH ? 3 : 2
   const fractions = wallCount === 3 ? GAUNTLET_WALL_ALONG_FRACTIONS_THREE : GAUNTLET_WALL_ALONG_FRACTIONS_TWO
@@ -172,8 +179,8 @@ function buildGauntlet(grid: GridSize, head1: GridCell, head2: GridCell): GridCe
 
   // The axis both wall groups mirror around is the real midpoint between the two actual spawn
   // heads, not a naive Math.floor(alongLength / 2) - see Trap's own arenas.ts for the parity
-  // argument this sidesteps. In solo mode head1Along === head2Along, so this is just that point.
-  const axisSum = head1Along + head2Along
+  // argument this sidesteps. In solo mode they're the same head, so this is just that point.
+  const axisSum = near.y + far.y
 
   for (const group of groups) {
     const axisCenter = Math.floor(axisSum / 2)
@@ -185,7 +192,7 @@ function buildGauntlet(grid: GridSize, head1: GridCell, head2: GridCell): GridCe
             const position1 = axisCenter - offset
             return [position1, axisSum - position1]
           })()
-    const groupClear = positions.every((position) => Math.abs(position - head1Along) >= GAUNTLET_SPAWN_CLEARANCE_CELLS && Math.abs(position - head2Along) >= GAUNTLET_SPAWN_CLEARANCE_CELLS && acceptedPositions.every((accepted) => Math.abs(position - accepted) >= GAUNTLET_WALL_SPACING_CELLS))
+    const groupClear = positions.every((position) => clearOf.every((start) => Math.abs(position - start.y) >= GAUNTLET_SPAWN_CLEARANCE_CELLS) && acceptedPositions.every((accepted) => Math.abs(position - accepted) >= GAUNTLET_WALL_SPACING_CELLS))
     if (!groupClear) continue
 
     for (const position of positions) {
@@ -216,7 +223,7 @@ export const TUNNEL_SPAWN_CLEARANCE_CELLS = 2
 // required. Never mirrored into a second copy: unlike pillars/gauntlet, a tunnel blocks nothing (see
 // buildArenaObstacles' own 'underpass' branch, which always returns []), so it's already fair
 // simply by sitting equidistant from both spawns.
-function buildTunnel(grid: GridSize, head1: GridCell, head2: GridCell): SnakeTunnel[] {
+function buildTunnel(grid: GridSize, { clearOf }: Starts): SnakeTunnel[] {
   const alongLength = grid.rows
   const crossLength = grid.cols
   if (alongLength < TUNNEL_MIN_ALONG_LENGTH || crossLength < TUNNEL_MIN_CROSS_LENGTH) return []
@@ -229,44 +236,50 @@ function buildTunnel(grid: GridSize, head1: GridCell, head2: GridCell): SnakeTun
     cells.push({ x: crossCenter, y: alongCenter - startOffset + i })
   }
 
-  if (!isGroupClear(cells, grid, head1, head2, TUNNEL_SPAWN_CLEARANCE_CELLS)) return []
+  if (!isGroupClear(cells, grid, clearOf, TUNNEL_SPAWN_CLEARANCE_CELLS)) return []
   return [{ cells }]
 }
 
 // ─── Entry points ───────────────────────────────────────────────────────────
-// Solo (1 snake) passes its one spawn point as both heads - see this file's own header comment for
-// why that's correct, not a special case, for every generator above.
-function spawnHeadsFor(grid: GridSize, snakeCount: 1 | 2): [GridCell, GridCell] {
-  if (snakeCount === 1) {
-    const head = soloSpawnPoint(grid).head
-    return [head, head]
-  }
-  return [faceToFaceSpawnPoint(1, grid).head, faceToFaceSpawnPoint(2, grid).head]
+// The starts a layout is built round: seat 1's and seat 2's heads, which it's mirrored between, and
+// every cell it keeps its distance from. Solo's one spawn point is both ends - see this file's own
+// header comment for why that's correct, not a special case, for every generator above. A party's
+// snakes start heading every way, so it's their whole bodies a layout keeps clear of rather than just
+// their heads.
+interface Starts {
+  party: boolean
+  near: GridCell
+  far: GridCell
+  // A party's two columns of starts, the left one's and the right one's.
+  columns: readonly [number, number]
+  clearOf: readonly GridCell[]
+}
+
+function startsFor(grid: GridSize, snakeCount: SnakeCount): Starts {
+  const spawns = snakeIdsFor(snakeCount).map((id) => spawnPointFor(id, grid, snakeCount))
+  const heads = spawns.map((spawn) => spawn.head)
+  const party = snakeCount > 2
+  return { party, near: heads[0], far: snakeCount === 1 ? heads[0] : heads[1], columns: party ? [heads[0].x, heads[2].x] : [0, 0], clearOf: party ? spawns.flatMap((spawn) => startingBody(spawn)) : heads }
 }
 
 // Deterministic static obstacle layout for the selected arena variant - same inputs always produce
 // the same cells, so a round's arena never varies for the same settings.
-export function buildArenaObstacles(variant: SnakeArenaVariant, grid: GridSize, snakeCount: 1 | 2): GridCell[] {
+export function buildArenaObstacles(variant: SnakeArenaVariant, grid: GridSize, snakeCount: SnakeCount): GridCell[] {
   // Neither 'portals' nor 'underpass' blocks movement the way every other variant's cells do -
   // their geometry lives on SnakeGameState.portals/.tunnels instead (see buildArenaPortals/
   // buildArenaTunnels below), so both are obstacle-free exactly like 'open'.
   if (variant === 'open' || variant === 'portals' || variant === 'underpass') return []
-  const [head1, head2] = spawnHeadsFor(grid, snakeCount)
-  if (variant === 'pillars') return buildPillars(grid, head1, head2)
-  return buildGauntlet(grid, head1, head2)
+  const starts = startsFor(grid, snakeCount)
+  return variant === 'pillars' ? buildPillars(grid, starts) : buildGauntlet(grid, starts)
 }
 
 // Sibling to buildArenaObstacles above rather than folded into its own return type - obstacles and
 // portals are different shapes with different collision semantics (see snakeEngine.ts's tickSnake).
-export function buildArenaPortals(variant: SnakeArenaVariant, grid: GridSize, snakeCount: 1 | 2): SnakePortal[] {
-  if (variant !== 'portals') return []
-  const [head1, head2] = spawnHeadsFor(grid, snakeCount)
-  return buildPortals(grid, head1, head2)
+export function buildArenaPortals(variant: SnakeArenaVariant, grid: GridSize, snakeCount: SnakeCount): SnakePortal[] {
+  return variant === 'portals' ? buildPortals(grid, startsFor(grid, snakeCount)) : []
 }
 
 // Sibling to buildArenaObstacles/buildArenaPortals above, same reasoning.
-export function buildArenaTunnels(variant: SnakeArenaVariant, grid: GridSize, snakeCount: 1 | 2): SnakeTunnel[] {
-  if (variant !== 'underpass') return []
-  const [head1, head2] = spawnHeadsFor(grid, snakeCount)
-  return buildTunnel(grid, head1, head2)
+export function buildArenaTunnels(variant: SnakeArenaVariant, grid: GridSize, snakeCount: SnakeCount): SnakeTunnel[] {
+  return variant === 'underpass' ? buildTunnel(grid, startsFor(grid, snakeCount)) : []
 }

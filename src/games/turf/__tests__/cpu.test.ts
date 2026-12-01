@@ -6,7 +6,7 @@ import { type Effects, NO_EFFECTS } from '@/shared/powerups'
 import { TURF_POWERUPS } from '../constants'
 import { applyTurfCpu, chooseTurfCpuMove, shouldTurfCpuActivate, type TurfCpuDifficulty, type TurfCpuPlan } from '../cpu'
 import { applyTurfActivation, applyTurfTurn, countGround, createTurfState, startTurf, tickTurf } from '../engine'
-import type { TurfPlayer, TurfRules, TurfSeat, TurfState } from '../types'
+import type { TurfPlayer, TurfRules, TurfState } from '../types'
 
 const HOME: TurfRules = { arena: 'open', crash: 'home', ownTrailDeadly: true, powerups: [] }
 
@@ -27,7 +27,7 @@ const rect = (x0: number, y0: number, x1: number, y1: number): GridCell[] => {
   return out
 }
 
-function board(cols: number, rows: number, ground: Record<TurfSeat, GridCell[]>, players: Record<TurfSeat, Partial<TurfPlayer> & { head: GridCell; direction: Direction }>): TurfState {
+function board(cols: number, rows: number, ground: Record<1 | 2, GridCell[]>, players: Record<1 | 2, Partial<TurfPlayer> & { head: GridCell; direction: Direction }>): TurfState {
   let s = startTurf(createTurfState({ grid: { cols, rows }, layout: 'faceToFace', homeRadius: 0, starts: { 1: players[1], 2: players[2] } }))
   const owner = new Uint8Array(cols * rows)
   for (const seat of [1, 2] as const) for (const c of ground[seat]) owner[c.y * cols + c.x] = seat
@@ -200,10 +200,10 @@ describe('the CPU over whole games', () => {
 
 // Two CPUs against each other with every powerup on. Returns the crashes into its own trail or the
 // edge that no Tangle forced (a rider cut while frozen crashes on its own head, which is a cut).
-function playWithPowerups(levels: Record<TurfSeat, TurfCpuDifficulty>, rules: TurfRules, seed: number, ticks: number) {
+function playWithPowerups(levels: Record<1 | 2, TurfCpuDifficulty>, rules: TurfRules, seed: number, ticks: number) {
   const random = seeded(seed)
   let s = startTurf(createTurfState({ grid: { cols: 48, rows: 100 }, layout: 'faceToFace' }))
-  const plans: Record<TurfSeat, TurfCpuPlan | null> = { 1: null, 2: null }
+  const plans: Record<1 | 2, TurfCpuPlan | null> = { 1: null, 2: null }
   let selfCrashes = 0
   let used = 0
   // Turns the CPU left waiting behind another: its decision should always replace what it queued.
@@ -221,8 +221,8 @@ function playWithPowerups(levels: Record<TurfSeat, TurfCpuDifficulty>, rules: Tu
     const before = s
     s = tickTurf(s, rules, random)
     for (const seat of s.events.crashed) {
-      const p = before.players[seat]
-      const at = s.players[seat].crashCell!
+      const p = before.players[seat]!
+      const at = s.players[seat]!.crashCell!
       const own = p.trail.some((c) => c.x === at.x && c.y === at.y) && !(at.x === p.head.x && at.y === p.head.y)
       if (p.effects.reverse === null && (!isInBounds(at, s.grid) || own)) selfCrashes++
     }
@@ -239,7 +239,7 @@ describe('the CPU with every powerup on', () => {
         for (const levels of [
           { 1: 'normal', 2: 'hard' },
           { 1: 'easy', 2: 'hard' }
-        ] as Record<TurfSeat, TurfCpuDifficulty>[]) {
+        ] as Record<1 | 2, TurfCpuDifficulty>[]) {
           const result = playWithPowerups(levels, rules, seed, 800)
           expect(result.selfCrashes).toBe(0)
           expect(result.queuedBehind).toBe(0)
@@ -279,7 +279,7 @@ function wallCrashes(arena: TurfRules['arena'], ownTrailDeadly: boolean, seed: n
   const rules: TurfRules = { arena, crash: 'home', ownTrailDeadly, powerups: [] }
   let s = startTurf(createTurfState({ grid: { cols: 48, rows: 100 }, layout: 'faceToFace', arena }))
   expect(s.obstacles.length).toBeGreaterThan(0)
-  const plans: Record<TurfSeat, TurfCpuPlan | null> = { 1: null, 2: null }
+  const plans: Record<1 | 2, TurfCpuPlan | null> = { 1: null, 2: null }
   let crashes = 0
   for (let i = 0; i < ticks && s.phase === 'playing'; i++) {
     for (const seat of [1, 2] as const) {
@@ -289,7 +289,7 @@ function wallCrashes(arena: TurfRules['arena'], ownTrailDeadly: boolean, seed: n
     }
     s = tickTurf(s, rules, random)
     for (const seat of s.events.crashed) {
-      const at = s.players[seat].crashCell!
+      const at = s.players[seat]!.crashCell!
       if (isInBounds(at, s.grid) && s.blocked[at.y * s.grid.cols + at.x] === 1) crashes++
     }
   }

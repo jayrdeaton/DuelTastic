@@ -15,7 +15,22 @@ import { Direction, GridCell, GridSize, OrientationMode, Player } from '@/shared
 // GameBoard.tsx/TouchInputLayer.tsx's identical split) rather than hugging the outer wall. That
 // keeps the two players closer together at the start and leaves a full quarter-board of room
 // behind each of them to maneuver into.
-export function startingStateFor(player: Player, grid: GridSize, mode: OrientationMode, p1OnRight: boolean): { head: GridCell; direction: Direction } {
+//
+// A party round's three or four start in the middle of their own zones too (playerZones.ts), heading
+// round in a pinwheel, so nobody starts head-on with anybody. Mirrored cell for cell end to end, so the
+// near and the far side start alike.
+export function startingStateFor(player: Player, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, seatCount = 2): { head: GridCell; direction: Direction } {
+  if (seatCount > 2) {
+    const left = Math.floor((grid.cols - 1) / 4)
+    const top = Math.floor((grid.rows - 1) / 4)
+    const right = grid.cols - 1 - left
+    const bottom = grid.rows - 1 - top
+    if (player === 1) return { head: { x: left, y: bottom }, direction: 'up' }
+    if (player === 3) return { head: { x: right, y: bottom }, direction: 'left' }
+    if (player === 4) return { head: { x: left, y: top }, direction: 'right' }
+    return { head: { x: seatCount === 3 ? Math.floor(grid.cols / 2) : right, y: top }, direction: 'down' }
+  }
+
   const axisLength = mode === 'faceToFace' ? grid.rows : grid.cols
   const firstHalfLength = Math.floor(axisLength / 2)
   // Center of the [0, firstHalfLength) zone and center of the [firstHalfLength, axisLength) zone.

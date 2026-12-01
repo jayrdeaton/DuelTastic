@@ -1,5 +1,7 @@
 import { type GridCell, type GridSize, isInBounds } from '@tastic/grid'
 
+import type { Player, PlayerMap } from '@/shared/match/types'
+
 // What every DuelTastic game's powerups share, whatever each game calls them: what an effect does
 // and how it times out, where a mystery box turns up and how it's picked up, the CPU's sums about
 // them, and the colors and icons that say which effect is which. Trap's own older powerup code
@@ -99,12 +101,13 @@ export interface PowerupHolder {
   effects: Effects
 }
 
-// Uses a held powerup's effect: on its holder or the other rider (EFFECT_TARGETS), until
-// `expiresAtTick`, emptying the holder's slot.
-export function activateEffect<P extends PowerupHolder>(players: Record<1 | 2, P>, seat: 1 | 2, kind: EffectKind, expiresAtTick: number): Record<1 | 2, P> {
-  const target = EFFECT_TARGETS[kind] === 'self' ? seat : seat === 1 ? 2 : 1
-  const emptied = { ...players, [seat]: { ...players[seat], held: null } }
-  return { ...emptied, [target]: { ...emptied[target], effects: addEffect(emptied[target].effects, kind, expiresAtTick) } }
+// Uses a held powerup's effect: on its holder, or on `other`, the rider one aimed at "the other rider" hits
+// (EFFECT_TARGETS; nearestRider), until `expiresAtTick`, emptying the holder's slot.
+export function activateEffect<P extends PowerupHolder>(players: PlayerMap<P>, seat: Player, other: Player, kind: EffectKind, expiresAtTick: number): PlayerMap<P> {
+  const target = EFFECT_TARGETS[kind] === 'self' ? seat : other
+  const emptied: PlayerMap<P> = { ...players, [seat]: { ...players[seat]!, held: null } }
+  const hit = emptied[target]!
+  return { ...emptied, [target]: { ...hit, effects: addEffect(hit.effects, kind, expiresAtTick) } }
 }
 
 // ─── Pickups ────────────────────────────────────────────────────────────────
@@ -152,7 +155,7 @@ export function takePickup<T extends string>(pickups: Pickup<T>[], head: GridCel
 // A box turns up at least this many cells (straight or diagonally) from either head, so it's never
 // handed to whoever happens to be next to it.
 export const PICKUP_MIN_DISTANCE = 4
-// How much nearer one rider a box may turn up than the other, in steps.
+// How much nearer one rider a box may turn up than the next nearest, in steps.
 export const PICKUP_FAIR_SLACK = 2
 // How much further from the riders than the nearest fair cell a box may turn up, in steps, so it's
 // somewhere between them rather than anywhere along the line that's as far from each.
@@ -162,7 +165,8 @@ export const PICKUP_EDGE_MARGIN = 2
 
 export interface PickupPlacement {
   grid: GridSize
-  heads: readonly [GridCell, GridCell]
+  // Every rider still in.
+  heads: readonly GridCell[]
   // Cells a box's footprint has to keep clear of (a trail in Turf, a pillar in Tag).
   blocked: (index: number) => boolean
   // Cells it would rather be on when any fit (nobody's ground in Turf, so going for it means leaving
@@ -170,7 +174,7 @@ export interface PickupPlacement {
   preferred?: (index: number) => boolean
 }
 
-// A cell for the next box: about as far from one head as the other, so neither rider is handed it,
+// A cell for the next box: about as far from one head as from another, so no rider is handed it,
 // and not much further from them than it has to be, never right next to either, never at the edge,
 // with its footprint clear. Falls back to any cell that fits; null when none does.
 //
@@ -194,21 +198,26 @@ export function pickupCell({ grid, heads, blocked, preferred = () => true }: Pic
   const pools = new Uint8Array(cols * rows)
   const steps = new Int32Array(cols * rows)
   const nearest = [Infinity, Infinity, Infinity, Infinity]
-  const [p, q] = heads
   for (let y = m; y < rows - m; y++) {
     for (let x = m; x < cols - m; x++) {
       const i = y * cols + x
       if (taken[i] === 1) continue
-      const px = Math.abs(p.x - x)
-      const py = Math.abs(p.y - y)
-      if (px < PICKUP_MIN_DISTANCE && py < PICKUP_MIN_DISTANCE) continue
-      const qx = Math.abs(q.x - x)
-      const qy = Math.abs(q.y - y)
-      if (qx < PICKUP_MIN_DISTANCE && qy < PICKUP_MIN_DISTANCE) continue
-      const a = px + py
-      const b = qx + qy
-      const pool = (Math.abs(a - b) <= PICKUP_FAIR_SLACK ? 0 : 2) + (preferred(i) ? 0 : 1)
-      const near = a < b ? a : b
+      // The steps from the nearest two heads.
+      let near = Infinity
+      let next = Infinity
+      let close = false
+      for (let h = 0; h < heads.length; h++) {
+        const dx = Math.abs(heads[h].x - x)
+        const dy = Math.abs(heads[h].y - y)
+        if (dx < PICKUP_MIN_DISTANCE && dy < PICKUP_MIN_DISTANCE) close = true
+        const away = dx + dy
+        if (away < near) {
+          next = near
+          near = away
+        } else if (away < next) next = away
+      }
+      if (close) continue
+      const pool = (next - near <= PICKUP_FAIR_SLACK ? 0 : 2) + (preferred(i) ? 0 : 1)
       pools[i] = pool + 1
       steps[i] = near
       if (near < nearest[pool]) nearest[pool] = near

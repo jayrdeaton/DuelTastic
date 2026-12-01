@@ -1,10 +1,10 @@
 import type { GridCell, GridSize } from '@tastic/grid'
 
 import type { Overpass } from '@/shared/match/arenas'
-import type { CpuDifficulty, Direction, GameMode, GamePhase, GridSizeTier, KeyScheme, Player, RoundOutcome, SpeedTier } from '@/shared/match/types'
+import type { CpuDifficulty, Direction, GameMode, GamePhase, GridSizeTier, KeyScheme, Places, Player, PlayerMap, RoundOutcome, SpeedTier } from '@/shared/match/types'
 
 // The types every game shares, re-exported so Trap's own files read them from one place.
-export type { CpuDifficulty, Direction, GameMode, GamePhase, GridCell, GridSize, GridSizeTier, KeyboardScheme, KeyScheme, OrientationMode, Player, RoundOutcome, SpeedTier, TurnIntentEvent } from '@/shared/match/types'
+export type { CpuDifficulty, Direction, GameMode, GamePhase, GridCell, GridSize, GridSizeTier, KeyboardScheme, KeyScheme, OrientationMode, Places, Player, PlayerMap, RoundOutcome, SpeedTier, TurnIntentEvent } from '@/shared/match/types'
 
 // Selectable static obstacle layout for the round's board - see shared/match/arenas.ts's
 // buildArenaObstacles, the sole place these are turned into actual GridCell obstacles. 'open' is
@@ -24,9 +24,10 @@ export type ArenaVariant = 'open' | 'pillars' | 'gauntlet' | 'portals' | 'underp
 export type TrailSpeedTier = 'off' | 'medium' | 'fast'
 
 // Overdrive is a self-targeted speed effect (2x); Overclock and Stasis are both opponent-targeted
-// (2x/0x respectively - see gameEngine.ts's applyActivation) - kept as their own literals (not
-// merged into Overdrive) so a boosted/frozen head can be told apart as "helping you" vs "done to
-// you" for the on-board tell and CPU reasoning, even where the multiplier would otherwise match.
+// (2x/0x respectively, the nearest rider still in - see gameEngine.ts's applyActivation) - kept as their
+// own literals (not merged into Overdrive) so a boosted/frozen head can be told apart as "helping you"
+// vs "done to you" for the on-board tell and CPU reasoning, even where the multiplier would otherwise
+// match.
 export type PowerupType = 'overdrive' | 'stasis' | 'shield' | 'prune' | 'hack' | 'overclock'
 
 export interface SpeedEffect {
@@ -93,6 +94,9 @@ export interface PlayerState {
   // A second turn, swiped after pendingDirection within the same tick, taken on the tick after it
   // (see applyTurnIntent): a quick up-then-left U-turn gets both turns rather than losing the left.
   queuedDirection: Direction | null
+  // False once it has crashed: the round is over in a round for two, and in a party the rest ride on
+  // without it, its trail no longer in anyone's way (see gameEngine.ts's tickGame). Nothing about it
+  // changes again that round.
   alive: boolean
   color: string
   // Single-slot inventory - null when empty. Set on pickup collection, cleared on activation.
@@ -117,7 +121,7 @@ export interface Settings {
   gridSizeTier: GridSizeTier
   trailSpeedTier: TrailSpeedTier
   // Each seat's controls on desktop web (see TouchInputLayer.web.tsx); native ignores them.
-  controlScheme: Record<Player, KeyScheme>
+  controlScheme: PlayerMap<KeyScheme>
   // Which powerup types can spawn this round - not a separate on/off flag: "powerups off" is just
   // an empty array (see gameEngine.ts's maybeSpawnPickup, which only ever spawns from this list),
   // so a single multi-select control (see SectionedDropdown.tsx) covers both at once.
@@ -129,6 +133,8 @@ export interface Settings {
   // @tastic/core gutter on anything wider than MAX_BOARD_CONTENT_WIDTH (see shared/match's
   // MatchScreen). Left out of Randomize: it's how the board fits a screen, not a game variant.
   extendIntoSafeArea: boolean
+  // Full Screen in a party on a big screen, which goes by this and not the one above (useBigScreenParty).
+  partyFullScreen: boolean
   // Pac-Man-style screen wrap: stepping off one edge of the grid re-enters from the opposite edge
   // instead of crashing (see grid.ts's wrapCell and gameEngine.ts's tickGame, which applies it
   // before the usual out-of-bounds check). GameBoard.tsx's boundary outline is hidden whenever this
@@ -136,7 +142,8 @@ export interface Settings {
   wrapEdges: boolean
 }
 
-// The settings a round plays with: the loadout's, plus who seat 2 is (the CPU or a person).
+// The settings a round plays with: the loadout's, plus who's in it (the CPU or a person in seat 2, or
+// a party).
 export interface RoundSettings extends Settings {
   gameMode: GameMode
 }
@@ -144,7 +151,12 @@ export interface RoundSettings extends Settings {
 export interface GameState {
   phase: GamePhase
   grid: GridSize
-  players: Record<Player, PlayerState>
+  // Every rider in the round, in seat order: two, or a party's three or four.
+  seats: readonly Player[]
+  players: PlayerMap<PlayerState>
+  // A party round's riders that went out while others rode on, and the place each took: the same object
+  // until someone does. Always empty in a round for two, which ends with its first crash.
+  out: Places
   outcome: RoundOutcome | null
   // Ticks elapsed since 'playing' started - GameBoard.tsx's head-glide animation keys off this
   // rather than trail length, since a laggy trailSpeedTier can leave trail length unchanged on a

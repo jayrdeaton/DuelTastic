@@ -1,15 +1,14 @@
 import type { Direction, GridCell, GridSize } from '@tastic/grid'
 
 import type { SharedArenaVariant } from '@/shared/match/arenaOptions'
-import type { CpuDifficulty, GridSizeTier, KeyScheme, SpeedTier } from '@/shared/match/types'
+import type { CpuDifficulty, GridSizeTier, KeyScheme, Places, Player, PlayerMap, RoundOutcome, SpeedTier } from '@/shared/match/types'
 import type { Effects, Pickup } from '@/shared/powerups'
 
-// Turf: two riders on one board, each starting on a small square of their own ground. Leaving it lays
-// a trail; getting back to it claims the trail and everything the trail encloses, the other rider's
-// ground included. A round ends on a crash, when one rider's ground is all taken (suffocated), or when
-// the clock runs out (most ground wins).
-
-export type TurfSeat = 1 | 2
+// Turf: two riders on one board (three or four in a party round), each starting on a small square of
+// their own ground. Leaving it lays a trail; getting back to it claims the trail and everything the trail
+// encloses, anyone else's ground included. A round for two ends on a crash, when one rider's ground is all
+// taken (suffocated), or when the clock runs out (most ground wins). In a party a crash or a suffocation
+// only puts that rider out, and the round goes on until one is left, only CPUs are, or the clock runs out.
 
 export type TurfPhase = 'onboarding' | 'playing' | 'roundOver'
 
@@ -17,7 +16,8 @@ export type TurfPhase = 'onboarding' | 'playing' | 'roundOver'
 // wide window). Decides where each rider's ground starts.
 export type TurfLayout = 'faceToFace' | 'sideBySide'
 
-// What a crash costs (the loadout's Crashes option). 'out' is the classic rule: the round is over.
+// What a crash costs (the loadout's Crashes option). 'out' is the classic rule: the round is over, or in a
+// party round over for that rider.
 // 'home' is the gentler one: the rider loses their trail and flies back to the middle of their
 // biggest patch of ground to start again, so a round only ends on the clock or a suffocation.
 export type TurfCrashRule = 'out' | 'home'
@@ -27,6 +27,7 @@ export type TurfArena = Exclude<SharedArenaVariant, 'underpass'>
 
 // Turf's powerups, Turf's names for the effects every game shares (src/games/shared/powerups.ts:
 // same colors and icons everywhere; TURF_POWERUP_EFFECTS in constants.ts says which is which):
+// "Theirs" is the other rider's, or in a party round the nearest one's still in (nearestRider).
 // - Dash (yours): double speed. Trap's Overdrive.
 // - Frost (theirs): frozen in place. Trap's Stasis.
 // - Mud (theirs): half speed for a while, a longer, softer Frost.
@@ -54,9 +55,10 @@ export interface TurfOptions extends TurfRules {
   roundSeconds: number
 }
 
-export type TurfEndReason = 'crash' | 'suffocation' | 'time'
+// 'cpus' is a party's last person going out with more than one CPU still riding.
+export type TurfEndReason = 'crash' | 'suffocation' | 'time' | 'cpus'
 
-export type TurfOutcome = { type: 'win'; winner: TurfSeat; reason: TurfEndReason } | { type: 'draw'; reason: TurfEndReason }
+export type TurfOutcome = RoundOutcome & { reason: TurfEndReason }
 
 export interface TurfPlayer {
   head: GridCell
@@ -71,6 +73,9 @@ export interface TurfPlayer {
   // The last cell of their own ground before the trail began, where the trail is drawn from. Null
   // while they're on their own ground.
   leftFrom: GridCell | null
+  // False once it's out (crashed for good, or suffocated). In a party round that's while the rest ride on:
+  // nothing it does or lies on the board counts any more, and its head and trail are only kept, as they were
+  // when it went out, for the board to burst and wipe.
   alive: boolean
   // Where the rider crashed (null when they didn't): the cell they hit, which is off the board for a
   // wall.
@@ -97,16 +102,18 @@ export interface TurfFlight {
 // What happened on the last tick, for sounds, haptics and flashes. Reset every tick.
 export interface TurfEvents {
   // Cells each seat claimed by getting back to its ground.
-  captured: Record<TurfSeat, number>
-  crashed: TurfSeat[]
+  captured: PlayerMap<number>
+  crashed: Player[]
   // Seats a crash sent back to their ground (the 'home' rule).
-  sentHome: TurfSeat[]
+  sentHome: Player[]
   // Seats that picked up a powerup.
-  collected: TurfSeat[]
+  collected: Player[]
 }
 
 export interface TurfState {
   phase: TurfPhase
+  // Every seat in the round, in seat order: two, or a party's three or four.
+  seats: readonly Player[]
   grid: GridSize
   obstacles: GridCell[]
   portals: { a: GridCell; b: GridCell }[]
@@ -119,10 +126,14 @@ export interface TurfState {
   // Who owns each cell, row by row (index y * cols + x): 0 for nobody, else the seat.
   owner: Uint8Array
   // How many cells each seat owns, kept in step with `owner`.
-  ground: Record<TurfSeat, number>
-  players: Record<TurfSeat, TurfPlayer>
+  ground: PlayerMap<number>
+  players: PlayerMap<TurfPlayer>
   // At most one, when powerups are on.
   pickups: Pickup<TurfPowerup>[]
+  // The seats out of a party round while the rest ride on, and the place each took: the same object until
+  // someone goes out, and always empty in a round for two. The ones that go out as the round ends are in its
+  // outcome instead.
+  out: Places
   outcome: TurfOutcome | null
   tick: number
   events: TurfEvents
@@ -134,8 +145,10 @@ export interface TurfSettings extends TurfOptions {
   // Full Screen: the board plays under the device's safe areas (MatchScreen's fullBleed), with nothing a
   // player needs to see or reach put under a cutout (safeAreaMask, and the HUD pushed in by the insets).
   extendIntoSafeArea: boolean
+  // Full Screen in a party on a big screen, which goes by this and not the one above (useBigScreenParty).
+  partyFullScreen: boolean
   speedTier: SpeedTier
   gridSizeTier: GridSizeTier
   cpuDifficulty: CpuDifficulty
-  controlScheme: Record<TurfSeat, KeyScheme>
+  controlScheme: PlayerMap<KeyScheme>
 }

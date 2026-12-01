@@ -1,6 +1,6 @@
 import { POWERUP_CPU_OFFENSIVE_SPACE_THRESHOLD, POWERUP_CPU_OVERDRIVE_MIN_SPACE } from '@/games/trap/constants/game'
 import { GameState, PlayerState } from '@/games/trap/types'
-import { applyCpuActivation, applyCpuTurn, chooseCpuDirection, playCpu, shouldCpuActivate } from '@/games/trap/utils/cpuAi'
+import { applyCpuActivation, applyCpuTurn, chooseCpuDirection, playCpus, shouldCpuActivate } from '@/games/trap/utils/cpuAi'
 import { buildOccupiedSet, buildPortalLookup, createInitialGameState, startPlaying, tickGame } from '@/games/trap/utils/gameEngine'
 
 function ps(overrides: Partial<PlayerState> & Pick<PlayerState, 'trail' | 'direction'>): PlayerState {
@@ -206,10 +206,12 @@ describe('applyCpuTurn', () => {
     return {
       phase: 'playing',
       grid: { cols: 10, rows: 10 },
+      seats: [1, 2],
       players: {
         1: ps({ trail: [{ x: 2, y: 5 }], direction: 'right', color: '#3B82F6' }),
         2: ps({ trail: [{ x: 7, y: 5 }], direction: 'left', color: '#EF4444' })
       },
+      out: {},
       outcome: null,
       tick: 0,
       pickups: [],
@@ -224,7 +226,7 @@ describe('applyCpuTurn', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], trail: [{ x: 0, y: 5 }], direction: 'left' }
 
-    const next = applyCpuTurn(state, 'hard')
+    const next = applyCpuTurn(state, 2, 'hard')
     expect(next.players[2].pendingDirection).not.toBeNull()
     expect(next.players[2].pendingDirection).not.toBe('left')
     expect(next.players[1].pendingDirection).toBeNull()
@@ -232,7 +234,7 @@ describe('applyCpuTurn', () => {
 
   it('is a no-op outside the playing phase', () => {
     const state = { ...baseState(), phase: 'onboarding' as const }
-    expect(applyCpuTurn(state, 'hard')).toBe(state)
+    expect(applyCpuTurn(state, 2, 'hard')).toBe(state)
   })
 
   it("replaces a turn it queued on an earlier frozen tick with this tick's decision, rather than queuing behind it", () => {
@@ -243,7 +245,7 @@ describe('applyCpuTurn', () => {
     state.grid = { cols: 10, rows: 1 }
     state.players[1] = { ...state.players[1], trail: [{ x: 9, y: 0 }], direction: 'left' }
     state.players[2] = { ...state.players[2], trail: [{ x: 5, y: 0 }], direction: 'left', pendingDirection: 'up', effects: { speed: { type: 'stasis', multiplier: 0, expiresAtTick: 50 }, control: null, shield: null } }
-    const next = applyCpuTurn(state, 'hard')
+    const next = applyCpuTurn(state, 2, 'hard')
     expect(next.players[2].pendingDirection).toBeNull()
     expect(next.players[2].queuedDirection).toBeNull()
   })
@@ -251,7 +253,7 @@ describe('applyCpuTurn', () => {
   it('is a no-op once the CPU has been eliminated', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], alive: false }
-    expect(applyCpuTurn(state, 'hard')).toBe(state)
+    expect(applyCpuTurn(state, 2, 'hard')).toBe(state)
   })
 
   it("steers around a static arena obstacle via applyCpuTurn's OWN default occupied parameter (no explicit occupied argument), exactly as it would steer around an equivalent trail cell", () => {
@@ -264,10 +266,12 @@ describe('applyCpuTurn', () => {
     const state: GameState = {
       phase: 'playing',
       grid: { cols: 8, rows: 1 },
+      seats: [1, 2],
       players: {
         1: ps({ trail: [{ x: 0, y: 0 }], direction: 'right', color: '#3B82F6' }),
         2: ps({ trail: [{ x: 3, y: 0 }], direction: 'up', color: '#EF4444' })
       },
+      out: {},
       outcome: null,
       tick: 0,
       pickups: [],
@@ -276,7 +280,7 @@ describe('applyCpuTurn', () => {
       overpass: null,
       unsafeCells: []
     }
-    const next = applyCpuTurn(state, 'hard')
+    const next = applyCpuTurn(state, 2, 'hard')
     expect(next.players[2].pendingDirection).toBe('right')
     expect(next.players[2].pendingDirection).not.toBe('left')
   })
@@ -290,10 +294,12 @@ describe('applyCpuTurn', () => {
     const state: GameState = {
       phase: 'playing',
       grid: { cols: 60, rows: 1 },
+      seats: [1, 2],
       players: {
         1: ps({ trail: [{ x: 59, y: 0 }], direction: 'left', color: '#3B82F6' }),
         2: ps({ trail: [{ x: 3, y: 0 }], direction: 'up', color: '#EF4444' })
       },
+      out: {},
       outcome: null,
       tick: 0,
       pickups: [],
@@ -305,7 +311,7 @@ describe('applyCpuTurn', () => {
       overpass: null,
       unsafeCells: []
     }
-    const next = applyCpuTurn(state, 'hard')
+    const next = applyCpuTurn(state, 2, 'hard')
     expect(next.players[2].pendingDirection).toBe('left')
   })
 
@@ -316,6 +322,7 @@ describe('applyCpuTurn', () => {
       return {
         phase: 'playing',
         grid: { cols: 60, rows: 3 },
+        seats: [1, 2],
         players: {
           1: ps({
             trail: [
@@ -328,6 +335,7 @@ describe('applyCpuTurn', () => {
           }),
           2: ps({ trail: [{ x: 30, y: 1 }], direction: 'up', color: '#EF4444' })
         },
+        out: {},
         outcome: null,
         tick: 0,
         pickups: [],
@@ -341,14 +349,15 @@ describe('applyCpuTurn', () => {
         unsafeCells: []
       }
     }
-    expect(applyCpuTurn(state({ left: 29, top: 1, right: 29, bottom: 1, over: 'h' }), 'hard').players[2].pendingDirection).toBe('left')
-    expect(applyCpuTurn(state(null), 'hard').players[2].pendingDirection).not.toBe('left')
+    expect(applyCpuTurn(state({ left: 29, top: 1, right: 29, bottom: 1, over: 'h' }), 2, 'hard').players[2].pendingDirection).toBe('left')
+    expect(applyCpuTurn(state(null), 2, 'hard').players[2].pendingDirection).not.toBe('left')
   })
 
   it('queues no turn while its head is on the crossing', () => {
     const state: GameState = {
       phase: 'playing',
       grid: { cols: 20, rows: 20 },
+      seats: [1, 2],
       players: {
         1: ps({ trail: [{ x: 1, y: 1 }], direction: 'right', color: '#3B82F6' }),
         2: ps({
@@ -360,6 +369,7 @@ describe('applyCpuTurn', () => {
           color: '#EF4444'
         })
       },
+      out: {},
       outcome: null,
       tick: 0,
       pickups: [],
@@ -368,7 +378,7 @@ describe('applyCpuTurn', () => {
       overpass: { left: 8, top: 8, right: 12, bottom: 12, over: 'h' },
       unsafeCells: []
     }
-    expect(applyCpuTurn(state, 'hard')).toBe(state)
+    expect(applyCpuTurn(state, 2, 'hard')).toBe(state)
   })
 
   it("steers through an arena wall while its Shield covers the next tick, and not once it doesn't", () => {
@@ -386,8 +396,8 @@ describe('applyCpuTurn', () => {
         }
       }
     }
-    expect(applyCpuTurn(shieldedState(1), 'hard').players[2].pendingDirection).toBe('right')
-    expect(applyCpuTurn(shieldedState(0), 'hard').players[2].pendingDirection).toBe('left')
+    expect(applyCpuTurn(shieldedState(1), 2, 'hard').players[2].pendingDirection).toBe('right')
+    expect(applyCpuTurn(shieldedState(0), 2, 'hard').players[2].pendingDirection).toBe('left')
   })
 
   describe('Hack compensation', () => {
@@ -404,13 +414,13 @@ describe('applyCpuTurn', () => {
       // random() >= CPU_EASY_RANDOM_CHANCE keeps chooseCpuDirection's own easy-tier randomness
       // from picking something other than its score-based best ('right'), so this stays a direct
       // test of the hack-inversion path, not easy's separate weak-play randomness.
-      const next = applyCpuTurn(state, 'easy', occupied, () => 0.99)
+      const next = applyCpuTurn(state, 2, 'easy', { occupied, random: () => 0.99 })
       expect(next.players[2].pendingDirection).toBe('left')
     })
 
     it('always compensates at hard difficulty, queuing the true best direction despite being Hacked', () => {
       const { state, occupied } = hackedState()
-      const next = applyCpuTurn(state, 'hard', occupied)
+      const next = applyCpuTurn(state, 2, 'hard', { occupied })
       expect(next.players[2].pendingDirection).toBe('right')
     })
 
@@ -419,10 +429,10 @@ describe('applyCpuTurn', () => {
       // Both values stay under CPU_NORMAL_SUBOPTIMAL_CHANCE's own roll inside chooseCpuDirection
       // (so it still picks the score-based best, 'right') while landing on opposite sides of
       // CPU_HACK_COMPENSATION_CHANCE.normal's 0.6 threshold for the separate compensation roll.
-      const compensates = applyCpuTurn(state, 'normal', occupied, () => 0.3)
+      const compensates = applyCpuTurn(state, 2, 'normal', { occupied, random: () => 0.3 })
       expect(compensates.players[2].pendingDirection).toBe('right')
 
-      const doesNotCompensate = applyCpuTurn(state, 'normal', occupied, () => 0.9)
+      const doesNotCompensate = applyCpuTurn(state, 2, 'normal', { occupied, random: () => 0.9 })
       expect(doesNotCompensate.players[2].pendingDirection).toBe('left')
     })
   })
@@ -433,10 +443,12 @@ describe('shouldCpuActivate', () => {
     return {
       phase: 'playing',
       grid: { cols: 20, rows: 20 },
+      seats: [1, 2],
       players: {
         1: ps({ trail: [{ x: 2, y: 2 }], direction: 'right', color: '#3B82F6' }),
         2: ps({ trail: [{ x: 10, y: 10 }], direction: 'right', color: '#EF4444' })
       },
+      out: {},
       outcome: null,
       tick: 0,
       pickups: [],
@@ -449,26 +461,26 @@ describe('shouldCpuActivate', () => {
 
   it('returns false with nothing held', () => {
     const state = baseState()
-    expect(shouldCpuActivate(state, 'hard', new Set())).toBe(false)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied: new Set() })).toBe(false)
   })
 
   it('pops a held Shield when every direction is unsafe', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], trail: [{ x: 10, y: 10 }], direction: 'right', heldPowerup: 'shield' }
     const occupied = new Set(['11,10', '9,10', '10,9', '10,11'])
-    expect(shouldCpuActivate(state, 'hard', occupied)).toBe(true)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied })).toBe(true)
   })
 
   it('does not pop Shield when a safe direction still exists', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], heldPowerup: 'shield' }
-    expect(shouldCpuActivate(state, 'hard', new Set())).toBe(false)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied: new Set() })).toBe(false)
   })
 
   it('uses Overdrive opportunistically once the board is open', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], heldPowerup: 'overdrive' }
-    expect(shouldCpuActivate(state, 'hard', new Set())).toBe(true)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied: new Set() })).toBe(true)
   })
 
   it('uses Hack/Overclock/Stasis offensively once the opponent is boxed in', () => {
@@ -481,7 +493,7 @@ describe('shouldCpuActivate', () => {
       const occupied = new Set<string>()
       for (let y = 0; y <= 2; y++) occupied.add(`3,${y}`)
       for (let x = 0; x <= 2; x++) occupied.add(`${x},3`)
-      expect(shouldCpuActivate(state, 'hard', occupied)).toBe(true)
+      expect(shouldCpuActivate(state, 2, 'hard', { occupied })).toBe(true)
     }
   })
 
@@ -494,8 +506,8 @@ describe('shouldCpuActivate', () => {
     state.players[2] = { ...state.players[2], trail: [{ x: 0, y: 5 }], direction: 'up', heldPowerup: 'shield' }
     const occupied = new Set(['0,4', '1,5'])
 
-    expect(shouldCpuActivate(state, 'hard', occupied)).toBe(true)
-    expect(shouldCpuActivate(state, 'hard', occupied, undefined, undefined, true)).toBe(false)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied })).toBe(true)
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied, wrapEdges: true })).toBe(false)
   })
 
   it("still pops the Shield below 'hard' even when wrapEdges is on - wrap-awareness is gated to hard only", () => {
@@ -503,27 +515,27 @@ describe('shouldCpuActivate', () => {
     state.players[2] = { ...state.players[2], trail: [{ x: 0, y: 5 }], direction: 'up', heldPowerup: 'shield' }
     const occupied = new Set(['0,4', '1,5'])
 
-    expect(shouldCpuActivate(state, 'normal', occupied, undefined, undefined, true)).toBe(true)
-    expect(shouldCpuActivate(state, 'easy', occupied, undefined, undefined, true)).toBe(true)
+    expect(shouldCpuActivate(state, 2, 'normal', { occupied, wrapEdges: true })).toBe(true)
+    expect(shouldCpuActivate(state, 2, 'easy', { occupied, wrapEdges: true })).toBe(true)
   })
 
   it('respects per-difficulty awareness - easy never uses Overdrive opportunistically', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], heldPowerup: 'overdrive' }
-    expect(shouldCpuActivate(state, 'easy', new Set())).toBe(false)
+    expect(shouldCpuActivate(state, 2, 'easy', { occupied: new Set() })).toBe(false)
   })
 
   it('is a no-op via applyCpuActivation outside the playing phase', () => {
     const state = { ...baseState(), phase: 'onboarding' as const }
     state.players[2] = { ...state.players[2], heldPowerup: 'overdrive' }
-    expect(applyCpuActivation(state, 'hard')).toBe(state)
+    expect(applyCpuActivation(state, 2, 'hard')).toBe(state)
   })
 
   it('applyCpuActivation actually activates when shouldCpuActivate is true', () => {
     const state = baseState()
     state.players[2] = { ...state.players[2], heldPowerup: 'overdrive' }
-    expect(shouldCpuActivate(state, 'hard', new Set())).toBe(true)
-    const next = applyCpuActivation(state, 'hard', new Set())
+    expect(shouldCpuActivate(state, 2, 'hard', { occupied: new Set() })).toBe(true)
+    const next = applyCpuActivation(state, 2, 'hard', { occupied: new Set() })
     expect(next.players[2].heldPowerup).toBeNull()
     expect(next.players[2].effects.speed?.type).toBe('overdrive')
   })
@@ -532,7 +544,7 @@ describe('shouldCpuActivate', () => {
 // Sanity check that the threshold constants used above are what the test math assumes.
 // The CPU's whole tick in one call, as the round plays it: its powerup, then its turn on the board as it
 // is after that, with what's occupied then for the tick that follows.
-describe('playCpu', () => {
+describe('playCpus', () => {
   const COLORS = { 1: '#3B82F6', 2: '#EF4444' }
   const options = { powerups: true, portals: new Map(), wrapEdges: false }
 
@@ -540,9 +552,9 @@ describe('playCpu', () => {
     let state = startPlaying(createInitialGameState(393, 720, 'faceToFace', COLORS, 8, true, arena))
     const portals = buildPortalLookup(state.portals)
     for (let i = 0; i < 40 && state.phase === 'playing'; i++) {
-      const activated = applyCpuActivation(state, 'hard', undefined, undefined, portals)
-      const turned = applyCpuTurn(activated, 'hard', undefined, undefined, portals)
-      const played = playCpu(state, 'hard', { ...options, portals })
+      const activated = applyCpuActivation(state, 2, 'hard', { portals })
+      const turned = applyCpuTurn(activated, 2, 'hard', { portals })
+      const played = playCpus(state, [2], 'hard', { ...options, portals })
       expect(played.state).toEqual(turned)
       expect(played.occupied).toEqual(buildOccupiedSet(activated.players, activated.obstacles, activated.overpass))
       state = tickGame(played.state, played.occupied, 1, ['shield'], () => 0.3, portals)
@@ -555,7 +567,7 @@ describe('playCpu', () => {
     const wall = Array.from({ length: 20 }, (_, i) => ({ x: 10 + i, y: 40 }))
     const state: GameState = { ...base, players: { 1: ps({ ...base.players[1], trail: wall, direction: 'right' }), 2: ps({ ...base.players[2], trail: [{ x: 30, y: 39 }], direction: 'up', heldPowerup: 'prune' }) } }
     const random = jest.spyOn(Math, 'random').mockReturnValue(0)
-    const { state: played, occupied } = playCpu(state, 'hard', options)
+    const { state: played, occupied } = playCpus(state, [2], 'hard', options)
     random.mockRestore()
     expect(played.players[1].trail.length).toBeLessThan(wall.length)
     expect(occupied.has('10,40')).toBe(false)
@@ -565,8 +577,8 @@ describe('playCpu', () => {
   it('leaves its powerup alone with powerups off', () => {
     const base = startPlaying(createInitialGameState(393, 720, 'faceToFace', COLORS, 8, true))
     const state: GameState = { ...base, players: { ...base.players, 2: { ...base.players[2], heldPowerup: 'overdrive' } } }
-    expect(playCpu(state, 'hard', options).state.players[2].heldPowerup).toBeNull()
-    expect(playCpu(state, 'hard', { ...options, powerups: false }).state.players[2].heldPowerup).toBe('overdrive')
+    expect(playCpus(state, [2], 'hard', options).state.players[2].heldPowerup).toBeNull()
+    expect(playCpus(state, [2], 'hard', { ...options, powerups: false }).state.players[2].heldPowerup).toBe('overdrive')
   })
 })
 

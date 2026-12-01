@@ -12,10 +12,11 @@ import type { TurfSettings } from './types'
 export const DEFAULT_SETTINGS: TurfSettings = {
   ...DEFAULT_TURF_OPTIONS,
   extendIntoSafeArea: false,
+  partyFullScreen: true,
   speedTier: 'normal',
   gridSizeTier: DEFAULT_GRID_SIZE_TIER,
   cpuDifficulty: 'normal',
-  controlScheme: { 1: 'wasd', 2: 'arrows' }
+  controlScheme: { 1: 'wasd', 2: 'arrows', 3: 'ijkl', 4: 'numpad' }
 }
 
 // Turf's loadout, per player (@tastic/shell's createPlayerSettings): the match settings seat 1's

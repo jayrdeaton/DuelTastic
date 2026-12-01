@@ -1,15 +1,20 @@
 import { cellKey, computeGridSize, isInBounds, stepCell, wrapCell } from '@tastic/grid'
 
 import { MIN_TRAIL_LENGTH_BEFORE_TRIM, POWERUP_COLLECT_RADIUS_CELLS, POWERUP_EDGE_MARGIN_CELLS, POWERUP_EFFECT_DURATION_TICKS, POWERUP_PRUNE_FRACTION, SPEED_RAMP_DECREMENT_MS, SPEED_RAMP_INTERVAL_MS, SPEED_RAMP_MIN_INTERVAL_MS } from '@/games/trap/constants/game'
-import { ArenaVariant, ControlEffect, Direction, GameState, GridCell, GridSize, OrientationMode, Overpass, Player, PlayerEffects, PlayerState, Portal, PowerupPickup, PowerupType, RoundOutcome, ShieldEffect, SpeedEffect } from '@/games/trap/types'
+import { ArenaVariant, Axis, ControlEffect, Direction, GameState, GridCell, GridSize, OrientationMode, Overpass, Places, Player, PlayerEffects, PlayerMap, PlayerState, Portal, PowerupPickup, PowerupType, RoundOutcome, ShieldEffect, SpeedEffect } from '@/games/trap/types'
 import { axisOf, isOnOverpass, overpassFootprint, stepKey, trailKeys } from '@/games/trap/utils/overpass'
 import { buildArenaObstacles, buildArenaOverpass, buildArenaPortals } from '@/shared/match/arenas'
 import { startingStateFor } from '@/shared/match/grid'
+import { nearestRider } from '@/shared/match/nearestRider'
+import { finishRound, outPlace } from '@/shared/match/places'
 import { NO_TURNS, queueTurn, takeTurn, type TurnQueue } from '@/shared/match/turnQueue'
+import { TWO_SEATS } from '@/shared/match/types'
 
-function createPlayerState(grid: GridSize, player: Player, mode: OrientationMode, color: string, p1OnRight: boolean): PlayerState {
-  const { head, direction } = startingStateFor(player, grid, mode, p1OnRight)
-  return { trail: [head], direction, ...NO_TURNS, alive: true, color, heldPowerup: null, effects: { speed: null, control: null, shield: null }, crashCell: null }
+const NO_EFFECTS: PlayerEffects = { speed: null, control: null, shield: null }
+
+function createPlayerState(grid: GridSize, player: Player, mode: OrientationMode, color: string, p1OnRight: boolean, seatCount: number): PlayerState {
+  const { head, direction } = startingStateFor(player, grid, mode, p1OnRight, seatCount)
+  return { trail: [head], direction, ...NO_TURNS, alive: true, color, heldPowerup: null, effects: NO_EFFECTS, crashCell: null }
 }
 
 // The grid-cell margin along each edge that falls inside the device's own safe-area inset -
@@ -37,22 +42,24 @@ function buildUnsafeAreaCells(grid: GridSize, cellPx: number, insetsPx: { top: n
 // `arenaVariant` defaults to 'open' (the original, fully-open rectangle - buildArenaObstacles
 // returns [] for it immediately) so every existing call site, including every current test that
 // predates arenas, keeps compiling and stays byte-identical in behavior. `safeAreaInsetsPx`
-// defaults to all-zero (no margin) for the same reason - see buildUnsafeAreaCells above.
-export function createInitialGameState(width: number, height: number, mode: OrientationMode, colors: Record<Player, string>, cellPx: number, p1OnRight: boolean, arenaVariant: ArenaVariant = 'open', safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }): GameState {
+// defaults to all-zero (no margin) for the same reason - see buildUnsafeAreaCells above - and `seats`
+// to a round for two.
+export function createInitialGameState(width: number, height: number, mode: OrientationMode, colors: PlayerMap<string>, cellPx: number, p1OnRight: boolean, arenaVariant: ArenaVariant = 'open', safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, seats: readonly Player[] = TWO_SEATS): GameState {
   const grid = computeGridSize(width, height, cellPx)
+  const seatCount = seats.length
+  const players = Object.fromEntries(seats.map((seat) => [seat, createPlayerState(grid, seat, mode, colors[seat]!, p1OnRight, seatCount)])) as PlayerMap<PlayerState>
   return {
     phase: 'onboarding',
     grid,
-    players: {
-      1: createPlayerState(grid, 1, mode, colors[1], p1OnRight),
-      2: createPlayerState(grid, 2, mode, colors[2], p1OnRight)
-    },
+    seats,
+    players,
+    out: {},
     outcome: null,
     tick: 0,
     pickups: [],
-    obstacles: buildArenaObstacles(arenaVariant, grid, mode, p1OnRight),
-    portals: buildArenaPortals(arenaVariant, grid, mode, p1OnRight),
-    overpass: buildArenaOverpass(arenaVariant, grid, mode, p1OnRight),
+    obstacles: buildArenaObstacles(arenaVariant, grid, mode, p1OnRight, seatCount),
+    portals: buildArenaPortals(arenaVariant, grid, mode, p1OnRight, seatCount),
+    overpass: buildArenaOverpass(arenaVariant, grid, mode, p1OnRight, seatCount),
     unsafeCells: buildUnsafeAreaCells(grid, cellPx, safeAreaInsetsPx)
   }
 }
@@ -61,19 +68,34 @@ export function startPlaying(state: GameState): GameState {
   return state.phase === 'onboarding' ? { ...state, phase: 'playing' } : state
 }
 
-// Every cell either player's trail currently occupies, plus the round's static arena obstacles -
-// the shared "what's blocked" set both tickGame's own collision check and cpuAi.ts's flood-fill
-// scoring read from, built the same way in both places so they can never disagree about what
-// counts as occupied. `obstacles` defaults to [] so any existing call site/test that only ever
-// passed `players` keeps compiling and behaves exactly as before (an 'open' round has none anyway).
-// A trail cell on the Overpass's crossing is keyed by the level it's on (see utils/overpass.ts's
-// trailKeys), so it blocks only riders on that level; `overpass` defaults to none.
-export function buildOccupiedSet(players: Record<Player, PlayerState>, obstacles: GridCell[] = [], overpass: Overpass | null = null): Set<string> {
+// The round's riders still in, in seat order.
+export function seatsIn({ seats, players }: GameState): Player[] {
+  return seats.filter((seat) => players[seat]!.alive)
+}
+
+// Every cell the given trails occupy, plus the round's static arena obstacles. A trail cell on the
+// Overpass's crossing is keyed by the level it's on (see utils/overpass.ts's trailKeys), so it blocks
+// only riders on that level.
+function occupiedBy(trails: readonly GridCell[][], obstacles: readonly GridCell[], overpass: Overpass | null): Set<string> {
   const occupied = new Set<string>()
-  for (const key of trailKeys(players[1].trail, overpass)) occupied.add(key)
-  for (const key of trailKeys(players[2].trail, overpass)) occupied.add(key)
+  for (const trail of trails) {
+    for (const key of trailKeys(trail, overpass)) occupied.add(key)
+  }
   for (const cell of obstacles) occupied.add(cellKey(cell))
   return occupied
+}
+
+// The same for every rider still in - the shared "what's blocked" set both tickGame's own collision
+// check and cpuAi.ts's flood-fill scoring read from, built the same way in both places so they can
+// never disagree about what counts as occupied. A rider that's out of a party round blocks nothing:
+// its trail's cells are free. `obstacles` and `overpass` default to none (an 'open' round has neither).
+export function buildOccupiedSet(players: PlayerMap<PlayerState>, obstacles: readonly GridCell[] = [], overpass: Overpass | null = null): Set<string> {
+  const riders: PlayerState[] = Object.values(players)
+  return occupiedBy(
+    riders.filter((rider) => rider.alive).map((rider) => rider.trail),
+    obstacles,
+    overpass
+  )
 }
 
 // Symmetric a<->b lookup for the round's portal pair (see types/index.ts's own Portal comment) -
@@ -99,7 +121,7 @@ export function buildPortalLookup(portals: Portal[]): Map<string, GridCell> {
 export function applyTurnIntent(state: GameState, player: Player, direction: Direction): GameState {
   if (state.phase !== 'playing') return state
   const p = state.players[player]
-  if (!p.alive) return state
+  if (!p?.alive) return state
   const turns = queueTurn(p.direction, p, direction)
   return turns ? { ...state, players: { ...state.players, [player]: { ...p, ...turns } } } : state
 }
@@ -138,14 +160,12 @@ function trimTrailAtKey(trail: GridCell[], key: string, overpass: Overpass | nul
   return trimTrailFront(trail, index + 1)
 }
 
-// Which trail (if either) currently takes up `key` - used only once a Shield negation has already
-// confirmed it's occupied, to decide which trail trimTrailAtKey above should apply to. A key can
-// only ever belong to one trail at a time (the collision rules that already exist prevent both
-// trails from ever double-occupying it), so this is an either/or, never both.
-function locateOccupyingTrail(key: string, trail1: GridCell[], trail2: GridCell[], overpass: Overpass | null): Player | null {
-  if (trailKeys(trail1, overpass).includes(key)) return 1
-  if (trailKeys(trail2, overpass).includes(key)) return 2
-  return null
+// Whose trail currently takes up `key`, if any rider's does - used only once a Shield has got a rider
+// into a taken cell, to decide which trail trimTrailAtKey above should apply to. A key only ever belongs
+// to one trail at a time (the collision rules prevent two trails from double-occupying it), but where a
+// Shield rode through the cell another rider's head was on: then it's the first in seat order.
+function ownerOf(key: string, riders: readonly Ride[], overpass: Overpass | null): Ride | null {
+  return riders.find(({ trail }) => trailKeys(trail, overpass).includes(key)) ?? null
 }
 
 // Deterministic id - a spawn tick + cell pair is already unique for a single spawn event, so no
@@ -227,7 +247,7 @@ function maybeSpawnPickup(state: GameState, tick: number, pickups: PowerupPickup
 }
 
 // Activation-side counterpart to applyTurnIntent - the single choke point a held powerup's effect
-// goes through, for a human's tap or the CPU's own decision (see cpuAi.ts's applyCpuActivation).
+// goes through, for a human's tap or the CPU's own decision (see cpuAi.ts's playCpus).
 // Clears the activating player's single-slot inventory in every branch. Same-axis effects replace
 // rather than stack (see PlayerEffects) - assigning `effects.speed`/`.control`/`.shield` directly
 // overwrites whatever was already there with a fresh expiresAtTick, which is what lets, say, a
@@ -235,11 +255,13 @@ function maybeSpawnPickup(state: GameState, tick: number, pickups: PowerupPickup
 export function applyActivation(state: GameState, player: Player): GameState {
   if (state.phase !== 'playing') return state
   const p = state.players[player]
-  if (!p.alive) return state
+  if (!p?.alive) return state
   if (!p.heldPowerup) return state
 
-  const opponent: Player = player === 1 ? 2 : 1
-  const opp = state.players[opponent]
+  // Who one aimed at the opponent hits: the other rider, or in a party the nearest still in.
+  const opponent = nearestRider(player, seatsIn(state), (seat) => state.players[seat]!.trail.at(-1)!)
+  if (opponent === null) return state
+  const opp = state.players[opponent]!
   const type = p.heldPowerup
   const tick = state.tick
 
@@ -295,18 +317,97 @@ function nextTurns(p: PlayerState, tookTurn: boolean): TurnQueue {
   return tookTurn ? takeTurn(p) : { pendingDirection: p.pendingDirection, queuedDirection: p.queuedDirection }
 }
 
-// Advances the round exactly one tick, in 1 or 2 sub-steps per player depending on any active
-// speed effect (Overdrive/Overclock cover 2 cells this call; Stasis covers 0). Each player still
-// resolves exactly one queued direction for the whole tick - a boosted player just covers 2 cells
+// A rider still in as a tick plays it out.
+interface Ride {
+  seat: Player
+  // As it was when the tick began.
+  rider: PlayerState
+  // Nobody turns on the Overpass's crossing: a rider whose head is on it keeps going straight, and a
+  // turn it queued there stays queued until it's off.
+  held: boolean
+  direction: Direction
+  axis: Axis
+  // How many cells it rides this tick, and whether its Shield covers it.
+  steps: number
+  shielded: boolean
+  trail: GridCell[]
+  heldPowerup: PowerupType | null
+  // The sub-step being played: where it's going, null once it has used up its steps, and what that's
+  // checked and laid under (its cell, or on the Overpass its cell on the level it's riding).
+  next: GridCell | null
+  key: string
+  // Where it crashed this tick.
+  crashCell: GridCell | null
+}
+
+function startRide(seat: Player, rider: PlayerState, tick: number, overpass: Overpass | null): Ride {
+  const held = isOnOverpass(rider.trail[rider.trail.length - 1], overpass)
+  const direction = held ? rider.direction : (rider.pendingDirection ?? rider.direction)
+  const { shield } = rider.effects
+  return { seat, rider, held, direction, axis: axisOf(direction), steps: stepsFor(rider.effects), shielded: shield !== null && tick <= shield.expiresAtTick, trail: rider.trail, heldPowerup: rider.heldPowerup, next: null, key: '', crashCell: null }
+}
+
+// Where a rider's next step takes it. A step off the edge of a board whose edges wrap comes in at the
+// opposite one, and a step onto a portal's entrance comes out at its exit (a wrapped one too). Every
+// check in tickGame is of where the step ends up, so an already-occupied exit crashes like any blocked
+// move, two riders landing on one exit is an ordinary head-on, and a portal cell can never itself be in
+// a trail (see buildPortalLookup's own comment), so it's never "used up" by a prior crossing.
+function destination({ trail, direction }: Ride, grid: GridSize, portalLookup: ReadonlyMap<string, GridCell>, wrapEdges: boolean): GridCell {
+  let next = stepCell(trail[trail.length - 1], direction)
+  if (wrapEdges && !isInBounds(next, grid)) next = wrapCell(next, grid)
+  return portalLookup.get(cellKey(next)) ?? next
+}
+
+// Whether a rider crashes on the sub-step every rider in `riding` is about to take.
+function crashes(ride: Ride, riding: readonly Ride[], grid: GridSize, isTaken: (key: string) => boolean): boolean {
+  const { next, key, shielded } = ride
+  if (next === null) return false
+  if (!isInBounds(next, grid)) return true
+  // Others moving into the same cell on the same sub-step - a head-on collision for all of them, but
+  // for a lone shielded rider among them: it wins the head-on outright (a real, if rare, "clutch"
+  // moment), where two shielded riders crash like any. Not on the Overpass when one goes over and the
+  // other under: same cell, different keys.
+  const into = riding.filter((other) => other !== ride && other.next !== null && other.key === key)
+  if (into.length > 0) return !shielded || into.some((other) => other.shielded)
+  // A Shield rides through trails and walls (see the breaks in tickGame). It's never used up by what it
+  // saves a rider from, here or in a head-on: it lasts its full time (Jay and the kids, 2026-11-04).
+  return isTaken(key) && !shielded
+}
+
+// The trail of a rider that crashed on the sub-step just checked, or that the round ended on: on to the
+// cell it was heading into, so the rider visibly reaches whatever it hit. A crash off the board can't
+// do that, since that cell doesn't exist on the grid to render, and a rider that had already used up its
+// steps wasn't going anywhere.
+function trailAtEnd({ trail, next }: Ride, grid: GridSize): GridCell[] {
+  return next !== null && isInBounds(next, grid) ? [...trail, next] : trail
+}
+
+// How a round ends between the riders still in on its last tick: whoever of them is left wins it, or
+// it's a draw between everyone that crashed. A party's carries the place everyone took, the ones that
+// went out before included.
+function outcomeOf(rides: readonly Ride[], state: GameState): RoundOutcome {
+  const left = rides.filter((ride) => ride.crashCell === null).map((ride) => ride.seat)
+  const crashed = rides.filter((ride) => ride.crashCell !== null).map((ride) => ride.seat)
+  if (state.seats.length > 2) return finishRound(left.length > 0 ? [left, crashed] : [crashed], state.out)
+  return left.length > 0 ? { type: 'win', winner: left[0] } : { type: 'draw' }
+}
+
+// Advances the round exactly one tick, in 1 or 2 sub-steps per rider depending on any active
+// speed effect (Overdrive/Overclock cover 2 cells this call; Stasis covers 0). Each rider still
+// resolves exactly one queued direction for the whole tick - a boosted rider just covers 2 cells
 // in it, not two independent turns. Sub-steps are checked one at a time (rather than computing
-// both players' full 2-cell paths up front) so a mid-tick crash - including one player's second
-// step crossing where either player just landed on the first - is caught exactly when it happens,
+// every rider's full 2-cell path up front) so a mid-tick crash - including one rider's second
+// step crossing where any rider just landed on the first - is caught exactly when it happens,
 // against what was occupied plus every cell committed earlier this same tick.
+//
+// A crash ends a round for two. In a party it puts the rider out and the rest ride on, its trail's cells
+// free from the next sub-step, until one is left (or the last of them crash together): everyone that
+// went out on one tick did so together, and shares a place.
 //
 // `occupied` defaults to a fresh build from `state.players` (correct for every existing call
 // site/test), but a caller that's already built one from this same state can pass it in to skip
-// rebuilding it a second time on the same tick (see useGameState.ts, which also feeds
-// applyCpuTurn/applyCpuActivation from it). `trailSpeedRate` defaults to 1 (the original
+// rebuilding it a second time on the same tick (see cpuAi.ts's playCpus, which hands on what its CPUs
+// decided on). `trailSpeedRate` defaults to 1 (the original
 // behavior). `enabledPowerups`/`random` default to []/Math.random so every existing call site and
 // test - which never pass them - sees byte-identical behavior to before powerups existed. An empty
 // `enabledPowerups` is what "powerups off" actually means (see Settings' own comment) - there's
@@ -319,134 +420,53 @@ function nextTurns(p: PlayerState, tookTurn: boolean): TurnQueue {
 export function tickGame(state: GameState, occupied: ReadonlySet<string> = buildOccupiedSet(state.players, state.obstacles, state.overpass), trailSpeedRate: number = 1, enabledPowerups: PowerupType[] = [], random: () => number = Math.random, portalLookup: ReadonlyMap<string, GridCell> = buildPortalLookup(state.portals), wrapEdges: boolean = false): GameState {
   if (state.phase !== 'playing') return state
 
-  const { grid } = state
-  const p1 = state.players[1]
-  const p2 = state.players[2]
-  const overpass = state.overpass
-  // Nobody turns on the Overpass's crossing: a rider whose head is on it keeps going straight, and a
-  // turn it queued there stays queued until it's off (pendingDirection is kept below).
-  const held1 = isOnOverpass(p1.trail[p1.trail.length - 1], overpass)
-  const held2 = isOnOverpass(p2.trail[p2.trail.length - 1], overpass)
-
-  const dir1 = held1 ? p1.direction : (p1.pendingDirection ?? p1.direction)
-  const dir2 = held2 ? p2.direction : (p2.pendingDirection ?? p2.direction)
-  const axis1 = axisOf(dir1)
-  const axis2 = axisOf(dir2)
-
+  const { grid, overpass } = state
   const tick = state.tick + 1
+  const rides = seatsIn(state).map((seat) => startRide(seat, state.players[seat]!, tick, overpass))
+  const maxSteps = Math.max(...rides.map((ride) => ride.steps))
 
-  const steps1 = stepsFor(p1.effects)
-  const steps2 = stepsFor(p2.effects)
-  const maxSteps = Math.max(steps1, steps2)
-
-  let trail1 = p1.trail
-  let trail2 = p2.trail
-  let heldPowerup1 = p1.heldPowerup
-  let heldPowerup2 = p2.heldPowerup
-  const effects1 = p1.effects
-  const effects2 = p2.effects
+  // The ones that haven't crashed this tick.
+  let riding = rides
   let pickups = state.pickups
-  // What's been laid so far this tick, on top of `occupied`: a set of its own, since copying every
-  // occupied key to add two was a good part of a tick.
-  const laid = new Set<string>()
-  const isTaken = (key: string) => occupied.has(key) || laid.has(key)
+  // What's taken, and what's been laid so far this tick on top of it: a set of its own, since copying
+  // every occupied key to add two was a good part of a tick.
+  let taken = occupied
+  let laid = new Set<string>()
+  const isTaken = (key: string) => taken.has(key) || laid.has(key)
+  let over = false
 
-  let crash1 = false
-  let crash2 = false
-  let crashNext1: GridCell | null = null
-  let crashNext2: GridCell | null = null
-  let crashOob1 = false
-  let crashOob2 = false
-
-  for (let step = 1; step <= maxSteps; step++) {
-    const stepping1 = step <= steps1
-    const stepping2 = step <= steps2
-
-    const head1 = trail1[trail1.length - 1]
-    const head2 = trail2[trail2.length - 1]
-    // `let`, not `const` - a step landing on a portal cell is immediately redirected to its paired
-    // exit, right here, before any check below ever sees the raw stepCell destination. Every
-    // downstream check (headOn, oob, rawHit, the trail append) already reads next1/next2 by name,
-    // so this one redirect is the entire integration point: an already-occupied exit crashes like
-    // any blocked move, two players landing on the same exit is an ordinary head-on, and a portal
-    // cell can never itself appear in a trail (see buildPortalLookup's own comment) so it's never
-    // "used up" by a prior crossing.
-    let next1 = stepping1 ? stepCell(head1, dir1) : null
-    let next2 = stepping2 ? stepCell(head2, dir2) : null
-    // Wrap-mode redirect - same "rewrite next before any check sees it" integration point as the
-    // portal redirect just below, applied first: an off-grid destination re-enters from the
-    // opposite edge, so oob1/oob2 below come out false and this step proceeds like any ordinary
-    // in-bounds move, including still chaining into a portal if the wrapped-onto cell is one.
-    if (wrapEdges && next1 && !isInBounds(next1, grid)) next1 = wrapCell(next1, grid)
-    if (wrapEdges && next2 && !isInBounds(next2, grid)) next2 = wrapCell(next2, grid)
-    if (next1 && portalLookup.has(cellKey(next1))) next1 = portalLookup.get(cellKey(next1))!
-    if (next2 && portalLookup.has(cellKey(next2))) next2 = portalLookup.get(cellKey(next2))!
-
-    // What each step is checked and laid under: its cell, or on the Overpass its cell on the level
-    // it's riding (see utils/overpass.ts).
-    const key1 = stepping1 ? stepKey(next1!, axis1, overpass) : ''
-    const key2 = stepping2 ? stepKey(next2!, axis2, overpass) : ''
-    // Both cycles moving into the same cell on the same sub-step - a head-on collision. Not on the
-    // Overpass when one goes over and the other under: same cell, different keys.
-    const headOn = stepping1 && stepping2 && key1 === key2
-    const oob1 = stepping1 && !isInBounds(next1!, grid)
-    const oob2 = stepping2 && !isInBounds(next2!, grid)
-
-    const rawHit1 = stepping1 && !headOn && !oob1 && isTaken(key1)
-    const rawHit2 = stepping2 && !headOn && !oob2 && isTaken(key2)
-
-    const shield1Active = effects1.shield !== null && tick <= effects1.shield.expiresAtTick
-    const shield2Active = effects2.shield !== null && tick <= effects2.shield.expiresAtTick
-
-    // A head-on is negated for a player only when THEY'RE shielded and the other one ISN'T - an
-    // exactly-one-sided shield wins the head-on outright (a real, if rare, "clutch" moment) rather
-    // than the usual mutual crash/draw; both or neither shielded stays an ordinary head-on for
-    // both. The shield is never used up by what it saves you from, here or in a break below: it
-    // lasts its full time (Jay and the kids, 2026-11-04).
-    const headOnSurvives1 = headOn && shield1Active && !shield2Active
-    const headOnSurvives2 = headOn && shield2Active && !shield1Active
-
-    const wallNegated1 = rawHit1 && shield1Active
-    const wallNegated2 = rawHit2 && shield2Active
-
-    const stepCrash1 = stepping1 && ((headOn && !headOnSurvives1) || oob1 || (rawHit1 && !wallNegated1))
-    const stepCrash2 = stepping2 && ((headOn && !headOnSurvives2) || oob2 || (rawHit2 && !wallNegated2))
-
-    if (stepCrash1 || stepCrash2) {
-      crash1 = stepCrash1
-      crash2 = stepCrash2
-      crashNext1 = next1
-      crashNext2 = next2
-      crashOob1 = oob1
-      crashOob2 = oob2
-      break
+  for (let step = 1; step <= maxSteps && !over; step++) {
+    for (const ride of riding) {
+      ride.next = step <= ride.steps ? destination(ride, grid, portalLookup, wrapEdges) : null
+      ride.key = ride.next === null ? '' : stepKey(ride.next, ride.axis, overpass)
     }
 
-    // Shield breaks (wall case - see above for head-on) - destroy the broken trail back to (not
-    // including) the break point, before committing this sub-step's moves, every time the shielded
-    // rider hits one while the shield lasts. An arena wall or pillar isn't anyone's trail, so the
-    // rider just rides through it. Applied by CELL, not a precomputed index, so two shielded breaks
+    const crashed = riding.filter((ride) => crashes(ride, riding, grid, isTaken))
+    over = crashed.length > 0 && riding.length - crashed.length <= 1
+    if (crashed.length > 0) {
+      for (const ride of over ? riding : crashed) ride.trail = trailAtEnd(ride, grid)
+      for (const ride of crashed) ride.crashCell = ride.next
+      riding = riding.filter((ride) => ride.crashCell === null)
+      if (over) break
+    }
+
+    // Shield breaks - destroy the broken trail back to (not including) the break point, before
+    // committing this sub-step's moves, every time the shielded rider hits one while the shield lasts.
+    // An arena wall or pillar isn't anyone's trail, so the rider just rides through it, and neither is
+    // one whose rider has just crashed. Applied by CELL, not a precomputed index, so two shielded breaks
     // landing on the same trail in the same sub-step (a rare but possible edge case) compose
     // correctly regardless of order - each lookup re-finds its own cell in whatever the trail
     // currently is, rather than risking a stale index into an already-shortened array.
-    if (wallNegated1) {
-      const owner = locateOccupyingTrail(key1, trail1, trail2, overpass)
-      if (owner === 1) trail1 = trimTrailAtKey(trail1, key1, overpass)
-      else if (owner === 2) trail2 = trimTrailAtKey(trail2, key1, overpass)
-    }
-    if (wallNegated2) {
-      const owner = locateOccupyingTrail(key2, trail1, trail2, overpass)
-      if (owner === 1) trail1 = trimTrailAtKey(trail1, key2, overpass)
-      else if (owner === 2) trail2 = trimTrailAtKey(trail2, key2, overpass)
+    for (const ride of riding) {
+      if (ride.next === null || !isTaken(ride.key)) continue
+      const owner = ownerOf(ride.key, riding, overpass)
+      if (owner) owner.trail = trimTrailAtKey(owner.trail, ride.key, overpass)
     }
 
-    if (stepping1) {
-      trail1 = [...trail1, next1!]
-      laid.add(key1)
-    }
-    if (stepping2) {
-      trail2 = [...trail2, next2!]
-      laid.add(key2)
+    for (const ride of riding) {
+      if (ride.next === null) continue
+      ride.trail = [...ride.trail, ride.next]
+      laid.add(ride.key)
     }
 
     // Pickup collection - per sub-step, so a boosted player can't glide past a pickup on an
@@ -454,59 +474,50 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
     // pickup's own counts, not just its exact cell - matching the glyph's own rendered footprint,
     // which visually spans past a single cell (see powerupPickupRadiusPx). Collecting always
     // REPLACES whatever's currently held, rather than no-op'ing while already holding something -
-    // there's only ever one held slot, so grabbing a new pickup is a deliberate swap. Sequential
-    // (player 1 checked first) rather than needing an explicit tie-break: two players within radius
-    // of the SAME pickup in the same sub-step is now possible without a head-on (unlike the old
-    // exact-cell match), but whichever is checked first removes it from `pickups` before the
-    // other's own check runs, so at most one of them ever collects it.
+    // there's only ever one held slot, so grabbing a new pickup is a deliberate swap. In seat order
+    // rather than needing an explicit tie-break: two players within radius of the SAME pickup in the
+    // same sub-step is possible without a head-on (unlike an exact-cell match), but whichever is
+    // checked first removes it from `pickups` before the next one's own check runs, so at most one of
+    // them ever collects it.
     if (enabledPowerups.length > 0) {
-      if (stepping1) {
-        const found = pickups.find((pu) => Math.abs(pu.cell.x - next1!.x) <= POWERUP_COLLECT_RADIUS_CELLS && Math.abs(pu.cell.y - next1!.y) <= POWERUP_COLLECT_RADIUS_CELLS)
-        if (found) {
-          heldPowerup1 = found.type
-          pickups = pickups.filter((pu) => pu.id !== found.id)
-        }
+      for (const ride of riding) {
+        const { next } = ride
+        if (next === null) continue
+        const found = pickups.find((pu) => Math.abs(pu.cell.x - next.x) <= POWERUP_COLLECT_RADIUS_CELLS && Math.abs(pu.cell.y - next.y) <= POWERUP_COLLECT_RADIUS_CELLS)
+        if (!found) continue
+        ride.heldPowerup = found.type
+        pickups = pickups.filter((pu) => pu.id !== found.id)
       }
-      if (stepping2) {
-        const found = pickups.find((pu) => Math.abs(pu.cell.x - next2!.x) <= POWERUP_COLLECT_RADIUS_CELLS && Math.abs(pu.cell.y - next2!.y) <= POWERUP_COLLECT_RADIUS_CELLS)
-        if (found) {
-          heldPowerup2 = found.type
-          pickups = pickups.filter((pu) => pu.id !== found.id)
-        }
-      }
+    }
+
+    // What the riders that just went out were riding is free from here on.
+    if (crashed.length > 0) {
+      taken = occupiedBy(
+        riding.map((ride) => ride.trail),
+        state.obstacles,
+        overpass
+      )
+      laid = new Set()
     }
   }
 
-  if (crash1 || crash2) {
-    const outcome: RoundOutcome = crash1 && crash2 ? { type: 'draw' } : { type: 'win', winner: crash1 ? 2 : 1 }
-    return {
-      ...state,
-      phase: 'roundOver',
-      outcome,
-      tick,
-      pickups,
-      players: {
-        // A crash into a trail (own, opponent's, or head-on) still extends the trail to the
-        // collision cell, so the cycle visibly reaches whatever it hit - an out-of-bounds crash
-        // can't do this, since that cell doesn't exist on the grid to render. `crashNext` is null
-        // when that player wasn't even part of the sub-step the crash happened on (already used up
-        // their own step(s) earlier this same tick), in which case their trail is simply whatever
-        // it already progressed to.
-        1: { ...p1, trail: crashOob1 || !crashNext1 ? trail1 : [...trail1, crashNext1], alive: !crash1, ...NO_TURNS, heldPowerup: heldPowerup1, effects: effects1, crashCell: crash1 ? crashNext1 : null },
-        2: { ...p2, trail: crashOob2 || !crashNext2 ? trail2 : [...trail2, crashNext2], alive: !crash2, ...NO_TURNS, heldPowerup: heldPowerup2, effects: effects2, crashCell: crash2 ? crashNext2 : null }
-      }
-    }
+  const players = { ...state.players }
+  if (over) {
+    for (const { seat, rider, trail, heldPowerup, crashCell } of rides) players[seat] = { ...rider, trail, alive: crashCell === null, ...NO_TURNS, heldPowerup, crashCell }
+    return { ...state, phase: 'roundOver', outcome: outcomeOf(rides, state), tick, pickups, players }
   }
 
   // Periodic trailSpeedTier trim - gated per-player on whether that player actually moved this
   // tick (a Stasis'd, 0-step player's trail is fully frozen: no append, no trim, for the duration)
   // and on having grown past MIN_TRAIL_LENGTH_BEFORE_TRIM - every tier just grows like 'off'
   // until then, so a round doesn't start trimming a trail that's barely begun.
-  const trimDue = shouldTrimTrailAt(tick, trailSpeedRate)
-  if (trimDue && steps1 > 0 && trail1.length > MIN_TRAIL_LENGTH_BEFORE_TRIM) trail1 = trimTrailFront(trail1, 1)
-  if (trimDue && steps2 > 0 && trail2.length > MIN_TRAIL_LENGTH_BEFORE_TRIM) trail2 = trimTrailFront(trail2, 1)
+  if (shouldTrimTrailAt(tick, trailSpeedRate)) {
+    for (const ride of riding) {
+      if (ride.steps > 0 && ride.trail.length > MIN_TRAIL_LENGTH_BEFORE_TRIM) ride.trail = trimTrailFront(ride.trail, 1)
+    }
+  }
 
-  const spawnedPickups = maybeSpawnPickup(state, tick, pickups, [occupied, laid], enabledPowerups, random, portalLookup)
+  const spawnedPickups = maybeSpawnPickup(state, tick, pickups, [taken, laid], enabledPowerups, random, portalLookup)
 
   // Effect expiry - cleared once `tick` has fully consumed the effect's own expiresAtTick.
   const expire = (effects: PlayerEffects): PlayerEffects => ({
@@ -515,21 +526,32 @@ export function tickGame(state: GameState, occupied: ReadonlySet<string> = build
     shield: effects.shield && tick >= effects.shield.expiresAtTick ? null : effects.shield
   })
 
-  // `direction` only resolves from `dir1`/`dir2` (and the turn queue only moves up, see nextTurns)
+  // `direction` only resolves from the ride's (and the turn queue only moves up, see nextTurns)
   // on a tick where that player actually stepped. A 0-step (Stasis'd) player keeps their pre-freeze
   // `direction` and their still-unresolved turns untouched - see applyTurnIntent's own comment for
   // why that pin matters (it's what stops turns queued across separate frozen ticks from
   // compounding into an unnoticed 180°). A rider held straight on the Overpass keeps its queued
   // turns too.
-  return {
-    ...state,
-    tick,
-    pickups: spawnedPickups,
-    players: {
-      1: { ...p1, trail: trail1, direction: steps1 > 0 ? dir1 : p1.direction, ...nextTurns(p1, steps1 > 0 && !held1), heldPowerup: heldPowerup1, effects: expire(effects1) },
-      2: { ...p2, trail: trail2, direction: steps2 > 0 ? dir2 : p2.direction, ...nextTurns(p2, steps2 > 0 && !held2), heldPowerup: heldPowerup2, effects: expire(effects2) }
-    }
+  for (const { seat, rider, steps, held, direction, trail, heldPowerup } of riding) {
+    players[seat] = { ...rider, trail, direction: steps > 0 ? direction : rider.direction, ...nextTurns(rider, steps > 0 && !held), heldPowerup, effects: expire(rider.effects) }
   }
+
+  // A party's riders that went out this tick: nothing queued, held or in force any more, only the crash
+  // the board draws.
+  const crashed = rides.filter((ride) => ride.crashCell !== null)
+  for (const { seat, rider, trail, crashCell } of crashed) players[seat] = { ...rider, trail, alive: false, ...NO_TURNS, heldPowerup: null, effects: NO_EFFECTS, crashCell }
+  const out: Places = crashed.length === 0 ? state.out : { ...state.out, ...Object.fromEntries(crashed.map(({ seat }) => [seat, outPlace(riding.length)])) }
+
+  return { ...state, tick, pickups: spawnedPickups, players, out }
+}
+
+// A party's round with CPUs in it is over once its last person is out, so nobody has to watch the CPUs
+// finish it: the riders left, CPUs all and two or more of them (tickGame ends it for one), share first
+// place. Called with the round as a tick began and as it left it. As after tickGame's own last tick, the
+// seats that went out on it aren't in `out`: their places are the outcome's.
+export function endWithoutPeople(before: GameState, after: GameState, people: readonly Player[]): GameState {
+  if (after.phase !== 'playing' || after.seats.length === 2 || people.some((seat) => after.players[seat]!.alive)) return after
+  return { ...after, phase: 'roundOver', outcome: finishRound([seatsIn(after)], after.out), out: before.out }
 }
 
 // Effective ms-per-grid-step at a given point in round time. Ramping is layered on top of the

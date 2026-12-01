@@ -2,49 +2,66 @@ import { Path, Skia, type SkPath } from '@shopify/react-native-skia'
 import type { GridSize } from '@tastic/grid'
 import { useMemo } from 'react'
 
-import { zoneSideFor } from './playerZones'
+import { ZONE_RECTS, zoneFor } from './playerZones'
+import type { OrientationMode, Player, PlayerMap } from './types'
 
-type Seat = 1 | 2
-type OrientationMode = 'faceToFace' | 'sideBySide'
-
-export function splitWallPath(grid: GridSize, cellPx: number, orientationMode: OrientationMode, p1OnRight: boolean, seat: Seat): SkPath {
-  const path = Skia.PathBuilder.Make()
+// One seat's share of the board's edge: the part of it that runs along their own zone, so the walls say
+// whose end is whose. The line's middle, half its stroke in from the edge, so all of it is on the board: along
+// the edge itself the canvas cut off the outer half, which left next to nothing of a wall at the screen's own
+// edge (Jay, 2026-12-01).
+export function splitWallPoints(grid: GridSize, cellPx: number, strokeWidth: number, orientationMode: OrientationMode, p1OnRight: boolean, seat: Player, seatCount = 2): [number, number][] {
   const width = grid.cols * cellPx
   const height = grid.rows * cellPx
-  const midX = width / 2
-  const midY = height / 2
-  const side = zoneSideFor(seat, orientationMode, p1OnRight)
-  if (side === 'top') {
-    path.moveTo(0, midY)
-    path.lineTo(0, 0)
-    path.lineTo(width, 0)
-    path.lineTo(width, midY)
-  } else if (side === 'bottom') {
-    path.moveTo(0, midY)
-    path.lineTo(0, height)
-    path.lineTo(width, height)
-    path.lineTo(width, midY)
-  } else if (side === 'left') {
-    path.moveTo(midX, 0)
-    path.lineTo(0, 0)
-    path.lineTo(0, height)
-    path.lineTo(midX, height)
-  } else {
-    path.moveTo(midX, 0)
-    path.lineTo(width, 0)
-    path.lineTo(width, height)
-    path.lineTo(midX, height)
+  const zone = ZONE_RECTS[zoneFor(seat, seatCount, orientationMode, p1OnRight)]
+  const inset = strokeWidth / 2
+  const left = zone.left === 0 ? inset : zone.left * width
+  const right = zone.right === 1 ? width - inset : zone.right * width
+  const top = zone.top === 0 ? inset : zone.top * height
+  const bottom = zone.bottom === 1 ? height - inset : zone.bottom * height
+  // Clockwise from the zone's bottom left: each side that's on the board's edge, joined where two meet.
+  const sides: { on: boolean; from: [number, number]; to: [number, number] }[] = [
+    { on: zone.left === 0, from: [left, bottom], to: [left, top] },
+    { on: zone.top === 0, from: [left, top], to: [right, top] },
+    { on: zone.right === 1, from: [right, top], to: [right, bottom] },
+    { on: zone.bottom === 1, from: [right, bottom], to: [left, bottom] }
+  ]
+  // Starting after a side that isn't on the edge (a zone always has one), so the stroke is one piece.
+  const first = sides.findIndex((side, i) => side.on && !sides[(i + 3) % 4].on)
+  const points: [number, number][] = []
+  for (let i = 0; i < 4; i++) {
+    const side = sides[(first + i) % 4]
+    if (!side.on) break
+    if (i === 0) points.push(side.from)
+    points.push(side.to)
   }
+  return points
+}
+
+function wallPath(points: readonly [number, number][]): SkPath {
+  const path = Skia.PathBuilder.Make()
+  points.forEach(([x, y], i) => (i === 0 ? path.moveTo(x, y) : path.lineTo(x, y)))
   return path.detach()
 }
 
-export function SplitWalls({ grid, cellPx, orientationMode, p1OnRight, colors, strokeWidth }: { grid: GridSize; cellPx: number; orientationMode: OrientationMode; p1OnRight: boolean; colors: Record<Seat, string>; strokeWidth: number }) {
-  const p1Path = useMemo(() => splitWallPath(grid, cellPx, orientationMode, p1OnRight, 1), [grid, cellPx, orientationMode, p1OnRight])
-  const p2Path = useMemo(() => splitWallPath(grid, cellPx, orientationMode, p1OnRight, 2), [grid, cellPx, orientationMode, p1OnRight])
+export interface SplitWallsProps {
+  grid: GridSize
+  cellPx: number
+  orientationMode: OrientationMode
+  p1OnRight: boolean
+  // Every seat in the round.
+  seats: readonly Player[]
+  colors: PlayerMap<string>
+  strokeWidth: number
+}
+
+// The board's edge, each seat's share of it in their color.
+export function SplitWalls({ grid, cellPx, orientationMode, p1OnRight, seats, colors, strokeWidth }: SplitWallsProps) {
+  const paths = useMemo(() => seats.map((seat) => wallPath(splitWallPoints(grid, cellPx, strokeWidth, orientationMode, p1OnRight, seat, seats.length))), [grid, cellPx, strokeWidth, orientationMode, p1OnRight, seats])
   return (
     <>
-      <Path path={p1Path} style='stroke' strokeWidth={strokeWidth} color={colors[1]} />
-      <Path path={p2Path} style='stroke' strokeWidth={strokeWidth} color={colors[2]} />
+      {seats.map((seat, i) => (
+        <Path key={seat} path={paths[i]} style='stroke' strokeWidth={strokeWidth} color={colors[seat]} />
+      ))}
     </>
   )
 }

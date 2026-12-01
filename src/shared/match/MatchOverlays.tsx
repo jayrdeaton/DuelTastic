@@ -5,10 +5,11 @@ import { memo } from 'react'
 
 import MatchOverDialog from '@/shared/match/MatchOverDialog'
 import OnboardingOverlay from '@/shared/match/OnboardingOverlay'
+import { OutBanners } from '@/shared/match/OutBanners'
 import RoundHistoryPips from '@/shared/match/RoundHistoryPips'
 import RoundOverDialog from '@/shared/match/RoundOverDialog'
 import { seatToastSpots } from '@/shared/match/seatToastSpots'
-import { GameMode, GamePhase, OrientationMode, Player, RoundOutcome } from '@/shared/match/types'
+import { GameMode, GamePhase, OrientationMode, Places, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
 import { SeatToasters } from '@/shared/SeatToasters'
 
 export interface MatchOverlaysProps {
@@ -24,8 +25,13 @@ export interface MatchOverlaysProps {
   onSettingsOpen: () => void
   confirmVisible: boolean
   cancelBack: () => void
-  humanPlayers: Player[]
-  colors: Record<Player, string>
+  // useMatchControls' guideCovering: the countdown waits for the first match's How to Play cards.
+  guideCovering: boolean
+  // Every seat in the round, the CPU's included, the CPU's alone, and the ones a person steers.
+  seats: readonly Player[]
+  cpuSeats: readonly Player[]
+  humanPlayers: readonly Player[]
+  colors: PlayerMap<string>
   profileNames: Partial<Record<Player, string>>
   roundHistory: RoundOutcome[]
   onOnboardingComplete: () => void
@@ -36,7 +42,10 @@ export interface MatchOverlaysProps {
   controlsVisible: boolean
   outcome: RoundOutcome | null
   gameMode: GameMode
-  rematchReady: Record<Player, boolean>
+  // A party round's seats that are out while the rest play on, and the place each took. Left out (or the
+  // same empty object) in a round for two.
+  out?: Places
+  rematchReady: Partial<Record<Player, boolean>>
   onRequestRematch: (player: Player) => void
   onQuit: () => void
   onExit: () => void
@@ -62,14 +71,14 @@ export interface MatchOverlaysProps {
 // Memoized: none of its props change while a round is ridden (each round screen hands it callbacks
 // that never change, useMatchControls' openSettings and closeSettings among them), so a tick, which
 // re-renders the round screen, skips everything here (the hidden dialogs' hooks included).
-export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMode, p1OnRight, settingsOpen, onSettingsDismiss, onSettingsOpen, confirmVisible, cancelBack, humanPlayers, colors, profileNames, roundHistory, onOnboardingComplete, showResultDialog, matchOver, controlsVisible, outcome, gameMode, rematchReady, onRequestRematch, onQuit, onExit, onBackPress, backgroundPaused, onResume, onConfirmQuit }: MatchOverlaysProps) {
+export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMode, p1OnRight, settingsOpen, onSettingsDismiss, onSettingsOpen, confirmVisible, cancelBack, guideCovering, seats, cpuSeats, humanPlayers, colors, profileNames, roundHistory, onOnboardingComplete, showResultDialog, matchOver, controlsVisible, outcome, gameMode, out, rematchReady, onRequestRematch, onQuit, onExit, onBackPress, backgroundPaused, onResume, onConfirmQuit }: MatchOverlaysProps) {
   // The one live read here: only a computer seats 2 Player side by side (the shell's useAtComputer);
   // on a phone or tablet, natively or in its browser, the board's own face-to-face split decides.
   const sideBySide = useAtComputer()
-  // 2 Player: each seat's half and reading angle, for its countdown, its round card and its unlock
-  // toasts alike (see seatToastSpots): on a device the board's own split, player 2 turned to face
-  // their end; at a computer, side by side, left and right, both upright.
-  const seatSpots = humanPlayers.length === 2 ? seatToastSpots(sideBySide, orientationMode, p1OnRight) : undefined
+  // Each person's zone and reading angle, for their countdown, their round card and their unlock toasts
+  // alike (see seatToastSpots): on a device the board's own split, the far side turned to face their
+  // end; at a computer everyone upright, 2 Player side by side, left and right.
+  const seatSpots = humanPlayers.length > 1 || seats.length > 2 ? seatToastSpots(sideBySide, orientationMode, p1OnRight, humanPlayers) : undefined
 
   // The inverse of @tastic/split-screen's needsSharedNeutralZone - see its own doc for the full
   // reasoning (and why it deliberately isn't keyed on Platform.OS). CornerActionButtons-style fixed
@@ -80,17 +89,19 @@ export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMod
   // the board's own split, the same one seatSpots uses, so a landscape iPad keeps the midline too.
   const useCornerLayout = sideBySide || !needsSharedNeutralZone(orientationMode, humanPlayers.length)
 
-  const progressMessage = <RoundHistoryPips roundHistory={roundHistory} p1Color={colors[1]} p2Color={colors[2]} />
+  const progressMessage = <RoundHistoryPips roundHistory={roundHistory} colors={colors} />
   return (
     <>
-      {/* Unmounted (rather than merely hidden) while settings, the quit confirmation or the Paused
-      dialog is open: OnboardingOverlay's countdown timers are scheduled once on mount with no pause
+      {/* Unmounted (rather than merely hidden) while settings, the quit confirmation, the Paused
+      dialog or How to Play is open: OnboardingOverlay's countdown timers are scheduled once on mount with no pause
       hook of their own, so unmounting is what stops them ticking underneath any of those dialogs,
       and remounting on close is what restarts the count from '3' instead of resuming mid-count with
       stale timers. */}
       {/* Both dialogs below branch internally on humanPlayers.length (see each one's own doc): one
-      upright card for vsCpu, and a card per seat in 2 Player, placed and turned by seatSpots. */}
-      {phase === 'onboarding' && !settingsOpen && !confirmVisible && !backgroundPaused && <OnboardingOverlay orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} p1Color={colors[1]} p2Color={colors[2]} roundHistory={roundHistory} onComplete={onOnboardingComplete} />}
+      upright card for vsCpu, and a card per seat with more people, placed and turned by seatSpots. */}
+      {phase === 'onboarding' && !settingsOpen && !confirmVisible && !backgroundPaused && !guideCovering && <OnboardingOverlay orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} colors={colors} roundHistory={roundHistory} onComplete={onOnboardingComplete} />}
+
+      {phase === 'playing' && out && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={colors} />}
 
       {phase === 'roundOver' && showResultDialog && !matchOver && outcome && <RoundOverDialog orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} gameMode={gameMode} outcome={outcome} colors={colors} rematchReady={rematchReady} onRequestRematch={onRequestRematch} onQuit={onQuit} />}
 
@@ -98,7 +109,7 @@ export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMod
       replaces it rather than layering on top, and tallies every round played this streak (see
       roundHistory) rather than just the one that just finished. Always ONE centered, upright card
       regardless of humanPlayers.length (see this dialog's own doc). */}
-      {matchOver && <MatchOverDialog roundHistory={roundHistory} colors={colors} profileNames={profileNames} gameMode={gameMode} onExit={onExit} />}
+      {matchOver && <MatchOverDialog roundHistory={roundHistory} seats={seats} cpuSeats={cpuSeats} colors={colors} profileNames={profileNames} gameMode={gameMode} onExit={onExit} />}
 
       {/* Shared @tastic/hud ConfirmDialog (fleet convergence) in place of this app's own
       hand-rolled overlay+card shell - trades this dialog's previous secondary-accent Quit button

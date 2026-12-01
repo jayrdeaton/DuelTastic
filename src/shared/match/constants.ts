@@ -82,3 +82,7 @@ export function deathAnimationDurationMs(trailLength: number): { explosionMs: nu
   return { explosionMs, wipeMs, totalMs: explosionMs + wipeMs }
 }
 export const ONBOARDING_FADE_MS = 300
+
+// Seats 3's and 4's starting colors in a party round (pack.ts): 'Emerald' and 'Yellow' on the swatch page,
+// with blue and red the four colors children know from party games.
+export const PARTY_SEAT_COLORS = { 3: '#4caf50', 4: '#fdd835' } as const

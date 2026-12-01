@@ -1,12 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react-native'
+import { fireEvent, render, screen, within } from '@testing-library/react-native'
 
-import { GameOverDialog, type GameOverSeatResult } from '@/games/snake/components/GameOverDialog'
+import { GameOverDialog, type GameOverSeatResult, type PartySeatResult } from '@/games/snake/components/GameOverDialog'
 
 jest.mock('@rific/auto-paper', () => {
   const { View: MockView } = require('react-native')
   return {
     // @tastic/hud's OverlayCard draws on auto-paper's BlurView and reads the Blur setting with useBlur.
     BlurView: ({ children, style }: { children?: React.ReactNode; style?: unknown }) => <MockView style={style}>{children}</MockView>,
+    getContrastColor: () => '#123456',
     useAutoPaperTheme: () => ({ dark: false, colors: { primary: '#00AA00', secondary: '#AAAA00', onPrimary: '#FFFFFF', onSecondary: '#000000' } }),
     useBlur: () => false
   }
@@ -15,8 +16,8 @@ jest.mock('@rific/auto-paper', () => {
 jest.mock('@rific/feedback-press', () => {
   const { Pressable, Text: MockText } = require('react-native')
   return {
-    Button: ({ children, onPress }: { children: string; onPress: () => void }) => (
-      <Pressable onPress={onPress}>
+    Button: ({ children, disabled, onPress }: { children: string; disabled?: boolean; onPress: () => void }) => (
+      <Pressable disabled={disabled} onPress={onPress}>
         <MockText>{children}</MockText>
       </Pressable>
     )
@@ -104,5 +105,98 @@ describe('GameOverDialog 2 Player cards', () => {
     expect(row).not.toBeNull()
     expect(rowOf(screen.getByText('Play Again'))).toBe(row)
     expect(screen.getByText('BEST 12')).toBeTruthy()
+  })
+})
+
+describe('GameOverDialog party cards', () => {
+  const COLORS = ['#2196f3', '#f44336', '#4caf50', '#fdd835']
+  const results = (places: number[], shared = false) => Object.fromEntries(places.map((place, i) => [i + 1, { place, shared, score: 10 + i, color: COLORS[i] }])) as Record<1 | 2 | 3 | 4, PartySeatResult>
+  const SPOTS = { 1: { rotation: 0, zone: 'bottomLeft' }, 2: { rotation: 180, zone: 'topRight' }, 3: { rotation: 0, zone: 'bottomRight' }, 4: { rotation: 180, zone: 'topLeft' } } as const
+  const card = (seat: number) => within(screen.getByTestId(`seat-result-${seat}`))
+  const flat = (style: unknown) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean))
+
+  async function renderParty(props: Partial<React.ComponentProps<typeof GameOverDialog>> = {}) {
+    const onRequestRetry = jest.fn()
+    const onRetry = jest.fn()
+    const onHome = jest.fn()
+    await render(<GameOverDialog score={0} highScore={0} isNewHighScore={false} onRetry={onRetry} onHome={onHome} partyResults={results([3, 1, 2, 4])} retryReady={{}} onRequestRetry={onRequestRetry} seatSpots={SPOTS} {...props} />)
+    return { onRequestRetry, onRetry, onHome }
+  }
+
+  it('tell each seat the place it came and its own score, and nothing of its stats', async () => {
+    await renderParty()
+    expect(card(1).getByText('3RD')).toBeTruthy()
+    expect(card(2).getByText('YOU WIN!')).toBeTruthy()
+    expect(card(3).getByText('2ND')).toBeTruthy()
+    expect(card(4).getByText('4TH')).toBeTruthy()
+    for (const seat of [1, 2, 3, 4]) expect(card(seat).getByText(String(9 + seat))).toBeTruthy()
+    expect(screen.queryByText(/BEST|High Score|YOU LOSE/)).toBeNull()
+  })
+
+  it('say DRAW to the seats that shared first, and the rest their place', async () => {
+    await renderParty({ partyResults: results([1, 4, 1, 3], true) })
+    expect(card(1).getByText('DRAW')).toBeTruthy()
+    expect(card(3).getByText('DRAW')).toBeTruthy()
+    expect(card(2).getByText('4TH')).toBeTruthy()
+    expect(card(4).getByText('3RD')).toBeTruthy()
+    expect(screen.queryByText('YOU WIN!')).toBeNull()
+  })
+
+  it("sit in their seat's quarter, the far ones turned", async () => {
+    await renderParty()
+    const zone = (seat: number) => flat(screen.getByTestId(`seat-result-${seat}`).props.style)
+    expect([1, 2, 3, 4].map((seat) => [zone(seat).left, zone(seat).top])).toEqual([
+      [0, '50%'],
+      ['50%', 0],
+      ['50%', '50%'],
+      [0, 0]
+    ])
+    const turns = [1, 2, 3, 4].map((seat) => flat((screen.getByTestId(`seat-result-${seat}`).children[0] as unknown as { props: { style: unknown } }).props.style).transform?.[0]?.rotate)
+    expect(turns).toEqual([undefined, '180deg', undefined, '180deg'])
+  })
+
+  it('ask for the next game one seat at a time, showing who is waiting', async () => {
+    const { onRequestRetry, onRetry, onHome } = await renderParty({ retryReady: { 2: true } })
+    expect(card(2).getByText('Waiting…')).toBeTruthy()
+    expect(screen.getAllByText('Play Again')).toHaveLength(3)
+    await fireEvent.press(card(3).getByText('Play Again'))
+    expect(onRequestRetry.mock.calls).toEqual([[3]])
+    await fireEvent.press(card(2).getByText('Waiting…'))
+    expect(onRequestRetry).toHaveBeenCalledTimes(1)
+    expect(onRetry).not.toHaveBeenCalled()
+    await fireEvent.press(card(4).getByText('Quit'))
+    expect(onHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('are three for three', async () => {
+    await renderParty({ partyResults: results([1, 2, 3]), seatSpots: { ...SPOTS, 2: { rotation: 180, zone: 'top' } } })
+    expect(screen.queryByTestId('seat-result-4')).toBeNull()
+    expect(flat(screen.getByTestId('seat-result-2').props.style)).toMatchObject({ left: 0, right: 0, top: 0, bottom: '50%' })
+  })
+
+  it("are only the people's, a half each for two whoever else was in the round", async () => {
+    const { 1: first, 2: second } = results([2, 4, 3, 1])
+    const halves = { 1: { rotation: 0, zone: 'bottom' }, 2: { rotation: 180, zone: 'top' } } as const
+    await renderParty({ partyResults: { 1: first, 2: second }, seatSpots: halves })
+    expect(screen.queryByTestId('seat-result-3')).toBeNull()
+    expect(screen.queryByTestId('seat-result-4')).toBeNull()
+    expect(flat(screen.getByTestId('seat-result-1').props.style)).toMatchObject({ left: 0, right: 0, top: '50%' })
+    expect(flat(screen.getByTestId('seat-result-2').props.style)).toMatchObject({ left: 0, right: 0, bottom: '50%' })
+    expect(screen.getAllByText('Play Again')).toHaveLength(2)
+    expect(screen.queryByText(/CPU/)).toBeNull()
+  })
+
+  it('are one upright card for one person among CPUs, whose Play Again is the only one there is to wait for', async () => {
+    const { onRequestRetry, onRetry, onHome } = await renderParty({ partyResults: { 1: results([3, 1, 2, 4])[1] } as React.ComponentProps<typeof GameOverDialog>['partyResults'], seatSpots: { 1: SPOTS[1] } as React.ComponentProps<typeof GameOverDialog>['seatSpots'] })
+    expect(screen.queryByTestId('seat-result-1')).toBeNull()
+    expect(screen.getByText('3RD')).toBeTruthy()
+    expect(screen.getByText('SCORE')).toBeTruthy()
+    expect(screen.getByText('10')).toBeTruthy()
+    expect(screen.queryByText(/BEST|High Score|OPPONENT|CPU/)).toBeNull()
+    await fireEvent.press(screen.getByText('Play Again'))
+    expect(onRequestRetry.mock.calls).toEqual([[1]])
+    expect(onRetry).not.toHaveBeenCalled()
+    await fireEvent.press(screen.getByText('Quit'))
+    expect(onHome).toHaveBeenCalledTimes(1)
   })
 })

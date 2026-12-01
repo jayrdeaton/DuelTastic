@@ -13,14 +13,27 @@ export const TAG_RULE_OPTIONS: MenuOption<TagRule>[] = [
   { value: 'leastIt', label: 'Least Time It', description: 'Less time as It wins', icon: 'timer-sand' }
 ]
 
+// With three or four riders, when Hot Potato is played in heats.
+export const TAG_PARTY_RULE_OPTIONS: MenuOption<TagRule>[] = [
+  { value: 'hotPotato', label: 'Hot Potato', description: "Whoever's It as each heat ends is out", icon: 'fire' },
+  { value: 'leastIt', label: 'Least Time It', description: 'Least time as It wins', icon: 'timer-sand' }
+]
+
 export const TAG_ARENA_OPTIONS: MenuOption<TagArena>[] = sharedArenaOptions<TagArena>('tag')
 
 export const TAG_ROUND_OPTIONS: MenuOption<number>[] = TAG_ROUND_SECONDS.map((seconds) => ({ value: seconds, label: seconds === 60 ? '1 Minute' : seconds === 90 ? '1½ Minutes' : `${seconds} Seconds`, icon: 'timer-outline' }))
 
-export const TAG_POWERUP_OPTIONS: MenuOption<TagPowerup>[] = [
-  { value: 'dash', label: 'Dash', description: 'Boosts your speed', icon: TAG_POWERUP_ICONS.dash },
-  { value: 'freeze', label: 'Freeze', description: 'Freezes your opponent', icon: TAG_POWERUP_ICONS.freeze },
-  { value: 'mud', label: 'Mud', description: 'Slows your opponent', icon: TAG_POWERUP_ICONS.mud },
-  { value: 'safe', label: 'Safe', description: 'Nobody can tag you', icon: TAG_POWERUP_ICONS.safe },
-  { value: 'tangle', label: 'Tangle', description: "Reverses your opponent's controls", icon: TAG_POWERUP_ICONS.tangle }
-]
+// `other` is who the ones aimed at someone else hit.
+function powerupOptions(other: string): MenuOption<TagPowerup>[] {
+  return [
+    { value: 'dash', label: 'Dash', description: 'Boosts your speed', icon: TAG_POWERUP_ICONS.dash },
+    { value: 'freeze', label: 'Freeze', description: `Freezes ${other}`, icon: TAG_POWERUP_ICONS.freeze },
+    { value: 'mud', label: 'Mud', description: `Slows ${other}`, icon: TAG_POWERUP_ICONS.mud },
+    { value: 'safe', label: 'Safe', description: 'Nobody can tag you', icon: TAG_POWERUP_ICONS.safe },
+    { value: 'tangle', label: 'Tangle', description: `Reverses ${other}'s controls`, icon: TAG_POWERUP_ICONS.tangle }
+  ]
+}
+
+export const TAG_POWERUP_OPTIONS = powerupOptions('your opponent')
+// In a party a runner's lands on It, and It's on the nearest runner.
+export const TAG_PARTY_POWERUP_OPTIONS = powerupOptions('another rider')

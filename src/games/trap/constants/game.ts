@@ -72,6 +72,10 @@ export const CPU_EASY_RANDOM_CHANCE = 0.5
 // per unit area - otherwise this would read as "abundant" far too early relative to the real board.
 export const CPU_FLOOD_FILL_CAP = 900
 
+// How much of the best way's room a party's CPU settles for to keep its head out of a cell another rider's
+// could ride into this tick (see cpuAi.ts's clearOfHeads).
+export const CPU_CLEAR_OF_HEADS_ROOM = 0.75
+
 // ─── Powerups ───────────────────────────────────────────────────────────────
 // Tick-based (not ms) throughout, matching TRAIL_SPEED_RATE's own precedent - see gameEngine.ts's
 // tickGame, which already treats ticks (not wall-clock time) as this game's true unit of time.

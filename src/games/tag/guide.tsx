@@ -1,8 +1,8 @@
 import type { GuideStep } from '@tastic/hud/guide'
 import { createGameGuideSlice } from '@tastic/shell'
 
-import { steeringStep, twoPlayerStep } from '@/shared/match/guideCards'
-import type { KeyScheme, Player } from '@/shared/match/types'
+import { type PartySeats, partyStep, steeringStep, twoPlayerStep } from '@/shared/match/guideCards'
+import type { KeyScheme, PlayerMap } from '@/shared/match/types'
 
 import { GuideTagChase } from './GuideArt'
 import type { TagRule } from './types'
@@ -19,21 +19,32 @@ export const guideReducer = slice.reducer
 
 interface GuideStepsInput {
   touch: boolean
-  keys: Record<Player, KeyScheme>
+  keys: PlayerMap<KeyScheme>
   // How this match's round is won (the loadout's rules).
   rule: TagRule
+  // A party round's seats, undefined in a round for two.
+  party?: PartySeats
 }
 
-// Tag's three cards: steering and two players on one device are every game's (shared/match), between
+const RULE_BODIES: Record<TagRule, string> = {
+  hotPotato: "If you're It, catch the other rider. Whoever's It at the buzzer loses.",
+  leastIt: "If you're It, catch the other rider. Less time as It wins."
+}
+const PARTY_RULE_BODIES: Record<TagRule, string> = {
+  hotPotato: "If you're It, catch a rider. Whoever's It as a heat ends is out. Last one in wins.",
+  leastIt: "If you're It, catch a rider. Least time as It wins."
+}
+
+// Tag's three cards: steering and how everyone shares one device are every game's (shared/match), between
 // them who's chasing whom and how the round is decided.
-export function getGuideSteps({ touch, keys, rule }: GuideStepsInput): GuideStep[] {
+export function getGuideSteps({ touch, keys, rule, party }: GuideStepsInput): GuideStep[] {
   return [
     steeringStep(touch, keys[1], 'rider'),
     {
       title: "Don't Be It",
-      body: rule === 'hotPotato' ? "If you're It, catch the other rider. Whoever's It at the buzzer loses." : "If you're It, catch the other rider. Less time as It wins.",
+      body: (party ? PARTY_RULE_BODIES : RULE_BODIES)[rule],
       art: <GuideTagChase />
     },
-    twoPlayerStep(touch, keys)
+    party ? partyStep(touch, party, keys) : twoPlayerStep(touch, keys)
   ]
 }

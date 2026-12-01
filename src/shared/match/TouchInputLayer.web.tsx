@@ -3,27 +3,31 @@ import { applyControlInversion, isEffectiveTurn, isTap } from '@tastic/input'
 import { memo, useEffect, useRef } from 'react'
 
 import { resolveKeyAction } from '@/shared/match/keyControls'
+import { seatAt } from '@/shared/match/playerZones'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/shared/match/turnIntent'
-import { Direction, KeyScheme, OrientationMode, Player } from '@/shared/match/types'
+import { Direction, KeyScheme, OrientationMode, Places, Player, PlayerMap } from '@/shared/match/types'
 import { useGameSound } from '@/shared/useGameSound'
 
 export interface TouchInputLayerProps {
   orientationMode: OrientationMode
+  p1OnRight: boolean
   // See TouchInputLayer.tsx - [1] or [2] for vs-CPU disables the other player's key mapping
   // entirely, so a stray arrow-key press can't fight the CPU's own queued turn (see cpuAi.ts).
-  humanPlayers: Player[]
+  humanPlayers: readonly Player[]
   enabled: boolean
   onTurn: (player: Player, direction: Direction) => void
   // Fires the player's held powerup - see handlePointerUp/handleKeyDown below for how a tap/the
   // activate key is told apart from a drag-to-steer/directional key.
   onActivate: (player: Player) => void
-  controlInverted: Record<Player, boolean>
-  keyScheme: Record<Player, KeyScheme>
+  controlInverted: PlayerMap<boolean>
+  keyScheme: PlayerMap<KeyScheme>
   // Each player's current heading, straight from game state - used to gate turn feedback
   // (sound/haptic) on isEffectiveTurn, so continuing straight or reversing 180° (both of which
   // applyTurnIntent silently no-ops in gameEngine.ts) doesn't fire feedback for a turn that never
   // actually happens. See TouchInputLayer.tsx's identical prop.
-  currentDirections: Record<Player, Direction>
+  currentDirections: PlayerMap<Direction>
+  // A party round's seats that are out (see TouchInputLayer.tsx's identical prop).
+  out?: Places
 }
 
 // One physical-key set per scheme (see the loadout's keyboard-scheme picker) - player 1 and player 2
@@ -46,7 +50,7 @@ interface TrackedPointer {
   lastDirection: Direction | null
 }
 
-function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onActivate, controlInverted, keyScheme, currentDirections }: TouchInputLayerProps) {
+function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, onTurn, onActivate, controlInverted, keyScheme, currentDirections, out }: TouchInputLayerProps) {
   const playTurn = useGameSound(require('../../../assets/sounds/turn.wav'), { poolSize: 8 })
   const playActivate = useGameSound(require('../../../assets/sounds/select.wav'), { poolSize: 4 })
   const { selection } = useVibration()
@@ -55,9 +59,9 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
   // stay registered across renders: currentDirections changes with every turn, and listeners that
   // re-registered with it threw away the drag being tracked (the pointers map) mid-swipe, so a drag
   // in a phone's browser gave one turn and then nothing until the finger was lifted.
-  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, playTurn, playActivate, selection })
+  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection })
   useEffect(() => {
-    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, playTurn, playActivate, selection }
+    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection }
   })
 
   useEffect(() => {
@@ -67,16 +71,17 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
       const action = resolveKeyAction(e, keyScheme, humanPlayers)
       if (!action) return
       e.preventDefault()
-      const { onTurn, onActivate, controlInverted, currentDirections, playTurn, playActivate, selection } = latestRef.current
+      const { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection } = latestRef.current
+      if (out?.[action.player]) return
       if (action.kind === 'activate') {
         onActivate(action.player)
         playActivate()
         selection()
         return
       }
-      const invertedDirection = applyControlInversion(action.direction, controlInverted[action.player])
+      const invertedDirection = applyControlInversion(action.direction, controlInverted[action.player]!)
       onTurn(action.player, invertedDirection)
-      if (isEffectiveTurn(invertedDirection, currentDirections[action.player])) {
+      if (isEffectiveTurn(invertedDirection, currentDirections[action.player]!)) {
         playTurn()
         selection()
       }
@@ -90,15 +95,13 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
   // react-native-gesture-handler has no bearing here (RNGH ships no web target this app pulls in),
   // and this component has no view tree of its own to hang a GestureDetector off (same reason the
   // keyboard listener above binds to the window object rather than an element). Each pointer is
-  // tracked independently by id from down to up so two simultaneous touches - one per half of the
-  // screen - resolve to two independent turns, the same "classify by start coordinate, not
+  // tracked independently by id from down to up so simultaneous touches - one per player's zone -
+  // resolve to independent turns, the same "classify by start coordinate, not
   // continuous tracking" rule the native file applies via hitSlop zones. Solo (vs-CPU) skips the
-  // split entirely, same as the native file's solo branch. humanPlayers.length !== 1 only ever
-  // means both players are human (see gameParams.ts's humanPlayersFor), so the split never needs
-  // to check which of 1/2 is actually present. The split axis follows orientationMode, same as the
-  // native file and OnboardingOverlay's own zone visualization (top/bottom for face-to-face,
-  // left/right for side-by-side) - unlike the keyboard listener above, this one tracks real
-  // on-screen touch position, so it needs to agree with what the onboarding overlay showed the
+  // split entirely, same as the native file's solo branch. The zones follow orientationMode and how many
+  // are playing, same as the native file and OnboardingOverlay's own zone visualization (zoneFor) -
+  // unlike the keyboard listener above, this one tracks real on-screen touch position, so it needs to
+  // agree with what the onboarding overlay showed the
   // player. Splits on window.innerWidth/innerHeight rather than the board's own measured size -
   // safe only because this app's web build has no `viewport-fit=cover` meta tag, so
   // `env(safe-area-inset-*)` (and therefore MatchScreen's boardArea insets) is always 0 here; if that
@@ -107,18 +110,16 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
     if (!enabled) return
 
     const pointers = new Map<number, TrackedPointer>()
-    const isFaceToFace = orientationMode === 'faceToFace'
 
     const resolvePlayer = (x: number, y: number): Player => {
       if (humanPlayers.length === 1) return humanPlayers[0]
-      // Face-to-face: top/bottom split, player 1 = near/bottom, player 2 = far/top - matches
-      // TouchInputLayer.tsx's hitSlop halves. Side-by-side: left/right, player 1 = left.
-      if (isFaceToFace) return y < window.innerHeight / 2 ? 2 : 1
-      return x < window.innerWidth / 2 ? 1 : 2
+      return seatAt(x / window.innerWidth, y / window.innerHeight, humanPlayers.length, orientationMode, p1OnRight)
     }
 
     const handlePointerDown = (e: PointerEvent) => {
       const player = resolvePlayer(e.clientX, e.clientY)
+      // A CPU's zone
+      if (player === null) return
       // One active touch per player at a time, same as the native file's Pan.maxPointers(1) - a
       // second finger landing in a player's own zone while their first is still down is ignored
       // rather than tracked as an independent gesture.
@@ -142,10 +143,11 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
       tracked.baseY = e.clientY
       if (direction !== tracked.lastDirection) {
         tracked.lastDirection = direction
-        const { onTurn, controlInverted, currentDirections, playTurn, selection } = latestRef.current
-        const invertedDirection = applyControlInversion(direction, controlInverted[tracked.player])
+        const { onTurn, controlInverted, currentDirections, out, playTurn, selection } = latestRef.current
+        if (out?.[tracked.player]) return
+        const invertedDirection = applyControlInversion(direction, controlInverted[tracked.player]!)
         onTurn(tracked.player, invertedDirection)
-        if (isEffectiveTurn(invertedDirection, currentDirections[tracked.player])) {
+        if (isEffectiveTurn(invertedDirection, currentDirections[tracked.player]!)) {
           playTurn()
           selection()
         }
@@ -160,10 +162,12 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
     const handlePointerUp = (e: PointerEvent) => {
       const tracked = pointers.get(e.pointerId)
       if (tracked && isTap(Math.hypot(e.clientX - tracked.downX, e.clientY - tracked.downY), TAP_MAX_DISTANCE)) {
-        const { onActivate, playActivate, selection } = latestRef.current
-        onActivate(tracked.player)
-        playActivate()
-        selection()
+        const { onActivate, out, playActivate, selection } = latestRef.current
+        if (!out?.[tracked.player]) {
+          onActivate(tracked.player)
+          playActivate()
+          selection()
+        }
       }
       pointers.delete(e.pointerId)
     }
@@ -195,7 +199,7 @@ function TouchInputLayer({ orientationMode, humanPlayers, enabled, onTurn, onAct
       document.body.style.touchAction = previousTouchAction
       document.body.style.overscrollBehaviorX = previousOverscrollBehaviorX
     }
-  }, [enabled, humanPlayers, orientationMode])
+  }, [enabled, humanPlayers, orientationMode, p1OnRight])
 
   return null
 }

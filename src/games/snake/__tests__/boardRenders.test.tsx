@@ -2,24 +2,27 @@
 // Skia records the whole board again whenever that tree is rendered, reading every animated value on it
 // back from the UI thread, which an LG Stylo 6 is busy on for most of 50 ms a frame (CLAUDE.md, "Android
 // performance on the LG Stylo 6"). Only what isn't a step renders it again.
+import { stepCell } from '@tastic/grid'
 import { render } from '@testing-library/react-native'
 
 import { SnakeBoard, type SnakeBoardProps } from '@/games/snake/components/SnakeBoardCanvas'
 import { SNAKE_POWERUP_ALL_TYPES } from '@/games/snake/constants/snake'
-import type { SnakeArenaVariant, SnakeGameState } from '@/games/snake/types'
+import type { SnakeArenaVariant, SnakeCount, SnakeGameState } from '@/games/snake/types'
 import { applySnakePowerupActivation, applySnakeTurnIntent, createInitialSnakeState, tickSnake } from '@/games/snake/utils/snakeEngine'
 import { boardRenders } from '@/testUtils/boardRenders'
 
 jest.mock('@shopify/react-native-skia', () => jest.requireActual('@/testUtils/boardRenders').mockSkia)
 jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/boardRenders').mockReanimated)
 
+const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
+
 function props(state: SnakeGameState): SnakeBoardProps {
-  return { snakes: state.snakes, food: state.food, obstacles: state.obstacles, portals: state.portals, tunnels: state.tunnels, pickups: state.pickups, phase: state.phase, cellPx: 18, grid: state.grid, tick: state.tick, tickIntervalMs: 117, wrapEdges: state.wrapEdges, onboarding: false }
+  return { snakes: state.snakes, food: state.food, colors: COLORS, obstacles: state.obstacles, portals: state.portals, tunnels: state.tunnels, pickups: state.pickups, phase: state.phase, cellPx: 18, grid: state.grid, tick: state.tick, tickIntervalMs: 117, wrapEdges: state.wrapEdges, onboarding: false }
 }
 
 const seeded = () => 0.4
 const step = (state: SnakeGameState) => tickSnake(state, seeded)
-const round = (arenaVariant: SnakeArenaVariant = 'open', snakes: 1 | 2 = 2) => step(createInitialSnakeState({ cols: 21, rows: 43 }, snakes, { arenaVariant, wrapEdges: false, speedTier: 'normal', enabledPowerups: SNAKE_POWERUP_ALL_TYPES }, undefined, seeded))
+const round = (arenaVariant: SnakeArenaVariant = 'open', snakes: SnakeCount = 2) => step(createInitialSnakeState({ cols: 21, rows: 43 }, snakes, { arenaVariant, wrapEdges: false, speedTier: 'normal', enabledPowerups: SNAKE_POWERUP_ALL_TYPES }, undefined, seeded))
 
 describe("Snake's board", () => {
   beforeEach(() => {
@@ -49,7 +52,7 @@ describe("Snake's board", () => {
     let state = round('open', 1)
     const view = await render(<SnakeBoard {...props(state)} />)
     const ahead = state.snakes[0].body[state.snakes[0].body.length - 1]
-    state = { ...state, food: { x: ahead.x, y: ahead.y - 1 } }
+    state = { ...state, food: [{ x: ahead.x, y: ahead.y - 1 }] }
     await view.rerender(<SnakeBoard {...props(state)} />)
     const before = boardRenders.changes
     state = step(state)
@@ -70,6 +73,45 @@ describe("Snake's board", () => {
     }
     expect(rows.size).toBe(43)
     expect(boardRenders.canvas).toBe(drawn)
+  })
+
+  it.each([3, 4] as const)("moves a party's %i snakes and both its pieces of food without rendering its Skia tree again", async (count) => {
+    let state = round('pillars', count)
+    const view = await render(<SnakeBoard {...props(state)} />)
+    for (let i = 0; i < 6; i++) {
+      if (i === 2) state = applySnakeTurnIntent(applySnakeTurnIntent(state, 1, 'left'), 3, 'down')
+      state = step(state)
+      const before = boardRenders.changes
+      await view.rerender(<SnakeBoard {...props(state)} />)
+      // Each step sends every snake on.
+      expect(boardRenders.changes - before).toBeGreaterThanOrEqual(count)
+    }
+    // Both pieces eaten at once, by seats 2 and 3.
+    const ahead = [state.snakes[1], state.snakes[2]].map(({ body, direction }) => stepCell(body[body.length - 1], direction))
+    state = { ...state, food: ahead }
+    await view.rerender(<SnakeBoard {...props(state)} />)
+    state = step(state)
+    expect(state.snakes.map((s) => s.score).slice(1, 3)).toEqual([1, 1])
+    const before = boardRenders.changes
+    await view.rerender(<SnakeBoard {...props(state)} />)
+    // Every snake's step, two bigger heads, and where both pieces are now.
+    expect(boardRenders.changes - before).toBeGreaterThanOrEqual(count + 4)
+    expect(state.phase).toBe('playing')
+    expect(boardRenders.canvas).toBe(1)
+  })
+
+  it('renders it once for a snake going out while the rest play on, and not for the steps after', async () => {
+    let state = round('open', 4)
+    const view = await render(<SnakeBoard {...props(state)} />)
+    state = { ...state, out: { 3: 4 }, snakes: state.snakes.map((s) => (s.id === 3 ? { ...s, alive: false, crashCell: s.body[0] } : s)) }
+    await view.rerender(<SnakeBoard {...props(state)} />)
+    expect(boardRenders.canvas).toBe(2)
+    for (let i = 0; i < 4; i++) {
+      state = step(state)
+      await view.rerender(<SnakeBoard {...props(state)} />)
+    }
+    expect(state.phase).toBe('playing')
+    expect(boardRenders.canvas).toBe(2)
   })
 
   it('renders it again for a box taken, an effect starting and running out, and a crash', async () => {

@@ -43,10 +43,10 @@ describe('effects', () => {
 
   it('lands a boost or shield on its holder and the rest on the other rider, emptying the slot', () => {
     const players = { 1: { held: 'x' as string | null, effects: NO_EFFECTS() }, 2: { held: 'y' as string | null, effects: NO_EFFECTS() } }
-    const boosted = activateEffect(players, 1, 'boost', 9)
+    const boosted = activateEffect(players, 1, 2, 'boost', 9)
     expect(boosted[1]).toEqual({ held: null, effects: { ...NO_EFFECTS(), speed: { kind: 'boost', expiresAtTick: 9 } } })
     expect(boosted[2]).toBe(players[2])
-    const frozen = activateEffect(players, 1, 'freeze', 9)
+    const frozen = activateEffect(players, 1, 2, 'freeze', 9)
     expect(frozen[1]).toEqual({ held: null, effects: NO_EFFECTS() })
     expect(frozen[2].effects.speed?.kind).toBe('freeze')
     expect(frozen[2].held).toBe('y')

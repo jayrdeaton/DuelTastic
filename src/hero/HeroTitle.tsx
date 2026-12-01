@@ -30,9 +30,11 @@ const SECOND_WORD_OFFSET = 44 + TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM
 // DuelTastic's hero (PackDefinition.HeroTitle, Trap's light-trail wordmark): the wordmark's two
 // words side by side in the display face, each looped by a light trail in its player's live color
 // (the first word's in player 1's, the second's in player 2's) once the letters have landed. The
-// trails stop while Home is covered or the app is in the background (`active`).
-export function HeroTitle({ words, color, p1Color, p2Color, active }: HeroTitleProps) {
+// trails stop while Home is covered or the app is in the background (`active`). Home draws it bigger on a big
+// screen (`scale`), every length of it alike.
+export function HeroTitle({ words, color, p1Color, p2Color, active, scale = 1 }: HeroTitleProps) {
   const [firstWord, secondWord] = words
+  const pad = TRAIL_CANVAS_PAD * scale
   // Trails start looping the instant they mount (see HeroTitleTrails) but stay hidden behind this
   // shared fade until the letters are most of the way settled - one "power on" beat once the
   // wordmark has mostly landed, rather than motion competing with letters still flying in.
@@ -52,13 +54,13 @@ export function HeroTitle({ words, color, p1Color, p2Color, active }: HeroTitleP
   return (
     <View style={styles.wrapper}>
       <View style={styles.row}>
-        <StaggeredWord word={firstWord} color={color} fontFamily={DISPLAY_FONT} fontSize={36} lineHeight={44} reducedMotion={reducedMotion} startIndex={0} fontWeight='normal' onLayout={(e) => setFirstBox(e.nativeEvent.layout)} />
-        <StaggeredWord word={secondWord} color={color} fontFamily={DISPLAY_FONT} fontSize={36} lineHeight={44} reducedMotion={reducedMotion} startIndex={firstWord.length} fontWeight='normal' style={styles.secondWordOffset} onLayout={(e) => setSecondBox(e.nativeEvent.layout)} />
+        <StaggeredWord word={firstWord} color={color} fontFamily={DISPLAY_FONT} fontSize={36 * scale} lineHeight={44 * scale} reducedMotion={reducedMotion} startIndex={0} fontWeight='normal' onLayout={(e) => setFirstBox(e.nativeEvent.layout)} />
+        <StaggeredWord word={secondWord} color={color} fontFamily={DISPLAY_FONT} fontSize={36 * scale} lineHeight={44 * scale} reducedMotion={reducedMotion} startIndex={firstWord.length} fontWeight='normal' style={{ marginTop: SECOND_WORD_OFFSET * scale }} onLayout={(e) => setSecondBox(e.nativeEvent.layout)} />
       </View>
 
       {firstBox && secondBox && (
-        <Animated.View pointerEvents='none' style={[styles.canvas, trailStyle]}>
-          <HeroTitleTrailsHost firstBox={firstBox} secondBox={secondBox} p1Color={p1Color} p2Color={p2Color} active={active && !reducedMotion} startDelayMs={trailFadeDelayMs} />
+        <Animated.View pointerEvents='none' style={[styles.canvas, { bottom: -pad, left: -pad, right: -pad, top: -pad }, trailStyle]}>
+          <HeroTitleTrailsHost firstBox={firstBox} secondBox={secondBox} p1Color={p1Color} p2Color={p2Color} active={active && !reducedMotion} startDelayMs={trailFadeDelayMs} scale={scale} />
         </Animated.View>
       )}
     </View>
@@ -67,18 +69,11 @@ export function HeroTitle({ words, color, p1Color, p2Color, active }: HeroTitleP
 
 const styles = StyleSheet.create({
   canvas: {
-    bottom: -TRAIL_CANVAS_PAD,
-    left: -TRAIL_CANVAS_PAD,
-    position: 'absolute',
-    right: -TRAIL_CANVAS_PAD,
-    top: -TRAIL_CANVAS_PAD
+    position: 'absolute'
   },
   row: {
     alignItems: 'flex-start',
     flexDirection: 'row'
-  },
-  secondWordOffset: {
-    marginTop: SECOND_WORD_OFFSET
   },
   wrapper: {}
 })

@@ -1,14 +1,15 @@
 import { Canvas, createPicture, Group, Path, Picture, Skia } from '@shopify/react-native-skia'
 import { cellToPixel, isAdjacent } from '@tastic/grid'
-import { useEffect, useMemo, useRef } from 'react'
+import { memo, type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Easing, type SharedValue, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { MIN_TRAIL_LENGTH_BEFORE_TRIM, TRAIL_SEVER_EAT_MAX_MS, TRAIL_SEVER_EAT_MIN_MS, TRAIL_SEVER_EAT_MS_PER_CELL } from '@/games/trap/constants/game'
-import { Axis, GamePhase, GridCell, GridSize, OrientationMode, Overpass, Player, PlayerState, Portal, PowerupPickup, SpeedEffect } from '@/games/trap/types'
+import { Axis, GamePhase, GridCell, GridSize, OrientationMode, Overpass, Player, PlayerMap, PlayerState, Portal, PowerupPickup, SpeedEffect } from '@/games/trap/types'
 import { shouldTrimTrailAt, stepsFor } from '@/games/trap/utils/gameEngine'
 import { EffectRings, PickupGlyph } from '@/shared/BoardPowerups'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
+import type { GateColors } from '@/shared/match/gateColors'
 import { Gates, useGateColors } from '@/shared/match/Gates'
 import { GLIDE_LAG_MS } from '@/shared/match/glideClock'
 import { partialTrailPath, RiderCrash } from '@/shared/match/RiderCrash'
@@ -24,7 +25,9 @@ import { useShownEffects } from '@/shared/useShownEffects'
 import { type DeckRect, OverpassDeck, overpassRect, OverpassRoad } from './OverpassBridge'
 
 export interface GameBoardProps {
-  players: Record<Player, PlayerState>
+  // Every rider in the round, in seat order (GameState.seats).
+  seats: readonly Player[]
+  players: PlayerMap<PlayerState>
   phase: GamePhase
   tickIntervalMs: number
   cellPx: number
@@ -38,13 +41,13 @@ export interface GameBoardProps {
   // grows and trims the trail, and 0 holds the head on its starting cell for a new round.
   tick: number
   pickups: PowerupPickup[]
-  // The app theme's tertiary color - pickups render in this, distinct from either player's own
-  // primary/secondary trail color, so a glyph never gets mistaken for either player's own head.
+  // MatchRoundProps' pickupColor - distinct from every player's own trail color, so a glyph never gets
+  // mistaken for anyone's head.
   pickupColor: string
   // Static per-round obstacle layout (see GameState's own comment) - drawn by ArenaBlocks.
   obstacles: GridCell[]
   // The app theme's outline color - distinct from primary/secondary/tertiary, so obstacle geometry
-  // reads as inert board structure rather than being mistaken for either player's trail or a pickup.
+  // reads as inert board structure rather than being mistaken for anyone's trail or a pickup.
   obstacleColor: string
   // Static per-round portal pairs (see GameState's own comment) - drawn by Gates, each pair in its
   // own theme-derived color (useGateColors), so a rider can see where a portal comes out.
@@ -88,13 +91,13 @@ function Powerups({ pickups, cellPx, color }: { pickups: PowerupPickup[]; cellPx
   )
 }
 
-function Walls({ grid, cellPx, orientationMode, p1OnRight, colors, hidden }: { grid: GridSize; cellPx: number; orientationMode: OrientationMode; p1OnRight: boolean; colors: Record<Player, string>; hidden: boolean }) {
+function Walls({ grid, cellPx, orientationMode, p1OnRight, seats, colors, hidden }: { grid: GridSize; cellPx: number; orientationMode: OrientationMode; p1OnRight: boolean; seats: readonly Player[]; colors: PlayerMap<string>; hidden: boolean }) {
   // Hidden during the onboarding countdown - the boundary marker is only meaningful once a round
   // is actually live, and it visually clutters the countdown's own player-zone overlay. Hidden for
   // the whole round under wrapEdges - see GameBoardProps' own comment on that prop.
   if (hidden) return null
 
-  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
+  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
 }
 
 // How far the tail should have visually crept from trail[0] toward trail[1] as of `tick`, as a
@@ -226,8 +229,9 @@ function useRiderMotion({ player, tickIntervalMs, cellPx, tick, trailSpeedRate }
     // still under way when the next tick lands rather than stopping and setting off again. Targets
     // tailTarget (the fractional creep toward nextCenter - see tailProgress), not `tail` itself, so
     // this animates every tick under a non-static tier, not only the ones that trim a whole cell off.
-    // A trail that never follows has nothing to creep.
-    if (trailSpeedRate < 1) {
+    // A trail that never follows has nothing to creep, and neither has a crashed rider's, which isn't
+    // drawn from here any more.
+    if (trailSpeedRate < 1 && player.alive) {
       const duration = tickIntervalMs + GLIDE_LAG_MS
       tailX.value = withTiming(tailTarget.x, { duration, easing: Easing.linear })
       tailY.value = withTiming(tailTarget.y, { duration, easing: Easing.linear })
@@ -310,7 +314,7 @@ interface RiderLook {
   color: string
   effects: Effects
   // The round's end for this rider, or null while it's alive: where its head burst, in px, and the
-  // trail it was riding.
+  // trail it was riding. In a party the rest ride on.
   crash: { x: number; y: number; trail: GridCell[] } | null
 }
 
@@ -352,7 +356,8 @@ function Rider({ motion, look, cellPx, bounds }: { motion: RiderMotion; look: Ri
   const severedPath = useDerivedValue(() => partialTrailPath(severedCells.value, severedProgress.value, cellPx))
   // Round already decided for this player: every game's crash (RiderCrash), mounted the moment
   // `alive` flips false and gone with the next round's fresh rider. The head bursts apart,
-  // then the trail wipes itself out from head to tail, leaving nothing behind.
+  // then the trail wipes itself out from head to tail, leaving nothing behind (in a party it's no
+  // longer in the way of the rest, who ride on).
   if (look.crash) return <RiderCrash x={look.crash.x} y={look.crash.y} trail={look.crash.trail} cellPx={cellPx} headRadius={headRadius} trailWidth={trailWidth} color={look.color} />
   return (
     <>
@@ -391,48 +396,108 @@ function RiderOver({ motion, look, cellPx, bounds, deck }: { motion: RiderMotion
   )
 }
 
-export function GameBoard({ players, phase, tickIntervalMs, cellPx, grid, orientationMode, p1OnRight, tick, pickups, pickupColor, obstacles, obstacleColor, portals, overpass, deckColor, trailSpeedRate, wrapEdges }: GameBoardProps) {
-  // Read out here: the Canvas below runs its own renderer, so the theme can't be read inside Gates.
-  const gateColors = useGateColors()
-  const motion1 = useRiderMotion({ player: players[1], tickIntervalMs, cellPx, tick, trailSpeedRate })
-  const motion2 = useRiderMotion({ player: players[2], tickIntervalMs, cellPx, tick, trailSpeedRate })
-  const look1 = useRiderLook(players[1], cellPx)
-  const look2 = useRiderLook(players[2], cellPx)
-  const onboarding = phase === 'onboarding'
+// A rider as the board draws it.
+interface BoardRider {
+  seat: Player
+  motion: RiderMotion
+  look: RiderLook
+}
 
-  // The board's Skia tree, rendered again only when something other than a step changes: a step moves
-  // the riders through shared values (useRiderMotion). Rendering it re-records every piece of it,
-  // which a round's steps can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG
-  // Stylo 6"), so nothing a step changes belongs in this list. The Canvas is in it too: it registers a
-  // frame callback again each time it's rendered.
-  return useMemo(() => {
-    const bounds = { width: grid.cols * cellPx, height: grid.rows * cellPx }
-    const deck = overpass && { rect: overpassRect(overpass, cellPx), over: overpass.over }
-    return (
-      <View style={styles.container}>
-        <Canvas style={StyleSheet.absoluteFill}>
-          <Walls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} colors={{ 1: look1.color, 2: look2.color }} hidden={onboarding || wrapEdges} />
-          {/* Unlike Walls above, not hidden during onboarding - obstacle/portal/Overpass placement is
-          gameplay information a player needs to see before the round starts, not just a boundary
-          marker that clutters the countdown's own zone overlay. */}
-          <ArenaBlocks cells={obstacles} cellPx={cellPx} color={obstacleColor} />
-          <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
-          {overpass && <OverpassRoad overpass={overpass} cellPx={cellPx} color={obstacleColor} strokeWidth={WALL_STROKE_WIDTH} />}
-          <Powerups pickups={pickups} cellPx={cellPx} color={pickupColor} />
-          <Rider motion={motion1} look={look1} cellPx={cellPx} bounds={bounds} />
-          <Rider motion={motion2} look={look2} cellPx={cellPx} bounds={bounds} />
-          {/* The Overpass's deck over both riders, then what rides over it. */}
-          {overpass && deck && (
-            <>
-              <OverpassDeck overpass={overpass} cellPx={cellPx} color={obstacleColor} deckColor={deckColor} />
-              <RiderOver motion={motion1} look={look1} cellPx={cellPx} bounds={bounds} deck={deck} />
-              <RiderOver motion={motion2} look={look2} cellPx={cellPx} bounds={bounds} deck={deck} />
-            </>
-          )}
-        </Canvas>
-      </View>
-    )
-  }, [grid, cellPx, orientationMode, p1OnRight, onboarding, wrapEdges, obstacles, obstacleColor, portals, gateColors, overpass, deckColor, pickups, pickupColor, motion1, motion2, look1, look2])
+interface RidersProps {
+  seats: readonly Player[]
+  players: PlayerMap<PlayerState>
+  tickIntervalMs: number
+  cellPx: number
+  tick: number
+  trailSpeedRate: number
+  // The riders of the seats before these.
+  riders?: readonly BoardRider[]
+  children: (riders: readonly BoardRider[]) => ReactNode
+}
+
+const NO_RIDERS: readonly BoardRider[] = []
+
+// The round's riders' hooks, a component a seat and the last of them drawing what's handed them all, so
+// each seat has hooks of its own however many are in the round. The array it's handed is the same one
+// until something about a rider that isn't a step changes (RiderLook), which is what leaves the Canvas as
+// it is through one.
+function Riders({ seats, riders = NO_RIDERS, children, ...round }: RidersProps) {
+  const { players, tickIntervalMs, cellPx, tick, trailSpeedRate } = round
+  const [seat, ...rest] = seats
+  const player = players[seat]!
+  const motion = useRiderMotion({ player, tickIntervalMs, cellPx, tick, trailSpeedRate })
+  const look = useRiderLook(player, cellPx)
+  const all = useMemo(() => [...riders, { seat, motion, look }], [riders, seat, motion, look])
+  if (rest.length === 0) return children(all)
+  return (
+    <Riders {...round} seats={rest} riders={all}>
+      {children}
+    </Riders>
+  )
+}
+
+interface BoardCanvasProps extends Pick<GameBoardProps, 'seats' | 'cellPx' | 'grid' | 'orientationMode' | 'p1OnRight' | 'pickups' | 'pickupColor' | 'obstacles' | 'obstacleColor' | 'portals' | 'overpass' | 'deckColor' | 'wrapEdges'> {
+  riders: readonly BoardRider[]
+  colors: PlayerMap<string>
+  gateColors: GateColors
+  onboarding: boolean
+}
+
+// The board's Skia tree, rendered again only when something other than a step changes: a step moves
+// the riders through shared values (useRiderMotion). Rendering it re-records every piece of it,
+// which a round's steps can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG
+// Stylo 6"), so nothing a step changes belongs in these props. The Canvas is in it too: it registers a
+// frame callback again each time it's rendered.
+const BoardCanvas = memo(function BoardCanvas({ seats, cellPx, grid, orientationMode, p1OnRight, pickups, pickupColor, obstacles, obstacleColor, portals, overpass, deckColor, wrapEdges, riders, colors, gateColors, onboarding }: BoardCanvasProps) {
+  const bounds = { width: grid.cols * cellPx, height: grid.rows * cellPx }
+  const deck = overpass && { rect: overpassRect(overpass, cellPx), over: overpass.over }
+  return (
+    <View style={styles.container}>
+      <Canvas style={StyleSheet.absoluteFill}>
+        <Walls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={colors} hidden={onboarding || wrapEdges} />
+        {/* Unlike Walls above, not hidden during onboarding - obstacle/portal/Overpass placement is
+        gameplay information a player needs to see before the round starts, not just a boundary
+        marker that clutters the countdown's own zone overlay. */}
+        <ArenaBlocks cells={obstacles} cellPx={cellPx} color={obstacleColor} />
+        <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
+        {overpass && <OverpassRoad overpass={overpass} cellPx={cellPx} color={obstacleColor} strokeWidth={WALL_STROKE_WIDTH} />}
+        <Powerups pickups={pickups} cellPx={cellPx} color={pickupColor} />
+        {riders.map(({ seat, motion, look }) => (
+          <Rider key={seat} motion={motion} look={look} cellPx={cellPx} bounds={bounds} />
+        ))}
+        {/* The Overpass's deck over every rider, then what rides over it. */}
+        {overpass && deck && (
+          <>
+            <OverpassDeck overpass={overpass} cellPx={cellPx} color={obstacleColor} deckColor={deckColor} />
+            {riders.map(({ seat, motion, look }) => (
+              <RiderOver key={seat} motion={motion} look={look} cellPx={cellPx} bounds={bounds} deck={deck} />
+            ))}
+          </>
+        )}
+      </Canvas>
+    </View>
+  )
+})
+
+// Each rider's color, as one object that lasts the round: their state is a new object every step.
+function useRiderColors(players: PlayerMap<PlayerState>): PlayerMap<string> {
+  const { color: first } = players[1]
+  const { color: second } = players[2]
+  const third = players[3]?.color
+  const fourth = players[4]?.color
+  return useMemo(() => ({ 1: first, 2: second, 3: third, 4: fourth }), [first, second, third, fourth])
+}
+
+export function GameBoard({ players, phase, tickIntervalMs, tick, trailSpeedRate, ...board }: GameBoardProps) {
+  const { seats, cellPx } = board
+  const colors = useRiderColors(players)
+  // Read out here: the Canvas runs its own renderer, so the theme can't be read inside Gates.
+  const gateColors = useGateColors(colors)
+  return (
+    <Riders seats={seats} players={players} tickIntervalMs={tickIntervalMs} cellPx={cellPx} tick={tick} trailSpeedRate={trailSpeedRate}>
+      {(riders) => <BoardCanvas {...board} riders={riders} colors={colors} gateColors={gateColors} onboarding={phase === 'onboarding'} />}
+    </Riders>
+  )
 }
 
 const styles = StyleSheet.create({

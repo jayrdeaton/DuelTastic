@@ -7,7 +7,7 @@ import { addEffect, NO_EFFECTS } from '@/shared/powerups'
 import { TAG_SPEED_INTERVAL_MS, TAG_UNIT_PX } from '../constants'
 import { applyTagCpu, chooseTagCpuMove, shouldTagCpuActivate, type TagCpuDifficulty } from '../cpu'
 import { createTagState, startTag, tickTag } from '../engine'
-import type { TagArena, TagPowerup, TagSeat, TagState } from '../types'
+import type { TagArena, TagPowerup, TagState } from '../types'
 
 // Most of these play on Tag's old 22pt cells at its old 115ms normal pace, where the CPU's distances
 // (in units of those cells) are whole cells and it plays as it always did. The last ones play on a
@@ -33,7 +33,7 @@ interface Start {
   direction: Direction
 }
 
-function setup(p1: Start, p2: Start, { cols = 20, rows = 20, it = 2 as TagSeat, arena = 'open' as TagArena } = {}): TagState {
+function setup(p1: Start, p2: Start, { cols = 20, rows = 20, it = 2 as 1 | 2, arena = 'open' as TagArena } = {}): TagState {
   return startTag(createTagState({ grid: { cols, rows }, layout: 'faceToFace', arena, it, starts: { 1: p1, 2: p2 }, ...OLD }))
 }
 
@@ -116,7 +116,7 @@ describe('applyTagCpu', () => {
   })
 })
 
-const holding = (state: TagState, seat: TagSeat, held: TagPowerup): TagState => ({ ...state, players: { ...state.players, [seat]: { ...state.players[seat], held } } })
+const holding = (state: TagState, seat: 1 | 2, held: TagPowerup): TagState => ({ ...state, players: { ...state.players, [seat]: { ...state.players[seat], held } } })
 
 describe('the CPU with powerups', () => {
   // Seat 1 running, It (seat 2) two cells behind it.

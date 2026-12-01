@@ -1,13 +1,12 @@
 import { StyleSheet, View } from 'react-native'
 
-import { RoundOutcome } from '@/shared/match/types'
+import { PlayerMap, RoundOutcome } from '@/shared/match/types'
 
 export interface RoundHistoryPipsProps {
   // Oldest first - same order the score was actually built in, so the row reads left-to-right as
   // a timeline rather than a shuffled tally.
   roundHistory: RoundOutcome[]
-  p1Color: string
-  p2Color: string
+  colors: PlayerMap<string>
 }
 
 const DRAW_PIP_COLOR = '#9E9E9E'
@@ -16,11 +15,11 @@ const DRAW_PIP_COLOR = '#9E9E9E'
 // OnboardingOverlay (over the board, between rounds) and MatchOverlays' quit-confirmation dialog (the
 // actual stakes of walking away), so "the score so far" always reads as the same row of dots
 // rather than two different representations of the same data.
-export default function RoundHistoryPips({ roundHistory, p1Color, p2Color }: RoundHistoryPipsProps) {
+export default function RoundHistoryPips({ roundHistory, colors }: RoundHistoryPipsProps) {
   return (
     <View style={styles.pipRow}>
       {roundHistory.map((result, i) => (
-        <View key={i} style={[styles.pip, { backgroundColor: result.type === 'win' ? (result.winner === 1 ? p1Color : p2Color) : DRAW_PIP_COLOR }]} />
+        <View key={i} style={[styles.pip, { backgroundColor: result.type === 'win' ? colors[result.winner] : DRAW_PIP_COLOR }]} />
       ))}
     </View>
   )

@@ -24,11 +24,12 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 
 ## Features
 
-- **One app, one Home:** pick a game from the list, and its loadout opens on who's playing (seat 1). Each game shows its How to Play cards the first time it's opened, and its rules button replays them.
-- **Seat 2, kept across games:** each loadout's seat 2 button picks the CPU (three difficulties per game: Drone, Bot and Mainframe, or Snake's Garter, Rattler and King Cobra), Player 2, a saved profile, or Nobody (Snake only). It's saved for the whole pack, so the same two people stay set up from one game to the next. In 2 Player on a phone, players sit face to face, each steering in their own half of the screen.
+- **One app, one Home:** pick a game from the list, and its loadout opens on who's playing (seat 1). Each game shows its How to Play cards over the board the first time it's played, and its rules button replays them.
+- **Seat 2, kept across games:** each loadout's opponent button asks how many players, how many CPUs and their level (three per game: Drone, Bot and Mainframe, or Snake's Garter, Rattler and King Cobra; Snake can be played alone). It's saved for the whole pack, so the same people stay set up from one game to the next. CPUs take colors that stand apart from everyone's. In 2 Player on a phone, players sit face to face, each steering in their own half of the screen.
+- **Three and four riders:** on an iPad, a 10-inch Android tablet or at a computer, every game's opponent menu offers 2, 3 and 4 Players, and on any device CPUs can fill the seats left: one person against two or three of them, or two people beside one or two. Everyone steers in their own area (or on their own keys): the whole screen for one, a half for two, a quarter for four. A round goes on until one is left: last one riding in Trap, most ground in Turf, heats of Hot Potato in Tag, last snake alive in Snake. Each player reads their own countdown, place and Play Again the right way up.
 - **Controls:** swipe to steer on touch devices. On desktop web each player picks the mouse, WASD, the arrow keys, IJKL or the numpad, each with its own powerup key.
 - **Player profiles:** saved names, colors and tags, each edited on its own Edit Profile screen (from Profiles, or Settings' Profile row for whoever is in seat 1). A profile made from seat 1's Manage is picked for seat 1. On iOS the roster is shared with my other games through an App Group, and on games.infinitetoken.com through the browser's storage. A profile's color pick for a seat is kept for this pack only.
-- **Stats and achievements:** each game keeps its own stats and its own achievements (123 in all: Trap, Turf and Tag 30 each, Snake 33). One stats screen filters by player and by game, with per-profile and device-wide records, player rankings and day streaks. Unlocks show as toasts; in 2 Player each player's toasts face them in their own half.
+- **Stats and achievements:** each game keeps its own stats and its own achievements (123 in all: Trap, Turf and Tag 30 each, Snake 33), and five more are for rounds of three and four. One stats screen filters by player and by game, with per-profile and device-wide records, player rankings and day streaks. Unlocks show as toasts; in 2 Player each player's toasts face them in their own half.
 - **Settings:** your profile (or Profiles for a guest), sound, haptics, appearance, blur, Keep Awake, Edge Guard (an iOS option that makes system edge gestures need a second swipe during play), and Check for Updates. A match pauses when the app goes to the background and stays Paused until a player taps Resume.
 
 ## Under the hood
@@ -40,7 +41,7 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 - **Split-screen input.** In 2 Player each player gets their own gesture zone (`@tastic/split-screen`), and popovers stay in their own player's half. On web, pointer and keyboard input replace the gesture zones.
 - **Redux Toolkit + redux-persist.** One store, saved under `dueltastic:root`. Each game keeps its own keys (its settings per player, controls, achievements and How to Play progress), and the pack keeps seat 2, profiles, seat colors and app settings. Per-match state is never persisted.
 - **App lifecycle.** Leaving the app mid-match pauses it. The splash screen is held until the theme, fonts and profiles are ready (`@rific/splash-gate`). Over-the-air updates ship through `@rific/updater`, with failures shown as a toast.
-- **Tests.** 1087 Jest tests across 64 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
+- **Tests.** 1986 Jest tests across 103 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
 
 ## Built on
 

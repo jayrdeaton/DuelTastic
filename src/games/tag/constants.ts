@@ -16,10 +16,10 @@ export const TAG_UNIT_PX = 22
 // grid size: the pace Tag's 22pt cells rode at 150, 115 and 90ms.
 export const TAG_SPEED_INTERVAL_MS: Record<SpeedTier, number> = { slow: 55, normal: 42, fast: 33 }
 
-// How much faster It rides than the other rider, so a chase can end without a corner.
+// How much faster It rides than the other riders, so a chase can end without a corner.
 export const TAG_IT_SPEED = 1.15
 
-// How near It has to come to tag the other rider, head center to head center, in px: It's glow is
+// How near It has to come to tag another rider, head center to head center, in px: It's glow is
 // this big, so a rider touching it is It. Measured, not counted in cells, so it's the same at every
 // grid size (it was "within a cell" on 22pt cells, 22pt straight across and 31pt diagonally).
 export const TAG_REACH_PX = 28
@@ -30,8 +30,8 @@ export const TAG_REACH_PX = 28
 export const TAG_GLOW_OPACITY = 0.55
 export const TAG_GLOW_HOLD = 0.55
 
-// How long a new It stands frozen after being tagged: the other rider's head start, and what stops an
-// instant tag-back.
+// How long a new It stands frozen after being tagged (or as a heat starts): the others' head start, and
+// what stops an instant tag-back.
 export const TAG_FREEZE_MS = 1500
 
 // How long a rider stands dazed after riding into the edge or a pillar: what a bump costs, now that
@@ -45,6 +45,10 @@ export const TAG_TAIL_PX = 77
 export const TAG_TAIL_CELLS = Math.ceil(TAG_TAIL_PX / GRID_CELL_PX.small) + 3
 
 export const TAG_ROUND_SECONDS = [30, 60, 90] as const
+
+// How long a heat of a party's Hot Potato lasts, whatever the loadout's round length: whoever's It as it
+// ends is out, and the next starts at once, until one rider is left.
+export const TAG_HEAT_MS = 30000
 
 export const DEFAULT_TAG_OPTIONS: TagOptions = { rule: 'hotPotato', arena: 'pillars', roundSeconds: 60, powerups: [] }
 

@@ -20,8 +20,8 @@ export type AchievementDefinition = BaseAchievementDefinition<StatsState>
 export type DifficultyRecord = OutcomeRecord
 export type ColorStats = OutcomeRecord
 
-// The human's own vsCpu record - the human is always seat 1 in vsCpu mode (see cpuAi.ts's
-// CPU_PLAYER). currentWinStreak/bestWinStreak come from WinStreakState; a draw resets the streak
+// The human's own vsCpu record - the human is always seat 1 in vsCpu mode (see match/types.ts's
+// cpuSeatsFor). currentWinStreak/bestWinStreak come from WinStreakState; a draw resets the streak
 // just like a loss (see @tastic/achievements' applyWinStreak).
 export interface VsCpuStats extends OutcomeRecord, WinStreakState {
   byDifficulty: Record<CpuDifficulty, DifficultyRecord>

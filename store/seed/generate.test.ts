@@ -138,7 +138,7 @@ function generate(now: number) {
   const root: Record<string, unknown> = {
     sound: { enabled: false },
     profiles,
-    profileSelection: { 1: maya.id, 2: leo.id },
+    profileSelection: { 1: maya.id, 2: leo.id, 3: null, 4: null },
     seatColors: { lastGuestColor: { 1: P1, 2: P2 }, lastCpuColor: P2, profileColors: {} },
     ...Object.fromEntries(
       games.flatMap((g) => [

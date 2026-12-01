@@ -65,4 +65,35 @@ describe('startingStateFor', () => {
       }
     }
   })
+
+  it('starts four in the middle of their quarters, heading round in a pinwheel', () => {
+    const starts = ([1, 2, 3, 4] as const).map((player) => startingStateFor(player, { cols: 20, rows: 30 }, 'faceToFace', true, 4))
+    expect(starts).toEqual([
+      { head: { x: 4, y: 22 }, direction: 'up' },
+      { head: { x: 15, y: 7 }, direction: 'down' },
+      { head: { x: 15, y: 22 }, direction: 'left' },
+      { head: { x: 4, y: 7 }, direction: 'right' }
+    ])
+  })
+
+  it('gives seat 2 of three the middle of the far half', () => {
+    const starts = ([1, 2, 3] as const).map((player) => startingStateFor(player, { cols: 20, rows: 30 }, 'faceToFace', true, 3))
+    expect(starts).toEqual([
+      { head: { x: 4, y: 22 }, direction: 'up' },
+      { head: { x: 10, y: 7 }, direction: 'down' },
+      { head: { x: 15, y: 22 }, direction: 'left' }
+    ])
+  })
+
+  it.each([
+    [20, 30],
+    [21, 31],
+    [8, 8],
+    [147, 102]
+  ])('starts four alike on both sides of a %d x %d board', (cols, rows) => {
+    const [one, two, three, four] = ([1, 2, 3, 4] as const).map((player) => startingStateFor(player, { cols, rows }, 'faceToFace', true, 4).head)
+    const turned = ({ x, y }: { x: number; y: number }) => ({ x: cols - 1 - x, y: rows - 1 - y })
+    expect(two).toEqual(turned(one))
+    expect(four).toEqual(turned(three))
+  })
 })

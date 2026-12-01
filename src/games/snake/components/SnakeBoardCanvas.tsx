@@ -1,13 +1,13 @@
-// Renders the shared, unrotated board for every mode (Solo / Vs CPU / 2 Player) - see the plan's
+// Renders the shared, unrotated board for every mode (Solo / Vs CPU / 2 Player / a party) - see the plan's
 // "Rendering (SnakeBoard.tsx)" section. ONE Canvas, drawn once, containing every alive snake in the
 // same coordinate space (never duplicated/rotated per player - that idea was superseded; only small
 // HUD/dialog decoration rotates per seat, via @tastic/core elsewhere, never the board itself,
 // matching how Trap's own face-to-face arena already works).
 //
 // Each snake's body renders as a smooth, undulating centerline (steps 1-5 below) rather than rigid
-// grid blocks, with a thin theme-tertiary centerline accent traced down its back (step 6), a
+// grid blocks, with a thin accent centerline traced down its back (step 6, in useAccentColor's color), a
 // triangular head unaffected by the undulation - with eyes, a nested accent badge in that same raw
-// tertiary color, and an occasional tongue flick (step 7) - a pulsing food dot (step 8), and a brief
+// color, and an occasional tongue flick (step 7) - a pulsing food dot (step 8), and a brief
 // whole-board flash on game over (step 9) - deliberately NOT Trap's trail-glide/sever/death-
 // explosion system, which
 // is tuned for a permanent multi-player trail Snake doesn't have (see the plan's own note on this).
@@ -16,7 +16,7 @@
 // take on "crash then animate out" than Trap's own explosion+wipe, gating PlayScreen.tsx's
 // GameOverDialog until the slowest dying snake's fade finishes.
 import { getColorRoles, useAutoPaperTheme } from '@rific/auto-paper'
-import { Canvas, Circle, createPicture, Group, PaintStyle, Path, Picture, Rect, type SkCanvas, type SkColor, Skia, type SkPaint, type SkPath, StrokeCap, StrokeJoin } from '@shopify/react-native-skia'
+import { Canvas, Circle, createPicture, Group, PaintStyle, Picture, Rect, type SkCanvas, type SkColor, Skia, type SkPaint, type SkPath, StrokeCap, StrokeJoin } from '@shopify/react-native-skia'
 import { cellToPixel } from '@tastic/grid'
 import { MysteryPickup } from '@tastic/sprites/shapes'
 import { Fragment, useCallback, useEffect, useMemo, useRef } from 'react'
@@ -25,17 +25,24 @@ import { Easing, type FrameInfo, type SharedValue, useDerivedValue, useFrameCall
 
 import { SNAKE_DEATH_FADE_BAND_CELLS, SNAKE_POWERUP_EFFECT_COLORS, SNAKE_POWERUP_PICKUP_RADIUS_RATIO, SNAKE_POWERUP_PULSE_DURATION_MS, SNAKE_POWERUP_PULSE_SCALE, SNAKE_POWERUP_SPAWN_FADE_MS, snakeDeathFadeMs } from '@/games/snake/constants/snake'
 import { type SeatSplit, useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { Direction, GridCell, GridSize, SnakeEntity, SnakeGameState, SnakePortal, SnakePowerupPickup, SnakeTunnel } from '@/games/snake/types'
+import { Direction, GridCell, GridSize, PlayerMap, SnakeEntity, SnakeGameState, SnakeId, SnakePortal, SnakePowerupPickup, SnakeTunnel } from '@/games/snake/types'
+import { partyAccent } from '@/games/snake/utils/accentColor'
 import { advanceSnake, latestBody, queueSnakeStep, restingSnake, type SnakeGlide, snakeProgress, turnSnake } from '@/games/snake/utils/snakeGlide'
 import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
+import type { GateColors } from '@/shared/match/gateColors'
 import { Gates, useGateColors } from '@/shared/match/Gates'
 import { MAX_FRAME_MS } from '@/shared/match/glideClock'
-import { splitWallPath } from '@/shared/match/SplitWalls'
+import { SplitWalls } from '@/shared/match/SplitWalls'
 import { boardStructureColor } from '@/shared/match/structureColor'
 
 export interface SnakeBoardProps {
+  // One to four, the same for a whole game.
   snakes: SnakeEntity[]
-  food: GridCell
+  // One piece, or a party's two (constants/snake.ts's SNAKE_PARTY_FOOD_COUNT), each keeping its place in
+  // the list.
+  food: readonly GridCell[]
+  // Every seat's color, for the gates (useGateColors) and the accent (useAccentColor).
+  colors: PlayerMap<string>
   // Static per-round board features from the selected arena (see utils/arenas.ts) - all three
   // default-empty-shaped ('open' produces none of them), so every one of these props is always
   // present and safe to render unconditionally.
@@ -61,6 +68,9 @@ export interface SnakeBoardProps {
   // signal needed). Only ever used to hide Walls during it - see that component's own comment.
   onboarding: boolean
 }
+
+// What each board below is handed: the same, with the gates' colors and the accent worked out.
+type BoardProps = Omit<SnakeBoardProps, 'colors'> & { gateColors: GateColors; accentColor: string }
 
 // Same role Trap's GameBoard.tsx gives its identically-named constant - no reason for this
 // board's own boundary stroke to read any thicker or thinner than that one does.
@@ -870,7 +880,7 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
 
   // Body - the wider, vivid outline layer first, then the narrower container-fill layer on top of
   // it, leaving a thin ring of the outline color showing around the fill everywhere along the
-  // body's own varying width. Then the centerline accent, a thin theme-tertiary line over the fill.
+  // body's own varying width. Then the centerline accent, a thin line over the fill.
   paint.setStyle(PaintStyle.Stroke)
   paint.setStrokeCap(StrokeCap.Round)
   paint.setStrokeJoin(StrokeJoin.Round)
@@ -885,7 +895,7 @@ export function drawSnake(canvas: SkCanvas, look: SnakeLook, motion: SnakeMotion
   if (stub) strokePath(canvas, paint, stub.path, accentColor, stub.fillWidth * BELLY_ACCENT_WIDTH_FRACTION, BELLY_ACCENT_OPACITY * fadeFactorForDist(stub.dist, total, deathProgress, bandPx))
 
   // Step 7 - the head: unaffected by the wave, filled with the snake's own full color, its badge
-  // in the tertiary on top. It sits at exactly `dist = total`, the last point the tail-to-head
+  // in the accent on top. It sits at exactly `dist = total`, the last point the tail-to-head
   // sweep reaches, so it fades out right as the rest of the body finishes disappearing.
   const head = centers[centers.length - 1]
   const angle = headingAngle(glide, progress, motion.direction, grid)
@@ -980,6 +990,7 @@ interface SnakeValues {
 }
 
 interface DrawnSnake {
+  id: SnakeId
   values: SnakeValues
   look: SnakeLook
   phaseOffset: number
@@ -990,7 +1001,7 @@ interface DrawnSnake {
 // a step (a box, an effect, a crash): see SnakeBoard. And nothing here reads a shared value back on the
 // JS thread, which waits for the UI thread to be done with its frame, most of 50 ms on an LG Stylo 6.
 function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColor }: { snake: SnakeEntity; tick: number; tickIntervalMs: number; phase: SharedValue<number>; accentColor: string; surfaceColor: string }): DrawnSnake {
-  const { body, direction, alive, score, color, effects } = snake
+  const { id, body, direction, alive, score, color, effects } = snake
 
   // The glide from commit to commit (utils/snakeGlide.ts), moved on every frame.
   const glide = useSharedValue(restingSnake(body, direction))
@@ -1131,17 +1142,18 @@ function useSnake({ snake, tick, tickIntervalMs, phase, accentColor, surfaceColo
   const controlRingColor = effects.control ? SNAKE_POWERUP_EFFECT_COLORS[effects.control.type] : null
   const shieldRingColor = effects.shield ? SNAKE_POWERUP_EFFECT_COLORS.scales : null
 
-  // A small fixed per-snake phase offset (id-based, not random) so two snakes on the same board
+  // A small fixed per-snake phase offset (id-based, not random) so snakes on the same board
   // don't undulate in perfect lockstep - purely cosmetic variety, not called for by the plan but
   // harmless and cheap since it's just an additive constant on the shared driver.
-  const phaseOffset = (snake.id - 1) * 1.3
+  const phaseOffset = (id - 1) * 1.3
   return useMemo(
     () => ({
+      id,
       values: { glide, headScale, tongue, deathProgress, deathPhase },
       look: { color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor },
       phaseOffset
     }),
-    [glide, headScale, tongue, deathProgress, deathPhase, color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor, phaseOffset]
+    [id, glide, headScale, tongue, deathProgress, deathPhase, color, fillColor, accentColor, alive, speedRingColor, controlRingColor, shieldRingColor, phaseOffset]
   )
 }
 
@@ -1160,6 +1172,9 @@ function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnS
   // it gently slithering in place. Freezing the PHASE, not the amplitude, is what lets a corpse hold its
   // last-committed S-curve while it fades (a zeroed amplitude snapped it ramrod straight).
   const picture = useDerivedValue(() => {
+    // Faded away: nothing of it is drawn (drawSnake's every opacity is 0), so there's nothing to work out
+    // for it while a party's other snakes play on.
+    if (deathProgress.value >= 1) return createPicture(() => undefined)
     const { prev, curr, direction } = glide.value.steps[0]
     const motion: SnakeMotion = {
       prevBody: prev,
@@ -1192,9 +1207,20 @@ function SnakePicture({ snake, phase, wavePhaseScale, metrics }: { snake: DrawnS
 // which has no equivalent here. Reuses the same continuous `phase` driver as the snakes' own
 // undulation (rather than a second withRepeat loop) so the radius is a literal sine of that shared
 // clock, per the plan's "sine pulse" wording, and so the whole board animates off one driver.
+// Where a piece of food is, in px: a shared value, so eating it renders nothing on the board again.
+type FoodAt = SharedValue<{ x: number; y: number }>
+
+function useFoodAt(piece: GridCell, cellPx: number): FoodAt {
+  const { x, y } = cellCenter(piece, cellPx)
+  const at = useSharedValue({ x, y })
+  useEffect(() => {
+    at.value = { x, y }
+  }, [at, x, y])
+  return at
+}
+
 interface FoodDotProps {
-  // Where it is, in px: a shared value, so eating it renders nothing on the board again.
-  at: SharedValue<{ x: number; y: number }>
+  at: FoodAt
   cellPx: number
   phase: SharedValue<number>
   color: string
@@ -1215,8 +1241,8 @@ function FoodDot({ at, cellPx, phase, color }: FoodDotProps) {
 }
 
 // Marks the grid's own actual pixel bounds - without this, there's no way to see where a fatal edge
-// actually is until you've already crashed into it. Two-snake modes split the outline by physical
-// zone via shared splitWallPath, each half in that snake's own snake.color - mirroring Trap's
+// actually is until you've already crashed into it. With more than one snake the outline is split by
+// physical zone via the shared SplitWalls, each snake's part in its own snake.color - mirroring Trap's
 // identical Walls (down to "whose wall is whose" being visible at a glance), just sourced from each
 // snake's own identity color instead of the theme's primary/secondary roles: unlike Trap
 // (whose two "player colors" ARE literally themeColors.primary/secondary, see PlayScreen.tsx there -
@@ -1232,19 +1258,16 @@ function FoodDot({ at, cellPx, phase, color }: FoodDotProps) {
 // instead of reading straight off `phase`: the boundary marker is only meaningful once a round is
 // actually live, and it visually clutters the countdown's own player-zone overlay
 // (OnboardingOverlay.tsx).
-function Walls({ color1, color2, grid, cellPx, split, hidden }: { color1: string; color2: string | null; grid: GridSize; cellPx: number; split: SeatSplit; hidden: boolean }) {
+function Walls({ snakes, grid, cellPx, split, hidden }: { snakes: readonly DrawnSnake[]; grid: GridSize; cellPx: number; split: SeatSplit; hidden: boolean }) {
   if (hidden) return null
 
-  if (color2 === null) {
-    return <Rect x={0} y={0} width={grid.cols * cellPx} height={grid.rows * cellPx} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color1} />
+  if (snakes.length === 1) {
+    // Half its stroke in from the edge, as SplitWalls' are, so all of it is on the board.
+    return <Rect x={WALL_STROKE_WIDTH / 2} y={WALL_STROKE_WIDTH / 2} width={grid.cols * cellPx - WALL_STROKE_WIDTH} height={grid.rows * cellPx - WALL_STROKE_WIDTH} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snakes[0].look.color} />
   }
 
-  return (
-    <>
-      <Path path={splitWallPath(grid, cellPx, split.orientationMode, split.p1OnRight, 1)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color1} />
-      <Path path={splitWallPath(grid, cellPx, split.orientationMode, split.p1OnRight, 2)} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={color2} />
-    </>
-  )
+  const colors = Object.fromEntries(snakes.map(({ id, look }) => [id, look.color])) as PlayerMap<string>
+  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={split.orientationMode} p1OnRight={split.p1OnRight} seats={snakes.map(({ id }) => id)} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
 }
 
 // Step 9 - game-over flash: a brief whole-board opacity pulse the instant `phase` transitions to
@@ -1333,10 +1356,11 @@ function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; ce
   )
 }
 
-// The board's own accent color for food - theme primary/secondary are now live P1/P2 seat colors
-// (see the shell's loadout and seat colors), so food reads through tertiary instead: the same
-// third color, maximally distinct from both seats', that every snake's own centerline accent below
-// already uses (see drawSnake) - a neutral role, not either player's own. Obstacles/tunnels are the
+// The board's own accent color for food (useAccentColor) - theme primary/secondary are now live P1/P2
+// seat colors (see the shell's loadout and seat colors), so food reads through tertiary instead: the
+// same third color, maximally distinct from both seats', that every snake's own centerline accent below
+// already uses (see drawSnake) - a neutral role, not either player's own. A party's is as distinct from
+// every snake's (partyAccent). Obstacles/tunnels are the
 // pack's arena gray (boardStructureColor, the same as every game's; they were the theme's outline,
 // which is tinted toward player 1's color) - distinguished from each other by shape, not color.
 // Boxes are the theme's text color (white on the dark board, near-black on the light one): no seat,
@@ -1346,19 +1370,12 @@ function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; ce
 // out), at the size of Snake's own boxes (they were rings in secondaryContainer, a shade of player 2's
 // color).
 // First-pass color choices - verify visually against the app's actual light/dark palettes.
-function useBoard({ food, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tickIntervalMs, wrapEdges, onboarding }: SnakeBoardProps, wave: SharedValue<number>, snake1: DrawnSnake, snake2: DrawnSnake | null) {
+function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tickIntervalMs, wrapEdges, onboarding }: BoardProps, wave: SharedValue<number>, food: readonly FoodAt[], snakes: readonly DrawnSnake[]) {
   const { colors } = useAutoPaperTheme()
-  const { tertiary, onSurface } = colors
+  const { onSurface } = colors
   const structureColor = boardStructureColor(colors)
-  const gateColors = useGateColors()
   // The window's shape (or a computer), as TouchInputLayer's zones split it, so the two can't disagree.
   const { orientationMode, p1OnRight } = useSeatSplit()
-
-  const { x: foodX, y: foodY } = cellCenter(food, cellPx)
-  const foodAt = useSharedValue({ x: foodX, y: foodY })
-  useEffect(() => {
-    foodAt.value = { x: foodX, y: foodY }
-  }, [foodAt, foodX, foodY])
 
   // Ties the wave's own temporal speed to the snakes' actual forward pace rather than the fixed,
   // independent WAVE_SPEED constant useContinuousPhase's driver runs at (that constant is tuned for
@@ -1372,7 +1389,7 @@ function useBoard({ food, obstacles, portals, tunnels, pickups, phase, cellPx, g
   const wavePhaseScale = bodyWaveSpeed / WAVE_SPEED
 
   // The board's Skia tree, rendered again only when something other than a step changes: a step moves
-  // the snakes and the food through shared values (useSnake, foodAt). Rendering it re-records every
+  // the snakes and the food through shared values (useSnake, useFoodAt). Rendering it re-records every
   // piece of it, reading every animated value on it back from the UI thread, which a round's steps
   // can't wait for on a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a
   // step changes belongs in this list.
@@ -1380,37 +1397,110 @@ function useBoard({ food, obstacles, portals, tunnels, pickups, phase, cellPx, g
     const metrics: SnakeMetrics = { cellPx, cols: grid.cols, rows: grid.rows, portals, frequency: (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx), amplitude: WAVE_AMPLITUDE_RATIO * cellPx, rampLength: WAVE_RAMP_CELLS * cellPx, bandPx: SNAKE_DEATH_FADE_BAND_CELLS * cellPx }
     return (
       <Canvas style={StyleSheet.absoluteFill}>
-        <Walls color1={snake1.look.color} color2={snake2?.look.color ?? null} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} hidden={wrapEdges || onboarding} />
+        <Walls snakes={snakes} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} hidden={wrapEdges || onboarding} />
         <Obstacles obstacles={obstacles} cellPx={cellPx} color={structureColor} />
         <Tunnels tunnels={tunnels} cellPx={cellPx} color={structureColor} />
         <Gates portals={portals} cellPx={cellPx} colors={gateColors} radius={cellPx * SNAKE_POWERUP_PICKUP_RADIUS_RATIO} />
-        <FoodDot at={foodAt} cellPx={cellPx} phase={wave} color={tertiary} />
+        {food.map((at, i) => (
+          <FoodDot key={i} at={at} cellPx={cellPx} phase={wave} color={accentColor} />
+        ))}
         <Pickups pickups={pickups} cellPx={cellPx} color={onSurface} />
-        <SnakePicture snake={snake1} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />
-        {snake2 && <SnakePicture snake={snake2} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />}
+        {snakes.map((snake) => (
+          <SnakePicture key={snake.id} snake={snake} phase={wave} wavePhaseScale={wavePhaseScale} metrics={metrics} />
+        ))}
         <GameOverFlash phase={phase} grid={grid} cellPx={cellPx} />
       </Canvas>
     )
-  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, tertiary, onSurface, foodAt, wave, wavePhaseScale, snake1, snake2, phase])
+  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, accentColor, onSurface, food, wave, wavePhaseScale, snakes, phase])
 }
 
-function SoloBoard(props: SnakeBoardProps) {
+// What every snake on the board is drawn from besides itself.
+function useSnakes({ tick, tickIntervalMs, accentColor }: BoardProps) {
   const { colors } = useAutoPaperTheme()
   const wave = useContinuousPhase()
-  const round = { tick: props.tick, tickIntervalMs: props.tickIntervalMs, phase: wave, accentColor: colors.tertiary, surfaceColor: colors.surface }
-  return useBoard(props, wave, useSnake({ snake: props.snakes[0], ...round }), null)
+  return { wave, round: { tick, tickIntervalMs, phase: wave, accentColor, surfaceColor: colors.surface } }
 }
 
-function DuelBoard(props: SnakeBoardProps) {
-  const { colors } = useAutoPaperTheme()
-  const wave = useContinuousPhase()
-  const round = { tick: props.tick, tickIntervalMs: props.tickIntervalMs, phase: wave, accentColor: colors.tertiary, surfaceColor: colors.surface }
+function SoloBoard(props: BoardProps) {
+  const { wave, round } = useSnakes(props)
+  const food = useFoodAt(props.food[0], props.cellPx)
+  const snake = useSnake({ snake: props.snakes[0], ...round })
+  return useBoard(
+    props,
+    wave,
+    useMemo(() => [food], [food]),
+    useMemo(() => [snake], [snake])
+  )
+}
+
+function DuelBoard(props: BoardProps) {
+  const { wave, round } = useSnakes(props)
+  const food = useFoodAt(props.food[0], props.cellPx)
   const snake1 = useSnake({ snake: props.snakes[0], ...round })
   const snake2 = useSnake({ snake: props.snakes[1], ...round })
-  return useBoard(props, wave, snake1, snake2)
+  return useBoard(
+    props,
+    wave,
+    useMemo(() => [food], [food]),
+    useMemo(() => [snake1, snake2], [snake1, snake2])
+  )
 }
 
-// One snake (Solo) or two, the same for a whole game.
-export function SnakeBoard(props: SnakeBoardProps) {
-  return props.snakes.length === 1 ? <SoloBoard {...props} /> : <DuelBoard {...props} />
+// A party's three or four, with two pieces of food.
+function TrioBoard(props: BoardProps) {
+  const { wave, round } = useSnakes(props)
+  const food1 = useFoodAt(props.food[0], props.cellPx)
+  const food2 = useFoodAt(props.food[1], props.cellPx)
+  const snake1 = useSnake({ snake: props.snakes[0], ...round })
+  const snake2 = useSnake({ snake: props.snakes[1], ...round })
+  const snake3 = useSnake({ snake: props.snakes[2], ...round })
+  return useBoard(
+    props,
+    wave,
+    useMemo(() => [food1, food2], [food1, food2]),
+    useMemo(() => [snake1, snake2, snake3], [snake1, snake2, snake3])
+  )
+}
+
+function QuartetBoard(props: BoardProps) {
+  const { wave, round } = useSnakes(props)
+  const food1 = useFoodAt(props.food[0], props.cellPx)
+  const food2 = useFoodAt(props.food[1], props.cellPx)
+  const snake1 = useSnake({ snake: props.snakes[0], ...round })
+  const snake2 = useSnake({ snake: props.snakes[1], ...round })
+  const snake3 = useSnake({ snake: props.snakes[2], ...round })
+  const snake4 = useSnake({ snake: props.snakes[3], ...round })
+  return useBoard(
+    props,
+    wave,
+    useMemo(() => [food1, food2], [food1, food2]),
+    useMemo(() => [snake1, snake2, snake3, snake4], [snake1, snake2, snake3, snake4])
+  )
+}
+
+// A board for each number of snakes, since each snake has hooks of its own (useSnake): it's the same for a
+// whole game.
+const BOARDS = [SoloBoard, DuelBoard, TrioBoard, QuartetBoard]
+
+// The food's color and the stripe's down every snake's back: the theme's tertiary, or in a party one worked out
+// from every snake's.
+function useAccentColor({ 1: first, 2: second, 3: third, 4: fourth }: PlayerMap<string>): string {
+  const { colors, dark } = useAutoPaperTheme()
+  return useMemo(
+    () =>
+      third
+        ? partyAccent(
+            [first, second, third, fourth].filter((color) => color !== undefined),
+            dark
+          )
+        : colors.tertiary,
+    [first, second, third, fourth, dark, colors.tertiary]
+  )
+}
+
+export function SnakeBoard({ colors, ...board }: SnakeBoardProps) {
+  const accentColor = useAccentColor(colors)
+  const gateColors = useGateColors(colors, accentColor)
+  const Board = BOARDS[board.snakes.length - 1]
+  return <Board {...board} gateColors={gateColors} accentColor={accentColor} />
 }

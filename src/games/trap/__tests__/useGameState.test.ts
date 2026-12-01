@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react-native'
 
 import { SPEED_RAMP_DECREMENT_MS, SPEED_RAMP_INTERVAL_MS, SPEED_TIER_INTERVAL_MS } from '@/games/trap/constants/game'
 import { useGameState } from '@/games/trap/hooks/useGameState'
-import { RoundSettings } from '@/games/trap/types'
+import { Player, RoundSettings } from '@/games/trap/types'
 
 // Deterministic, fake-timer-compatible rAF - jest-expo's own RN environment may already define
 // requestAnimationFrame through a scheduler that isn't guaranteed to advance with
@@ -20,7 +20,7 @@ function installFakeRaf() {
   }
 }
 
-const SETTINGS: RoundSettings = { speedTier: 'fast', speedRampEnabled: false, gameMode: 'twoPlayer', cpuDifficulty: 'normal', gridSizeTier: 'medium', trailSpeedTier: 'off', controlScheme: { 1: 'wasd', 2: 'arrows' }, enabledPowerups: [], arenaVariant: 'open', extendIntoSafeArea: false, wrapEdges: false }
+const SETTINGS: RoundSettings = { speedTier: 'fast', speedRampEnabled: false, gameMode: 'twoPlayer', cpuDifficulty: 'normal', gridSizeTier: 'medium', trailSpeedTier: 'off', controlScheme: { 1: 'wasd', 2: 'arrows' }, enabledPowerups: [], arenaVariant: 'open', extendIntoSafeArea: false, partyFullScreen: true, wrapEdges: false }
 const CPU_SETTINGS: RoundSettings = { ...SETTINGS, gameMode: 'vsCpu', cpuDifficulty: 'hard' }
 const COLORS = { 1: '#3B82F6', 2: '#EF4444' }
 const ORIENTATION = 'faceToFace'
@@ -90,6 +90,65 @@ describe('useGameState', () => {
     // A U-turn: only both swipes, one a tick, can leave it heading back the way it came.
     expect(result.current.state.players[1].alive).toBe(true)
     expect(result.current.state.players[1].direction).toBe(back)
+  })
+
+  describe('a party round', () => {
+    const PARTY_SETTINGS: RoundSettings = { ...SETTINGS, gameMode: 'party' }
+    const PARTY_COLORS = { ...COLORS, 3: '#4CAF50', 4: '#FDD835' }
+    const SEATS: readonly Player[] = [1, 2, 3, 4]
+    const party = (width: number, height: number) => renderHook(() => useGameState(width, height, PARTY_SETTINGS, PARTY_COLORS, ORIENTATION, P1_ON_RIGHT, undefined, false, SEATS))
+
+    it('takes four turns made inside one tick, every rider its own, rendering nothing for any of them', async () => {
+      let renders = 0
+      const { result } = await renderHook(() => {
+        renders += 1
+        return useGameState(2000, 2000, PARTY_SETTINGS, PARTY_COLORS, ORIENTATION, P1_ON_RIGHT, undefined, false, SEATS)
+      })
+      await act(async () => {
+        result.current.beginPlaying()
+      })
+      // A tick in, so all four are next taken by one tick.
+      while (result.current.state.tick === 0) {
+        await act(async () => {
+          jest.advanceTimersByTime(16)
+        })
+      }
+      const { tick } = result.current.state
+      const turns = { 1: 'left', 2: 'right', 3: 'up', 4: 'down' } as const
+      const before = renders
+      await act(async () => {
+        for (const seat of SEATS) result.current.turn(seat, turns[seat])
+      })
+      expect(renders).toBe(before)
+
+      while (result.current.state.tick === tick) {
+        await act(async () => {
+          jest.advanceTimersByTime(16)
+        })
+      }
+      expect(result.current.state.tick).toBe(tick + 1)
+      for (const seat of SEATS) expect(result.current.state.players[seat]!.direction).toBe(turns[seat])
+    })
+
+    it('rides on when a rider goes out, and brings everyone back for the next round', async () => {
+      // Each rider straight on at the edge it's heading for: the board is wide, so seats 1 and 2 go first.
+      const { result } = await party(2000, 400)
+      await act(async () => {
+        result.current.beginPlaying()
+      })
+      await act(async () => {
+        jest.advanceTimersByTime(3000)
+      })
+      expect(result.current.state.phase).toBe('playing')
+      expect(result.current.state.out).toEqual({ 1: 3, 2: 3 })
+
+      await act(async () => {
+        result.current.rematch()
+      })
+      expect(result.current.state.phase).toBe('onboarding')
+      expect(result.current.state.out).toEqual({})
+      for (const seat of SEATS) expect(result.current.state.players[seat]!.alive).toBe(true)
+    })
   })
 
   it('keeps a laggy trailSpeedTier shorter than the classic tier over the same run', async () => {

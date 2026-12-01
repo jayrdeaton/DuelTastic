@@ -4,12 +4,12 @@ import { Icon } from 'react-native-paper'
 
 import { SNAKE_POWERUP_ICONS } from '@/games/snake/constants/snake'
 import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { SnakeId, SnakePowerupType } from '@/games/snake/types'
+import { SnakePowerupType } from '@/games/snake/types'
 
 export interface SnakePowerupHudProps {
   // What each snake is holding: the same object from one render to the next until either changes,
   // since it's memoized (see SnakePowerupHud).
-  held: Record<SnakeId, SnakePowerupType | null>
+  held: Record<1 | 2, SnakePowerupType | null>
   // Snake 2 doesn't exist, so it has no badge.
   solo: boolean
 }
@@ -27,7 +27,7 @@ function HeldItemBadge({ heldPowerup }: { heldPowerup: SnakePowerupType | null }
   return <View style={styles.badge}>{heldPowerup && <Icon source={SNAKE_POWERUP_ICONS[heldPowerup]} size={16} color='rgba(255,255,255,0.85)' />}</View>
 }
 
-// Corner-positioned held-item badge per snake, mirroring Trap's PowerupHud.tsx. Corner picked
+// Corner-positioned held-item badge per snake in a round for one or two (a party has SnakePartyHud), mirroring Trap's PowerupHud.tsx. Corner picked
 // per snake from the shared orientationMode/p1OnRight reading (the same "is this seat on the right"
 // convention SnakeBoardCanvas.tsx's wallPath and TouchInputLayer.tsx's zone split already use), so
 // each badge always sits in that snake's own zone rather than a side fixed regardless of how the

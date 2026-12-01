@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { MAX_TICK_DT_MS, SPEED_RAMP_DECREMENT_MS, SPEED_RAMP_MIN_INTERVAL_MS, SPEED_TIER_INTERVAL_MS, TRAIL_SPEED_RATE } from '@/games/trap/constants/game'
-import { Direction, GameState, OrientationMode, Player, RoundSettings } from '@/games/trap/types'
-import { playCpu } from '@/games/trap/utils/cpuAi'
-import { applyActivation, applyTurnIntent, buildPortalLookup, computeTickIntervalMs, createInitialGameState, startPlaying, tickGame } from '@/games/trap/utils/gameEngine'
+import { Direction, GameState, OrientationMode, Player, PlayerMap, RoundSettings } from '@/games/trap/types'
+import { playCpus } from '@/games/trap/utils/cpuAi'
+import { applyActivation, applyTurnIntent, buildPortalLookup, computeTickIntervalMs, createInitialGameState, endWithoutPeople, startPlaying, tickGame } from '@/games/trap/utils/gameEngine'
 import { GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
+import { cpuSeatsFor, TWO_SEATS } from '@/shared/match/types'
 
 // The round as shown, and the interval the last tick advanced by: exposed so the board can animate
 // each player's head gliding into its new cell over exactly that duration (see GameBoard.tsx) instead
@@ -23,14 +24,16 @@ const MAX_CATCH_UP_TICKS = 4
 // setting. safeAreaInsetsPx defaults to all-zero - see GameRound's own comment on GameRoundProps
 // for why the caller is what decides whether it's actually the device's real insets or zeroed out.
 // paused (Settings, the quit confirmation or the Paused dialog is open, see GameRound) halts the tick
-// loop below without leaving 'playing'.
-export function useGameState(width: number, height: number, settings: RoundSettings, colors: Record<Player, string>, orientationMode: OrientationMode, p1OnRight: boolean, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, paused: boolean = false) {
-  const { arenaVariant, cpuDifficulty, enabledPowerups, gameMode, speedRampEnabled, speedTier, trailSpeedTier, wrapEdges } = settings
+// loop below without leaving 'playing'. seats is every rider in the round, a round for two by default, and
+// cpuSeats the ones the CPU has, seat 2 of a round against it by default (the same arrays from one render
+// to the next, as MatchRoundProps' are).
+export function useGameState(width: number, height: number, settings: RoundSettings, colors: PlayerMap<string>, orientationMode: OrientationMode, p1OnRight: boolean, safeAreaInsetsPx: { top: number; right: number; bottom: number; left: number } = { top: 0, right: 0, bottom: 0, left: 0 }, paused: boolean = false, seats: readonly Player[] = TWO_SEATS, cpuSeats: readonly Player[] = cpuSeatsFor(settings.gameMode)) {
+  const { arenaVariant, cpuDifficulty, enabledPowerups, speedRampEnabled, speedTier, trailSpeedTier, wrapEdges } = settings
   const cellPx = GRID_CELL_PX[settings.gridSizeTier]
 
   // The interval is seeded from the base tier (scaled to the active cell size) so the very first tick
   // has a sane duration to animate against before any real tick has happened yet.
-  const fresh = useCallback((): ShownRound => ({ state: createInitialGameState(width, height, orientationMode, colors, cellPx, p1OnRight, arenaVariant, safeAreaInsetsPx), tickIntervalMs: scaleMsForCellPx(SPEED_TIER_INTERVAL_MS[speedTier], cellPx) }), [width, height, orientationMode, colors, cellPx, p1OnRight, arenaVariant, speedTier, safeAreaInsetsPx])
+  const fresh = useCallback((): ShownRound => ({ state: createInitialGameState(width, height, orientationMode, colors, cellPx, p1OnRight, arenaVariant, safeAreaInsetsPx, seats), tickIntervalMs: scaleMsForCellPx(SPEED_TIER_INTERVAL_MS[speedTier], cellPx) }), [width, height, orientationMode, colors, cellPx, p1OnRight, arenaVariant, speedTier, safeAreaInsetsPx, seats])
   const [shown, setShown] = useState(fresh)
   // The round as played. Ticks run on it in the frame loop below, and React is handed the result once
   // a frame. They used to run inside setState updaters, so inside React's render of the whole round:
@@ -100,13 +103,15 @@ export function useGameState(width: number, height: number, settings: RoundSetti
     // A round's portals never change (see GameState's own comment), so one lookup serves every tick.
     const portals = buildPortalLookup(liveRef.current.state.portals)
 
-    // One tick of the round: the CPU decides its turn for THIS tick immediately before it's applied,
-    // same cadence a human's queued swipe would land at, so the bot's move and the tick that consumes
+    const people = seats.filter((seat) => !cpuSeats.includes(seat))
+
+    // One tick of the round: the CPUs decide their turns for THIS tick immediately before it's applied,
+    // same cadence a human's queued swipe would land at, so a bot's move and the tick that consumes
     // it commit together, and its board (`occupied`) is the tick's own.
     const playTick = (before: GameState): GameState => {
-      if (gameMode !== 'vsCpu') return tickGame(before, undefined, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges)
-      const { state: decided, occupied } = playCpu(before, cpuDifficulty, { powerups: enabledPowerups.length > 0, portals, wrapEdges })
-      return tickGame(decided, occupied, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges)
+      if (cpuSeats.length === 0) return tickGame(before, undefined, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges)
+      const { state: decided, occupied } = playCpus(before, cpuSeats, cpuDifficulty, { powerups: enabledPowerups.length > 0, portals, wrapEdges })
+      return endWithoutPeople(before, tickGame(decided, occupied, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges), people)
     }
 
     const loop = (timestamp: number) => {
@@ -146,7 +151,7 @@ export function useGameState(width: number, height: number, settings: RoundSetti
         rafRef.current = null
       }
     }
-  }, [state.phase, paused, speedTier, speedRampEnabled, gameMode, cpuDifficulty, trailSpeedTier, enabledPowerups, wrapEdges, cellPx, commit])
+  }, [state.phase, paused, speedTier, speedRampEnabled, seats, cpuSeats, cpuDifficulty, trailSpeedTier, enabledPowerups, wrapEdges, cellPx, commit])
 
   return { state, turn, activate, beginPlaying, rematch, tickIntervalMs, cellPx }
 }

@@ -65,12 +65,12 @@ describe("Snake's boxes", () => {
 
   it('are the pack box shape, in the theme text color', () => {
     expect(source).toMatch(/<MysteryPickup\b/)
-    expect(source).toMatch(/const \{ tertiary, onSurface \} = colors/)
+    expect(source).toMatch(/const \{ onSurface \} = colors/)
     expect(source).toMatch(/<Pickups [^\n]*color=\{onSurface\}/)
   })
 
   it("are never a seat's color or the food's", () => {
-    expect(source).not.toMatch(/<Pickups [^\n]*color=\{(colors\.)?(primary|secondary|tertiary)\}/)
+    expect(source).not.toMatch(/<Pickups [^\n]*color=\{((colors\.)?(primary|secondary|tertiary)|accentColor)\}/)
   })
 })
 
@@ -85,10 +85,27 @@ describe('the gate colors', () => {
     snake: join(GAMES, 'snake', 'components', 'SnakeBoardCanvas.tsx')
   }
 
-  it.each(Object.entries(BOARDS))("are the theme's in %s's board, not the arena gray", (_, file) => {
+  it.each(Object.entries(BOARDS))("are the theme's and the seats' in %s's board, not the arena gray", (_, file) => {
     const source = readFileSync(file, 'utf8')
-    expect(source).toMatch(/const gateColors = useGateColors\(\)/)
+    expect(source).toMatch(/const gateColors = useGateColors\(colors(, accentColor)?\)/)
     expect(source).toMatch(/<Gates [^\n]*colors=\{gateColors\}/)
     expect(source).not.toMatch(/<Gates [^\n]*\bcolor=/)
+  })
+})
+
+// Snake's food and the stripe down each snake's back were the theme's tertiary in every round, which is made of
+// seats 1's and 2's colors, so a party's could be the color of a third or fourth snake (2026-12-01).
+describe("Snake's food and stripes", () => {
+  const source = readFileSync(join(GAMES, 'snake', 'components', 'SnakeBoardCanvas.tsx'), 'utf8')
+
+  it('are one accent, which the gates keep clear of', () => {
+    expect(source).toMatch(/<FoodDot [^\n]*color=\{accentColor\}/)
+    expect(source).toMatch(/const accentColor = useAccentColor\(colors\)/)
+    expect(source).toMatch(/useGateColors\(colors, accentColor\)/)
+  })
+
+  it("is the theme's tertiary only where there are no more than two snakes", () => {
+    expect(source.match(/colors\.tertiary/g)).toHaveLength(2)
+    expect(source).toMatch(/third\s+\? partyAccent\(/)
   })
 })

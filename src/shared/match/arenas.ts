@@ -84,7 +84,7 @@ export const PORTAL_SPAWN_CLEARANCE_CELLS = 4
 // just assumed, same defensive style isGroupClear's own callers already use.
 export const PORTAL_MIN_PAIR_DISTANCE_CELLS = 6
 
-function buildPortals(grid: GridSize, p1Head: GridCell, p2Head: GridCell, t: ArenaTuning): Portal[] {
+function buildPortals(grid: GridSize, heads: readonly GridCell[], t: ArenaTuning): Portal[] {
   if (grid.cols < t.portalMinCols || grid.rows < t.portalMinRows) return []
 
   const m = t.portalCornerMargin
@@ -101,7 +101,7 @@ function buildPortals(grid: GridSize, p1Head: GridCell, p2Head: GridCell, t: Are
     [topLeft, bottomRight],
     [topRight, bottomLeft]
   ] as const) {
-    if (!isGroupClear([a, b], grid, p1Head, p2Head, t.portalSpawnClearance)) continue
+    if (!isGroupClear([a, b], grid, heads, t.portalSpawnClearance)) continue
     if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < t.portalMinPairDistance) continue
     portals.push({ a, b })
   }
@@ -255,8 +255,8 @@ function chebyshevDistance(a: GridCell, b: GridCell): number {
 // otherwise favor whichever player it happened to land closer to). `clearanceCells` is caller-
 // supplied (not a fixed constant) so every arena generator - each with its own spawn-clearance
 // tuning - can share this same check rather than each hand-rolling an identical loop.
-function isGroupClear(group: GridCell[], grid: GridSize, p1Head: GridCell, p2Head: GridCell, clearanceCells: number): boolean {
-  return group.every((cell) => isInBounds(cell, grid) && chebyshevDistance(cell, p1Head) >= clearanceCells && chebyshevDistance(cell, p2Head) >= clearanceCells)
+function isGroupClear(group: GridCell[], grid: GridSize, heads: readonly GridCell[], clearanceCells: number): boolean {
+  return group.every((cell) => isInBounds(cell, grid) && heads.every((head) => chebyshevDistance(cell, head) >= clearanceCells))
 }
 
 // A pip's own footprint - a square block of cells centered on (alongC, crossC), radius cells in
@@ -273,7 +273,7 @@ function blockCells(alongC: number, crossC: number, radius: number, mode: Orient
   return cells
 }
 
-function buildPillars(grid: GridSize, mode: OrientationMode, p1Head: GridCell, p2Head: GridCell, t: ArenaTuning): GridCell[] {
+function buildPillars(grid: GridSize, mode: OrientationMode, heads: readonly GridCell[], t: ArenaTuning): GridCell[] {
   const alongLength = alongLengthFor(grid, mode)
   const crossLength = crossLengthFor(grid, mode)
   if (alongLength < t.pillarMinAlong || crossLength < t.pillarMinCross) return []
@@ -288,16 +288,16 @@ function buildPillars(grid: GridSize, mode: OrientationMode, p1Head: GridCell, p
   // both players by construction, so there's no fairness concern with placing or dropping it solo).
   const r = t.pillarBlockRadius
   const centerBlock = blockCells(alongCenter, crossCenter, r, mode)
-  if (isGroupClear(centerBlock, grid, p1Head, p2Head, t.pillarSpawnClearance)) obstacles.push(...centerBlock)
+  if (isGroupClear(centerBlock, grid, heads, t.pillarSpawnClearance)) obstacles.push(...centerBlock)
 
   // The four corner pips, as two along-axis mirror pairs (near-cross-edge and far-cross-edge) -
   // each pair validated atomically, same reasoning as every other mirrored group in this file: a
   // corner pip near one player's zone can never appear without its mirror near the other's.
   const nearCrossPair = [...blockCells(alongCenter - alongOffset, crossCenter - crossOffset, r, mode), ...blockCells(alongCenter + alongOffset, crossCenter - crossOffset, r, mode)]
-  if (isGroupClear(nearCrossPair, grid, p1Head, p2Head, t.pillarSpawnClearance)) obstacles.push(...nearCrossPair)
+  if (isGroupClear(nearCrossPair, grid, heads, t.pillarSpawnClearance)) obstacles.push(...nearCrossPair)
 
   const farCrossPair = [...blockCells(alongCenter - alongOffset, crossCenter + crossOffset, r, mode), ...blockCells(alongCenter + alongOffset, crossCenter + crossOffset, r, mode)]
-  if (isGroupClear(farCrossPair, grid, p1Head, p2Head, t.pillarSpawnClearance)) obstacles.push(...farCrossPair)
+  if (isGroupClear(farCrossPair, grid, heads, t.pillarSpawnClearance)) obstacles.push(...farCrossPair)
 
   return obstacles
 }
@@ -320,13 +320,14 @@ function computeGapStarts(crossLength: number, gapWidth: number): [number, numbe
   return [first, second]
 }
 
-function buildGauntlet(grid: GridSize, mode: OrientationMode, p1Head: GridCell, p2Head: GridCell, t: ArenaTuning): GridCell[] {
+function buildGauntlet(grid: GridSize, mode: OrientationMode, heads: readonly GridCell[], t: ArenaTuning): GridCell[] {
   const alongLength = alongLengthFor(grid, mode)
   const crossLength = crossLengthFor(grid, mode)
   if (alongLength < t.gauntletMinAlong || crossLength < t.gauntletMinCross) return []
 
-  const p1Along = alongCoordOf(p1Head, mode)
-  const p2Along = alongCoordOf(p2Head, mode)
+  // Seats 1's and 2's: a party's 3 and 4 start level with them.
+  const p1Along = alongCoordOf(heads[0], mode)
+  const p2Along = alongCoordOf(heads[1], mode)
 
   const wallCount = alongLength >= t.gauntletThreeWallMinAlong ? 3 : 2
   const fractions = wallCount === 3 ? GAUNTLET_WALL_ALONG_FRACTIONS_THREE : GAUNTLET_WALL_ALONG_FRACTIONS_TWO
@@ -406,10 +407,11 @@ function buildGauntlet(grid: GridSize, mode: OrientationMode, p1Head: GridCell, 
 // from the board's size down to t.overpassSmallestLanes, the first that clears both spawns: a short
 // board gets a smaller crossing, not none. Along the split axis it's that many cells, or one more
 // when the spawns' sum is odd (the middle falls between two cells).
-function buildOverpass(grid: GridSize, mode: OrientationMode, p1Head: GridCell, p2Head: GridCell, t: ArenaTuning): Overpass | null {
+function buildOverpass(grid: GridSize, mode: OrientationMode, heads: readonly GridCell[], t: ArenaTuning): Overpass | null {
   const crossLength = crossLengthFor(grid, mode)
-  const axisSum = alongCoordOf(p1Head, mode) + alongCoordOf(p2Head, mode)
-  const crossCenter = mode === 'faceToFace' ? p1Head.x : p1Head.y
+  const axisSum = alongCoordOf(heads[0], mode) + alongCoordOf(heads[1], mode)
+  // Two start on one line across; a party's start in the corners, so it's the middle of the board.
+  const crossCenter = heads.length > 2 ? Math.floor(crossLength / 2) : mode === 'faceToFace' ? heads[0].x : heads[0].y
   const fitted = Math.round(crossLength * t.overpassSizeFraction)
   const largest = Math.min(t.overpassMaxLanes, Math.max(t.overpassMinLanes, fitted % 2 === 0 ? fitted - 1 : fitted))
   for (let lanes = largest; lanes >= t.overpassSmallestLanes; lanes -= 2) {
@@ -419,7 +421,7 @@ function buildOverpass(grid: GridSize, mode: OrientationMode, p1Head: GridCell, 
     const a = fromAxisCoords(alongStart, crossCenter - half, mode)
     const b = fromAxisCoords(alongEnd, crossCenter + half, mode)
     const overpass: Overpass = { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y), over: mode === 'faceToFace' ? 'h' : 'v' }
-    if (isGroupClear(overpassCells(overpass), grid, p1Head, p2Head, t.overpassSpawnClearance)) return overpass
+    if (isGroupClear(overpassCells(overpass), grid, heads, t.overpassSpawnClearance)) return overpass
   }
   return null
 }
@@ -431,22 +433,25 @@ export function overpassCells({ left, top, right, bottom }: Overpass): GridCell[
   return cells
 }
 
+// Where every seat in the round starts, in seat order.
+function startHeads(grid: GridSize, mode: OrientationMode, p1OnRight: boolean, seatCount: number): GridCell[] {
+  return ([1, 2, 3, 4] as const).slice(0, seatCount).map((seat) => startingStateFor(seat, grid, mode, p1OnRight, seatCount).head)
+}
+
 // Deterministic static obstacle layout for the selected arena variant - same inputs always produce
 // the same cells, so a round's arena never varies for the same settings (fairness: neither player
 // gets a luckier draw than the other; testability: a layout can be asserted exactly). Always
 // computed against the REAL spawn heads from startingStateFor, never assumed geometry, so obstacle
 // placement stays correct even if that function's own zone-centering logic changes later.
-export function buildArenaObstacles(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, tuning: ArenaTuning = FINE_ARENA_TUNING): GridCell[] {
+export function buildArenaObstacles(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, seatCount = 2, tuning: ArenaTuning = FINE_ARENA_TUNING): GridCell[] {
   // Neither 'portals' nor 'underpass' (Trap's Overpass) blocks movement the way every other
   // variant's cells do - their geometry lives on GameState.portals/.overpass instead (see
   // buildArenaPortals and buildArenaOverpass below), so both are obstacle-free exactly like 'open'.
   if (variant === 'open' || variant === 'portals' || variant === 'underpass') return []
 
-  const p1Head = startingStateFor(1, grid, mode, p1OnRight).head
-  const p2Head = startingStateFor(2, grid, mode, p1OnRight).head
-
-  if (variant === 'pillars') return buildPillars(grid, mode, p1Head, p2Head, tuning)
-  return buildGauntlet(grid, mode, p1Head, p2Head, tuning)
+  const heads = startHeads(grid, mode, p1OnRight, seatCount)
+  if (variant === 'pillars') return buildPillars(grid, mode, heads, tuning)
+  return buildGauntlet(grid, mode, heads, tuning)
 }
 
 // Sibling to buildArenaObstacles above rather than folded into its own return type - obstacles and
@@ -454,18 +459,14 @@ export function buildArenaObstacles(variant: SharedArenaVariant, grid: GridSize,
 // gameEngine.ts's tickGame), so keeping them as two separate, independently-callable functions lets
 // every existing 'open'/'pillars'/'gauntlet' caller stay byte-identical rather than threading a new
 // return field through call sites that never asked for one.
-export function buildArenaPortals(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, tuning: ArenaTuning = FINE_ARENA_TUNING): Portal[] {
+export function buildArenaPortals(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, seatCount = 2, tuning: ArenaTuning = FINE_ARENA_TUNING): Portal[] {
   if (variant !== 'portals') return []
-  const p1Head = startingStateFor(1, grid, mode, p1OnRight).head
-  const p2Head = startingStateFor(2, grid, mode, p1OnRight).head
-  return buildPortals(grid, p1Head, p2Head, tuning)
+  return buildPortals(grid, startHeads(grid, mode, p1OnRight, seatCount), tuning)
 }
 
 // The 'underpass' variant's crossing (Trap calls it the Overpass), or null for every other variant
 // and for a board too small to fit one clear of the spawns.
-export function buildArenaOverpass(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, tuning: ArenaTuning = FINE_ARENA_TUNING): Overpass | null {
+export function buildArenaOverpass(variant: SharedArenaVariant, grid: GridSize, mode: OrientationMode, p1OnRight: boolean, seatCount = 2, tuning: ArenaTuning = FINE_ARENA_TUNING): Overpass | null {
   if (variant !== 'underpass') return null
-  const p1Head = startingStateFor(1, grid, mode, p1OnRight).head
-  const p2Head = startingStateFor(2, grid, mode, p1OnRight).head
-  return buildOverpass(grid, mode, p1Head, p2Head, tuning)
+  return buildOverpass(grid, mode, startHeads(grid, mode, p1OnRight, seatCount), tuning)
 }

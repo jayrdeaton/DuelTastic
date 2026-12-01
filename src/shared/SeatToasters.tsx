@@ -3,13 +3,15 @@ import { type ReactNode, useCallback } from 'react'
 import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { type EdgeInsets, SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { type Zone, ZONE_RECTS } from '@/shared/match/playerZones'
+import type { Player, PlayerMap } from '@/shared/match/types'
 import { SEAT_TOAST_STACKS } from '@/shared/useUnlockToasts'
 
-/** Where one 2 Player seat's toasts go: the half of the window that's theirs, and the angle they read it at (180 for the far seat face to
- * face, 0 otherwise). */
+/** Where one person's toasts go: the zone of the window that's theirs (a half for two, a quarter for four), and the angle they read it
+ * at (180 on the far side face to face, 0 otherwise). */
 export interface SeatToastSpot {
   rotation: 0 | 180
-  zone: 'bottom' | 'left' | 'right' | 'top'
+  zone: Zone
 }
 
 /** 2 Player's unlock toasts: one @rific/toaster Toaster per seat (its `stack`, SEAT_TOAST_STACKS), each laid in that seat's half of the
@@ -17,11 +19,12 @@ export interface SeatToastSpot {
  * to face, and on their own half side by side (Jay, 2026-10-20: three toasts for one player and one for the other are two stacks, one on each
  * side). The app's main Toaster keeps every other toast. Mounted on the game screen in 2 Player; each Toaster draws nothing until its stack
  * has a toast. */
-export function SeatToasters({ spots }: { spots: Record<1 | 2, SeatToastSpot> }) {
+export function SeatToasters({ spots }: { spots: PlayerMap<SeatToastSpot> }) {
   return (
     <>
-      <SeatToaster spot={spots[1]} stack={SEAT_TOAST_STACKS[1]} />
-      <SeatToaster spot={spots[2]} stack={SEAT_TOAST_STACKS[2]} />
+      {(Object.keys(spots).map(Number) as Player[]).map((player) => (
+        <SeatToaster key={player} spot={spots[player]!} stack={SEAT_TOAST_STACKS[player]} />
+      ))}
     </>
   )
 }
@@ -40,22 +43,6 @@ function SeatToaster({ spot: { rotation, zone }, stack }: { spot: SeatToastSpot;
   return <Toaster clearButton={null} historyButton={null} keyboardAware={false} limit={1} renderFrame={renderFrame} stack={stack} />
 }
 
-// The edge each half shares with the other one, which has no safe-area inset of its own.
-const INNER_EDGE: Record<SeatToastSpot['zone'], keyof EdgeInsets> = { bottom: 'top', left: 'right', right: 'left', top: 'bottom' }
-
-function zoneRect(zone: SeatToastSpot['zone'], width: number, height: number) {
-  switch (zone) {
-    case 'bottom':
-      return { height: height / 2, left: 0, top: height / 2, width }
-    case 'top':
-      return { height: height / 2, left: 0, top: 0, width }
-    case 'left':
-      return { height, left: 0, top: 0, width: width / 2 }
-    case 'right':
-      return { height, left: width / 2, top: 0, width: width / 2 }
-  }
-}
-
 // A frame turned 180 has its own top at the window's bottom and its own left at the window's right, so the window's insets swap edges.
 function frameInsetsFor(insets: EdgeInsets, rotation: SeatToastSpot['rotation']): EdgeInsets {
   return rotation === 180 ? { bottom: insets.top, left: insets.right, right: insets.left, top: insets.bottom } : insets
@@ -67,8 +54,11 @@ function frameInsetsFor(insets: EdgeInsets, rotation: SeatToastSpot['rotation'])
 function SeatFrame({ children, rotation, stack, zone }: SeatToastSpot & { children: ReactNode; stack: string }) {
   const window = useWindowDimensions()
   const insets = useSafeAreaInsets()
-  const rect = zoneRect(zone, window.width, window.height)
-  const frameInsets = frameInsetsFor({ ...insets, [INNER_EDGE[zone]]: 0 }, rotation)
+  const { left, top, right, bottom } = ZONE_RECTS[zone]
+  const rect = { height: (bottom - top) * window.height, left: left * window.width, top: top * window.height, width: (right - left) * window.width }
+  // Only the edges the zone shares with the window have an inset: the ones it shares with another zone don't.
+  const zoneInsets = { top: top === 0 ? insets.top : 0, left: left === 0 ? insets.left : 0, right: right === 1 ? insets.right : 0, bottom: bottom === 1 ? insets.bottom : 0 }
+  const frameInsets = frameInsetsFor(zoneInsets, rotation)
   return (
     <View pointerEvents='box-none' style={[styles.frame, { ...rect, transform: [{ rotate: `${rotation}deg` }] }]} testID={`${stack}-frame`}>
       <SafeAreaInsetsContext.Provider value={frameInsets}>{children}</SafeAreaInsetsContext.Provider>

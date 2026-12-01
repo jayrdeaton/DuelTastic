@@ -17,3 +17,9 @@ describe("the 2 Player loadout's seating", () => {
     for (const id of ['trap', 'turf', 'tag']) expect(byId[id].sideBySideWhenWide).toBeUndefined()
   })
 })
+
+// Three and four riders, people or CPUs, on a tablet or at a computer (FOUR_PLAYER.md): every game or none,
+// so no release has it in some of them.
+it('takes four riders in every game, any but the first the CPU', () => {
+  for (const game of games) expect(game).toMatchObject({ maxPlayers: 4, partyCpus: true })
+})

@@ -15,6 +15,8 @@ export interface HeroTitleTrailsProps {
   // this whole layer in well after mount). Without this, the clock - and the "grows from nothing"
   // first lap below - would run its course invisibly before anyone ever sees it start.
   startDelayMs: number
+  // The hero's (HeroTitleProps.scale): the boxes come measured at it, and everything drawn round them is too.
+  scale: number
 }
 
 // Flat, un-blurred stroke - matches PlayerTrail's own trail rendering in GameBoard.tsx exactly,
@@ -50,17 +52,18 @@ const LAP_DURATION_MS = 3200
 // at their own top-left corner, the first word heading right (clockwise) and the second word heading down
 // (counter-clockwise) - a deliberate, matched pair of starting moves, not just "opposite windings"
 // wherever that happens to land.
-function wordPath(box: WordBox, clockwise: boolean) {
+function wordPath(box: WordBox, clockwise: boolean, scale: number) {
   // the first word is clockwise with its seam on the right; the second word is counter-clockwise with its seam
   // on the left (see HeroTitleTrails below) - so the margin goes on the opposite horizontal side
   // from whichever one that is, leaving the seam-facing edge untouched.
-  const marginLeft = clockwise ? TRAIL_TEXT_MARGIN_OUTER : 0
-  const marginRight = clockwise ? 0 : TRAIL_TEXT_MARGIN_OUTER
+  const outer = TRAIL_TEXT_MARGIN_OUTER * scale
+  const marginLeft = clockwise ? outer : 0
+  const marginRight = clockwise ? 0 : outer
 
-  const left = box.x + TRAIL_CANVAS_PAD - marginLeft
-  const top = box.y + TRAIL_CANVAS_PAD - TRAIL_TEXT_MARGIN_TOP
+  const left = box.x + TRAIL_CANVAS_PAD * scale - marginLeft
+  const top = box.y + (TRAIL_CANVAS_PAD - TRAIL_TEXT_MARGIN_TOP) * scale
   const right = left + box.width + marginLeft + marginRight
-  const bottom = top + box.height + TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM
+  const bottom = top + box.height + (TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM) * scale
 
   const path = Skia.PathBuilder.Make()
   path.moveTo(left, top)
@@ -88,15 +91,15 @@ function rectPerimeter(width: number, height: number) {
 // wordPath always adds TRAIL_TEXT_MARGIN_OUTER once to width (whichever single horizontal side
 // isn't the seam) and TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM to height - same total
 // expansion regardless of which word.
-function wordTrailSize(box: WordBox) {
-  return { width: box.width + TRAIL_TEXT_MARGIN_OUTER, height: box.height + TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM }
+function wordTrailSize(box: WordBox, scale: number) {
+  return { width: box.width + TRAIL_TEXT_MARGIN_OUTER * scale, height: box.height + (TRAIL_TEXT_MARGIN_TOP + TRAIL_TEXT_MARGIN_BOTTOM) * scale }
 }
 
-function WordTrail({ box, color, clockwise, active, trailLengthPx, startDelayMs }: { box: WordBox; color: string; clockwise: boolean; active: boolean; trailLengthPx: number; startDelayMs: number }) {
+function WordTrail({ box, color, clockwise, active, trailLengthPx, startDelayMs, scale }: { box: WordBox; color: string; clockwise: boolean; active: boolean; trailLengthPx: number; startDelayMs: number; scale: number }) {
   // Keyed on box's own fields, not its identity - onLayout hands back a fresh object every fire
   // even when the measured values haven't actually changed.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const path = useMemo(() => wordPath(box, clockwise), [box.x, box.y, box.width, box.height, clockwise])
+  const path = useMemo(() => wordPath(box, clockwise, scale), [box.x, box.y, box.width, box.height, clockwise, scale])
 
   // Measured once per path rebuild, not per frame - only t (below) drives per-frame motion.
   const { contour, length } = useMemo(() => {
@@ -148,32 +151,32 @@ function WordTrail({ box, color, clockwise, active, trailLengthPx, startDelayMs 
   const endB = useDerivedValue(() => (hasLapped.value && t.value < segmentFraction ? 1 : 0))
 
   const headPos = useDerivedValue(() => {
-    if (!contour) return vec(box.x + TRAIL_CANVAS_PAD, box.y + TRAIL_CANVAS_PAD)
+    if (!contour) return vec(box.x + TRAIL_CANVAS_PAD * scale, box.y + TRAIL_CANVAS_PAD * scale)
     const [pos] = contour.getPosTan(t.value * length)
     return vec(pos.x, pos.y)
   })
 
   if (!active) {
-    return <Path path={path} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH} strokeCap='round' strokeJoin='round' color={color} opacity={STATIC_TRAIL_OPACITY} />
+    return <Path path={path} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH * scale} strokeCap='round' strokeJoin='round' color={color} opacity={STATIC_TRAIL_OPACITY} />
   }
 
   return (
     <>
-      <Path path={path} start={startA} end={endA} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH} strokeCap='round' strokeJoin='round' color={color} />
-      <Path path={path} start={startB} end={endB} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH} strokeCap='round' strokeJoin='round' color={color} />
+      <Path path={path} start={startA} end={endA} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH * scale} strokeCap='round' strokeJoin='round' color={color} />
+      <Path path={path} start={startB} end={endB} style='stroke' strokeWidth={TRAIL_STROKE_WIDTH * scale} strokeCap='round' strokeJoin='round' color={color} />
 
-      <Circle c={headPos} r={HEAD_RADIUS} color={color} />
+      <Circle c={headPos} r={HEAD_RADIUS * scale} color={color} />
       {/* Always white, not getContrastColor(color) - that picks black for light colors like
       yellow, which blends into the dark hero background instead of standing out against it. */}
-      <Circle c={headPos} r={HEAD_RADIUS} style='stroke' strokeWidth={HEAD_RING_WIDTH} color='#ffffff' />
+      <Circle c={headPos} r={HEAD_RADIUS * scale} style='stroke' strokeWidth={HEAD_RING_WIDTH * scale} color='#ffffff' />
     </>
   )
 }
 
-export function HeroTitleTrails({ firstBox, secondBox, p1Color, p2Color, active, startDelayMs }: HeroTitleTrailsProps) {
+export function HeroTitleTrails({ firstBox, secondBox, p1Color, p2Color, active, startDelayMs, scale }: HeroTitleTrailsProps) {
   const { lightTrailLengthPx, cyclesTrailLengthPx } = useMemo(() => {
-    const lightSize = wordTrailSize(firstBox)
-    const cyclesSize = wordTrailSize(secondBox)
+    const lightSize = wordTrailSize(firstBox, scale)
+    const cyclesSize = wordTrailSize(secondBox, scale)
     const lightPerimeter = rectPerimeter(lightSize.width, lightSize.height)
     const cyclesPerimeter = rectPerimeter(cyclesSize.width, cyclesSize.height)
     const baseTrailLengthPx = TRAIL_LENGTH_FRACTION * Math.min(lightPerimeter, cyclesPerimeter)
@@ -182,12 +185,12 @@ export function HeroTitleTrails({ firstBox, secondBox, p1Color, p2Color, active,
       cyclesTrailLengthPx: baseTrailLengthPx * (1 + CYCLES_TRAIL_LENGTH_BONUS_FRACTION)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firstBox.width, firstBox.height, secondBox.width, secondBox.height])
+  }, [firstBox.width, firstBox.height, secondBox.width, secondBox.height, scale])
 
   return (
     <Canvas style={StyleSheet.absoluteFill}>
-      <WordTrail box={firstBox} color={p1Color} clockwise={true} active={active} trailLengthPx={lightTrailLengthPx} startDelayMs={startDelayMs} />
-      <WordTrail box={secondBox} color={p2Color} clockwise={false} active={active} trailLengthPx={cyclesTrailLengthPx} startDelayMs={startDelayMs} />
+      <WordTrail box={firstBox} color={p1Color} clockwise={true} active={active} trailLengthPx={lightTrailLengthPx} startDelayMs={startDelayMs} scale={scale} />
+      <WordTrail box={secondBox} color={p2Color} clockwise={false} active={active} trailLengthPx={cyclesTrailLengthPx} startDelayMs={startDelayMs} scale={scale} />
     </Canvas>
   )
 }

@@ -9,14 +9,17 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { SNAKE_SOUNDS } from '@/games/snake/constants/sounds'
 import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
-import { Direction, SnakeId } from '@/games/snake/types'
+import { Direction, Places, PlayerMap, SnakeId } from '@/games/snake/types'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/games/snake/utils/turnIntent'
+import { zoneFor, zoneStyles } from '@/shared/match/playerZones'
 import { useGameSound } from '@/shared/useGameSound'
 
-export type TouchInputMode = 'solo' | 'dual'
-
 export interface TouchInputLayerProps {
-  mode: TouchInputMode
+  // Keyed off the HUMANS, not the snakes: a lone human (Solo, Vs CPU, or among a party's CPUs) gets the
+  // whole board as one swipe/drag zone, and 2 Player and a party split it into a zone per person. Vs CPU used to get the
+  // two-seat split and silently dropped every swipe or drag that started in the CPU's half (2026-09-24,
+  // found while writing the how-to-play guide's "Your snake turns the way you swipe").
+  humanPlayers: readonly SnakeId[]
   enabled: boolean
   onTurn: (snakeId: SnakeId, direction: Direction) => void
   // Fires on a stationary tap (composed alongside the pan below, not a separate zone - see
@@ -29,23 +32,41 @@ export interface TouchInputLayerProps {
   // ever sees it, mirroring Trap's identical TouchInputLayer prop. Read through latestRef
   // (see below), never a gesture dependency, so a mid-touch mesmerize landing or expiring can
   // never force RNGH to tear down and re-attach an in-progress gesture's native recognizer.
-  controlInverted: Record<SnakeId, boolean>
+  controlInverted: PlayerMap<boolean>
   // Each snake's current (committed) heading, straight from game state - used to gate the turn
   // sound/haptic on isEffectiveTurn, so continuing straight or reversing 180° (both of which
   // applySnakeTurnIntent silently no-ops in snakeEngine.ts) doesn't fire feedback for a turn that
   // never actually happens. Mirrors Trap's identical TouchInputLayer prop exactly.
-  currentDirections: Record<SnakeId, Direction>
+  currentDirections: PlayerMap<Direction>
+  // A party's snakes that are out: their zones steer nothing, and make no sound or buzz, while the rest
+  // play on.
+  out?: Places
 }
 
-// Two independent single-finger Pan gestures in dual mode, each on its OWN View (sized/positioned
-// to its own half - see snake1ZoneStyle/snake2ZoneStyle below) rather than one shared View split via
+// One person's drag, read/written from the UI-thread gesture worklets below (never touched from JS) so a
+// whole continuous touch can be tracked without bouncing through React state. `base` is the translation
+// (relative to the gesture's own onStart) at which the *current* segment began; `lastDirection` is the
+// most recent direction recognized within this touch.
+interface Drag {
+  base: SharedValue<{ x: number; y: number }>
+  lastDirection: SharedValue<Direction | null>
+}
+
+function useDrag(): Drag {
+  const base = useSharedValue({ x: 0, y: 0 })
+  const lastDirection = useSharedValue<Direction | null>(null)
+  return useMemo(() => ({ base, lastDirection }), [base, lastDirection])
+}
+
+// An independent single-finger Pan gesture per person, each on its OWN View (sized/positioned to its own
+// zone - zoneFor: a half each, or a quarter for four) rather than one shared View split via
 // `hitSlop`. Direct port of Trap's TouchInputLayer.tsx's own reasoning: two touches landing in
 // the same native touch-event batch (a genuine simultaneous two-player swipe) can race on which
-// single shared recognizer claims which pointer and lose one or both turns; two separate native
+// single shared recognizer claims which pointer and lose one or both turns; separate native
 // views/recognizers have nothing left to race, since each only ever sees the pointer that landed on
 // it. The board underneath still stays one undivided render - only touch handling is zoned.
-function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, currentDirections }: TouchInputLayerProps) {
-  const solo = mode === 'solo'
+function TouchInputLayer({ humanPlayers, enabled, onTurn, onActivate, controlInverted, currentDirections, out }: TouchInputLayerProps) {
+  const solo = humanPlayers.length === 1
   const { orientationMode, p1OnRight } = useSeatSplit()
 
   const playTurn = useGameSound(SNAKE_SOUNDS.turn)
@@ -59,9 +80,9 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
   // recognizer state entirely. currentDirections in particular is a fresh object every single game
   // tick (see PlayScreen.tsx), so closing over it directly meant rebuilding every Gesture.Pan()/
   // Gesture.Tap() several times a second during play.
-  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, playTurn, selection })
+  const latestRef = useRef({ onTurn, onActivate, controlInverted, currentDirections, out, playTurn, selection })
   useEffect(() => {
-    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, playTurn, selection }
+    latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, selection }
   })
 
   // Web: turns off the browser's own touch gestures (pinch-zoom, pan, pull-to-refresh, overscroll
@@ -85,18 +106,19 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
   }, [])
 
   const handleTurn = useCallback((snakeId: SnakeId, direction: Direction) => {
-    const { onTurn, controlInverted, currentDirections, playTurn, selection } = latestRef.current
-    const invertedDirection = applyControlInversion(direction, controlInverted[snakeId])
+    const { onTurn, controlInverted, currentDirections, out, playTurn, selection } = latestRef.current
+    if (out?.[snakeId]) return
+    const invertedDirection = applyControlInversion(direction, controlInverted[snakeId]!)
     onTurn(snakeId, invertedDirection)
-    if (isEffectiveTurn(invertedDirection, currentDirections[snakeId])) {
+    if (isEffectiveTurn(invertedDirection, currentDirections[snakeId]!)) {
       playTurn()
       selection()
     }
   }, [])
 
   const handleActivate = useCallback((snakeId: SnakeId) => {
-    const { onActivate } = latestRef.current
-    onActivate(snakeId)
+    const { onActivate, out } = latestRef.current
+    if (!out?.[snakeId]) onActivate(snakeId)
   }, [])
 
   // The gesture worklets call these through callWorkletCallback + a key, never scheduleOnRN(handleTurn) directly: react-native-worklets
@@ -105,14 +127,10 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
   const turnKey = useWorkletCallback(handleTurn)
   const activateKey = useWorkletCallback(handleActivate)
 
-  // Per-snake drag state, read/written from the UI-thread gesture worklets below (never touched
-  // from JS) so a whole continuous touch can be tracked without bouncing through React state.
-  // `base` is the translation (relative to the gesture's own onStart) at which the *current*
-  // segment began; `lastDirection` is the most recent direction recognized within this touch.
-  const snake1Base = useSharedValue({ x: 0, y: 0 })
-  const snake2Base = useSharedValue({ x: 0, y: 0 })
-  const snake1LastDirection = useSharedValue<Direction | null>(null)
-  const snake2LastDirection = useSharedValue<Direction | null>(null)
+  const drag1 = useDrag()
+  const drag2 = useDrag()
+  const drag3 = useDrag()
+  const drag4 = useDrag()
 
   // Resolves a turn continuously during the drag (onUpdate) instead of once at release, so a
   // player can chain several turns within one continuous touch without lifting their finger - see
@@ -120,7 +138,7 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
   // Gesture.Tap for powerup activation (a stationary tap, not a drag) via Gesture.Simultaneous, so
   // both recognizers share the exact same zone rather than needing a separate hit-target.
   const makeSnakeGesture = useCallback(
-    (snakeId: SnakeId, base: SharedValue<{ x: number; y: number }>, lastDirection: SharedValue<Direction | null>) => {
+    (snakeId: SnakeId, { base, lastDirection }: Drag) => {
       const pan = Gesture.Pan()
         .maxPointers(1)
         .minDistance(0)
@@ -169,41 +187,25 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
     [enabled, turnKey, activateKey]
   )
 
-  const soloGesture = useMemo(() => (solo ? makeSnakeGesture(1, snake1Base, snake1LastDirection) : null), [solo, makeSnakeGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- snake1Base/snake1LastDirection are stable SharedValue refs (like useRef), not reactive state; SharedValue.value is only ever read inside worklet/event callbacks, never synchronously during render
-  const snake1Gesture = useMemo(() => (solo ? null : makeSnakeGesture(1, snake1Base, snake1LastDirection)), [solo, makeSnakeGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- snake1Base/snake1LastDirection are stable SharedValue refs, not reactive state
-  const snake2Gesture = useMemo(() => (solo ? null : makeSnakeGesture(2, snake2Base, snake2LastDirection)), [solo, makeSnakeGesture]) // eslint-disable-line react-hooks/exhaustive-deps -- snake2Base/snake2LastDirection are stable SharedValue refs, not reactive state
-
-  if (solo) {
-    return (
-      <GestureDetector gesture={soloGesture!}>
-        {/* collapsable={false}: without a prop that makes it stand out, RN's view-flattening
-        optimization merges this plain View into its parent, and GestureDetector's ref then attaches
-        to nothing - the gesture silently never receives a single touch. */}
-        <View collapsable={false} style={StyleSheet.absoluteFill} />
-      </GestureDetector>
-    )
-  }
+  const gestures = useMemo(() => {
+    const drags: Record<SnakeId, Drag> = { 1: drag1, 2: drag2, 3: drag3, 4: drag4 }
+    return humanPlayers.map((snakeId) => makeSnakeGesture(snakeId, drags[snakeId]))
+  }, [humanPlayers, makeSnakeGesture, drag1, drag2, drag3, drag4])
 
   // Face-to-face: top/bottom split (snake 1 = near/bottom zone, since snake 1 is assumed to be the
-  // device's owner and the near zone faces them; snake 2 = far/top zone). Side-by-side (web, a wide
-  // window, only: a phone is always face-to-face, see useSeatSplit): whichever seat is on the right
-  // gets the right zone. Only 2 Player lands here:
-  // PlayScreen.tsx picks the mode from the number of humans, so Solo and Vs CPU (one human each) both use
-  // the single full-board zone above, matching Trap's TouchInputLayer. While Lock Orientation
-  // is on, the split holds still (tilting mid-match no longer moves it) along with the walls and
-  // countdown zones: the shell's OrientationBridge freezes the shared reading app-wide.
-  const isFaceToFace = orientationMode === 'faceToFace'
-  const snake1ZoneStyle = isFaceToFace ? styles.zoneBottom : p1OnRight ? styles.zoneRight : styles.zoneLeft
-  const snake2ZoneStyle = isFaceToFace ? styles.zoneTop : p1OnRight ? styles.zoneLeft : styles.zoneRight
-
+  // device's owner and the near zone faces them; snake 2 = far/top zone). Side-by-side (at a computer, or
+  // a wide window): whichever seat is on the right gets the right zone. A party's quarters are the same
+  // whatever the window's shape.
   return (
     <View style={StyleSheet.absoluteFill}>
-      <GestureDetector gesture={snake1Gesture!}>
-        <View collapsable={false} style={[styles.zone, snake1ZoneStyle]} />
-      </GestureDetector>
-      <GestureDetector gesture={snake2Gesture!}>
-        <View collapsable={false} style={[styles.zone, snake2ZoneStyle]} />
-      </GestureDetector>
+      {humanPlayers.map((snakeId, i) => (
+        <GestureDetector key={snakeId} gesture={gestures[i]}>
+          {/* collapsable={false}: without a prop that makes it stand out, RN's view-flattening
+          optimization merges this plain View into its parent, and GestureDetector's ref then attaches
+          to nothing - the gesture silently never receives a single touch. */}
+          <View collapsable={false} style={solo ? StyleSheet.absoluteFill : zoneStyles[zoneFor(snakeId, humanPlayers.length, orientationMode, p1OnRight)]} testID={`touch-${snakeId}`} />
+        </GestureDetector>
+      ))}
     </View>
   )
 }
@@ -212,11 +214,3 @@ function TouchInputLayer({ mode, enabled, onTurn, onActivate, controlInverted, c
 // so a tick doesn't re-render it: each re-render made every GestureDetector send its live gestures'
 // config to native again (see Trap's shared TouchInputLayer for what that costs on Android).
 export default memo(TouchInputLayer)
-
-const styles = StyleSheet.create({
-  zone: { position: 'absolute' },
-  zoneBottom: { bottom: 0, left: 0, right: 0, top: '50%' },
-  zoneLeft: { bottom: 0, left: 0, right: '50%', top: 0 },
-  zoneRight: { bottom: 0, left: '50%', right: 0, top: 0 },
-  zoneTop: { bottom: '50%', left: 0, right: 0, top: 0 }
-})

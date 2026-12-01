@@ -25,20 +25,25 @@ type ThemeColors = { primary: string; secondary: string; tertiary: string; backg
 const HUED_CHROMA = 0.05
 // How far round the two pairs' hues have to be from each other, in degrees.
 const MIN_PAIR_GAP_DEG = 120
-// The pairs' OKLCH lightness and chroma on each board: bright on dark, deeper on light, so each
-// stands out from the background as much as a seat color does.
+// The pairs' OKLCH lightness and chroma on each board (and those of Snake's food in a party): bright on dark,
+// deeper on light, so each stands out from the background as much as a seat color does.
 const DARK_TONE = { l: 0.78, c: 0.16 }
 const LIGHT_TONE = { l: 0.58, c: 0.18 }
+
+export function boardTone(dark: boolean) {
+  return dark ? DARK_TONE : LIGHT_TONE
+}
 
 function hueGap(a: number, b: number): number {
   const d = Math.abs(a - b) % 360
   return d > 180 ? 360 - d : d
 }
 
-// The hues already on the board: the seats', the boxes' and every effect ring's.
-export function occupiedHues(colors: ThemeColors): number[] {
+// The hues already on the board: the seats', the boxes' and every effect ring's. `seatColors` is every seat's in
+// the round: seats 1's and 2's are the theme's, and a party's 3 and 4 are their own.
+export function occupiedHues(colors: ThemeColors, seatColors: readonly string[] = []): number[] {
   const hues: number[] = []
-  for (const color of [colors.primary, colors.secondary, colors.tertiary, ...Object.values(EFFECT_COLORS)]) {
+  for (const color of [colors.primary, colors.secondary, colors.tertiary, ...seatColors, ...Object.values(EFFECT_COLORS)]) {
     const oklch = getOklch(color)
     if (oklch && oklch.c >= HUED_CHROMA) hues.push(oklch.h)
   }
@@ -67,8 +72,8 @@ export function gateHues(occupied: readonly number[], minGapDeg: number = MIN_PA
   return best
 }
 
-export function gateColors(colors: ThemeColors, dark: boolean): GateColors {
-  const tone = dark ? DARK_TONE : LIGHT_TONE
-  const [a, b] = gateHues(occupiedHues(colors))
+export function gateColors(colors: ThemeColors, dark: boolean, seatColors: readonly string[] = []): GateColors {
+  const tone = boardTone(dark)
+  const [a, b] = gateHues(occupiedHues(colors, seatColors))
   return { pairs: [getOklchHex({ ...tone, h: a }), getOklchHex({ ...tone, h: b })], core: colors.background }
 }

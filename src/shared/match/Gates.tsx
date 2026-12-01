@@ -7,6 +7,7 @@ import { PixelRatio } from 'react-native'
 import { type SharedValue, useDerivedValue, useSharedValue } from 'react-native-reanimated'
 
 import { type GateColors, gateColors } from '@/shared/match/gateColors'
+import type { PlayerMap } from '@/shared/match/types'
 import { pickupRadiusPx } from '@/shared/powerups'
 
 // The gates of the linked-gates arena (Trap's Portals, Snake's and Tag's Holes, Turf's Gates),
@@ -14,12 +15,24 @@ import { pickupRadiusPx } from '@/shared/powerups'
 // Import it only from a board file: it pulls in Skia, which on web has to wait for CanvasKit (see the
 // boards' host pairs).
 
-// The pair colors for the board's theme (gateColors.ts). Call it in the board, outside its Canvas: the
-// theme is React context, which doesn't reach inside a Skia Canvas (Skia draws with its own renderer).
-export function useGateColors(): GateColors {
+// The pair colors for the board's theme and the round's seats (gateColors.ts), clear of `accent` where a board
+// draws in one of its own rather than the theme's tertiary (Snake's in a party). Call it in the board,
+// outside its Canvas: the theme is React context, which doesn't reach inside a Skia Canvas (Skia draws with
+// its own renderer).
+export function useGateColors(seatColors: PlayerMap<string>, accent?: string): GateColors {
   const { colors, dark } = useAutoPaperTheme()
-  const { primary, secondary, tertiary, background } = colors
-  return useMemo(() => gateColors({ primary, secondary, tertiary, background }, dark), [primary, secondary, tertiary, background, dark])
+  const { primary, secondary, background } = colors
+  const tertiary = accent ?? colors.tertiary
+  const { 3: third, 4: fourth } = seatColors
+  return useMemo(
+    () =>
+      gateColors(
+        { primary, secondary, tertiary, background },
+        dark,
+        [third, fourth].filter((color) => color !== undefined)
+      ),
+    [primary, secondary, tertiary, background, dark, third, fourth]
+  )
 }
 
 // A vortex's picture, drawn once and turned (see useVortexImage).

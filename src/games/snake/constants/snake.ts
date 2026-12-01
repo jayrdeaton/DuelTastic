@@ -73,6 +73,10 @@ export function snakeDeathFadeMs(bodyLength: number): number {
   return Math.min(SNAKE_DEATH_FADE_MAX_MS, Math.max(SNAKE_DEATH_FADE_MIN_MS, bodyLength * SNAKE_DEATH_FADE_MS_PER_CELL))
 }
 
+// How many pieces of food a party's three or four snakes share the board with, so nobody is always the
+// furthest from the only one. Everyone else has one. A number to tune by playing.
+export const SNAKE_PARTY_FOOD_COUNT = 2
+
 // ─── Powerups ───────────────────────────────────────────────────────────────
 // Tick-based (not ms) throughout, mirroring Trap's identical convention - real-world cadence
 // then varies with speedTier the same way every other tick-denominated constant here does. Values

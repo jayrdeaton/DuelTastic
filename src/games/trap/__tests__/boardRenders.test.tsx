@@ -6,7 +6,7 @@ import { render } from '@testing-library/react-native'
 
 import { GameBoard, type GameBoardProps } from '@/games/trap/components/GameBoard'
 import { POWERUP_ALL_TYPES } from '@/games/trap/constants/game'
-import type { ArenaVariant, GameState } from '@/games/trap/types'
+import type { ArenaVariant, GameState, Player } from '@/games/trap/types'
 import { applyActivation, applyTurnIntent, createInitialGameState, startPlaying, tickGame } from '@/games/trap/utils/gameEngine'
 import { boardRenders } from '@/testUtils/boardRenders'
 
@@ -16,7 +16,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/board
 const COLORS = { 1: '#2196f3', 2: '#f44336' }
 // The pack's play screen makes these once a render from the theme; here they're just strings.
 function props(state: GameState): GameBoardProps {
-  return { players: state.players, phase: state.phase, tickIntervalMs: 67, cellPx: 8, grid: state.grid, orientationMode: 'faceToFace', p1OnRight: true, tick: state.tick, pickups: state.pickups, pickupColor: '#5cf32c', obstacles: state.obstacles, obstacleColor: '#7b787a', portals: state.portals, overpass: state.overpass, deckColor: '#000000', trailSpeedRate: 0.5, wrapEdges: false }
+  return { seats: state.seats, players: state.players, phase: state.phase, tickIntervalMs: 67, cellPx: 8, grid: state.grid, orientationMode: 'faceToFace', p1OnRight: true, tick: state.tick, pickups: state.pickups, pickupColor: '#5cf32c', obstacles: state.obstacles, obstacleColor: '#7b787a', portals: state.portals, overpass: state.overpass, deckColor: '#000000', trailSpeedRate: 0.5, wrapEdges: false }
 }
 
 const seeded = () => 0.4
@@ -66,5 +66,54 @@ describe("Trap's board", () => {
     // A Prune cuts the other rider's trail through its shared values.
     expect(await show(applyActivation(held('prune'), 1))).toBe(0)
     expect(await show({ ...state, phase: 'roundOver', players: { ...state.players, 2: { ...state.players[2], alive: false, crashCell: state.players[2].trail[0] } } })).toBe(1)
+  })
+})
+
+describe("a party's board", () => {
+  const PARTY_COLORS = { ...COLORS, 3: '#4caf50', 4: '#fdd835' }
+  const partyRound = (seats: readonly Player[], arena: ArenaVariant) => step(startPlaying(createInitialGameState(1366, 1024, 'faceToFace', PARTY_COLORS, 8, true, arena, undefined, seats)))
+
+  beforeEach(() => {
+    boardRenders.canvas = 0
+    boardRenders.changes = 0
+  })
+
+  it.each(
+    (['open', 'pillars', 'gauntlet', 'portals', 'underpass'] as ArenaVariant[]).flatMap((arena) => [
+      [arena, 3],
+      [arena, 4]
+    ]) as [ArenaVariant, 3 | 4][]
+  )('on %s moves all %i riders through steps and turns without rendering its Skia tree again', async (arena, count) => {
+    const seats = ([1, 2, 3, 4] as const).slice(0, count)
+    let state = partyRound(seats, arena)
+    const view = await render(<GameBoard {...props(state)} />)
+    for (let i = 0; i < 12; i++) {
+      if (i === 5) state = seats.reduce((acc, seat) => applyTurnIntent(acc, seat, ['up', 'down'].includes(acc.players[seat]!.direction) ? 'right' : 'down'), state)
+      state = step(state)
+      const before = boardRenders.changes
+      await view.rerender(<GameBoard {...props(state)} />)
+      expect(boardRenders.changes - before).toBeGreaterThanOrEqual(2 * count)
+    }
+    expect(state.out).toEqual({})
+    expect(boardRenders.canvas).toBe(1)
+  })
+
+  it('renders it once for a rider going out, and not for the steps the rest ride after it', async () => {
+    let state = partyRound([1, 2, 3, 4], 'open')
+    const view = await render(<GameBoard {...props(state)} />)
+    // Rider 4 a step from the edge.
+    state = { ...state, players: { ...state.players, 4: { ...state.players[4]!, trail: [{ x: 0, y: 20 }], direction: 'left' } } }
+    await view.rerender(<GameBoard {...props(state)} />)
+    expect(boardRenders.canvas).toBe(1)
+    state = step(state)
+    expect(state.out).toEqual({ 4: 4 })
+    await view.rerender(<GameBoard {...props(state)} />)
+    expect(boardRenders.canvas).toBe(2)
+    for (let i = 0; i < 6; i++) {
+      state = step(state)
+      await view.rerender(<GameBoard {...props(state)} />)
+    }
+    expect(state.phase).toBe('playing')
+    expect(boardRenders.canvas).toBe(2)
   })
 })
