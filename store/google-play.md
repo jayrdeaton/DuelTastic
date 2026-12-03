@@ -48,7 +48,7 @@ Four arcade duel games in one app: Trap, Turf, Tag and Snake. Play your friends 
 • Snake: the arcade classic. Eat, grow, and keep off the walls. Play alone for a high score, or against up to three more snakes
 • Two Player face to face on one device, up to four people on a tablet, or One Player against up to three CPUs at three difficulties
 • Set each game's speed, grid size, rules and optional powerups
-• Player profiles, stats, and 128 achievements
+• Player profiles, stats, and over 120 achievements
 • A match pauses when you leave the app
 • Light and dark mode, on phones and tablets
 • Plays offline
@@ -70,7 +70,7 @@ Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
   3. Claim the Most Ground: "Turf against the CPU: each rider's colored ground spreading over the board, a trail looping out from it"
   4. Tag, You're It: "Tag against the CPU: the rider who is It glowing as it chases the other between pillars"
   5. Take On the CPU: "Trap against the hardest CPU, Mainframe, on the Portals arena"
-  6. 123 Achievements: "The stats screen: a player's record, rankings and unlocked achievements"
+  6. Over 120 Achievements: "The stats screen: a player's record, rankings and unlocked achievements"
 
   Snake is left out for now: on the emulator, which was thrashing for memory at the time, its heads were drawn apart from their bodies or not at all. Play it on an Android phone before adding it. Home was recaptured on 2026-11-12 with `@tastic/shell` 0.8.1, which lets its blurbs wrap to three lines (two cut them off on this 411dp phone).
 
