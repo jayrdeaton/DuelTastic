@@ -1,6 +1,7 @@
 // Seed data for the store screenshots (see store/README.md), made by the app's own stats engines and achievement
 // catalogs: three weeks of rounds in all four games by three player profiles, Maya against the CPU (working up from
-// the easiest level to the hardest) and against Leo and Priya face to face, winning a little over half her rounds.
+// the easiest level to the hardest) and against Leo and Priya face to face, winning a little over half her rounds,
+// and over the last ten days party rounds (Maya against three CPUs, or the three of them and a guest on the iPad).
 // It runs in Jest, outside `npm test` (Jest's roots are src/), so it can load the pack's real store:
 //
 //   npx jest store/seed/generate.test.ts --roots='<rootDir>/src' --roots='<rootDir>/store/seed'
@@ -25,6 +26,9 @@ import { TURF_POWERUPS } from '@/games/turf/constants'
 import { createDuelAchievementCatalog } from '@/shared/duelStats/achievements'
 import { applyRoundOutcome as applyDuelRound, getProfileStatsView as duelProfileView } from '@/shared/duelStats/statsEngine'
 import { DEFAULT_STATS as DUEL_DEFAULT_STATS } from '@/shared/duelStats/statsValidation'
+import { PARTY_SEAT_COLORS } from '@/shared/match/constants'
+import { PARTY_ACHIEVEMENTS } from '@/shared/partyAchievements'
+import { applyPartyRound, DEFAULT_PARTY_STATS, profileView as partyProfileView } from '@/shared/partyStatsEngine'
 
 const OUT = path.join(__dirname, 'seed.json')
 const DAY = 86400000
@@ -81,7 +85,9 @@ function generate(now: number) {
 
   const duel = Object.fromEntries(['trap', 'turf', 'tag'].map((id) => [id, recorder(DUEL_DEFAULT_STATS, createDuelAchievementCatalog('First'), duelProfileView)]))
   const snake = recorder(SNAKE_DEFAULT_STATS, SNAKE_CATALOG, snakeProfileView)
+  const party = recorder(DEFAULT_PARTY_STATS, PARTY_ACHIEVEMENTS, partyProfileView)
 
+  const partyGames = ['turf', 'trap', 'snake', 'tag']
   // Days played: a few early, then every day for the last 15, today included
   const days = [0, 2, 3, 6]
   for (let d = 6; d <= 21; d++) if (!days.includes(d)) days.push(d)
@@ -129,17 +135,32 @@ function generate(now: number) {
         }
       }
     }
+    // Party rounds from the last ten days, every game in turn first: Maya against three CPUs, or Maya, Leo,
+    // Priya and a guest on the iPad (seat 4 has no profile)
+    if (d >= 12) {
+      const partyRounds = 1 + Math.floor(random() * 2)
+      for (let i = 0; i < partyRounds; i++) {
+        const gameId = partyGames.length > 0 ? partyGames.shift()! : pick(['trap', 'turf', 'tag', 'snake'])
+        const four = random() < 0.4
+        const players = (four ? [1, 2, 3, 4] : [1]) as (1 | 2 | 3 | 4)[]
+        const winner = (four ? pick([1, 1, 2, 3, 4]) : random() < 0.45 ? 1 : pick([2, 3, 4])) as 1 | 2 | 3 | 4
+        const profileIds = four ? { 1: maya.id, 2: leo.id, 3: priya.id } : { 1: maya.id }
+        party.record((prev) => applyPartyRound(prev, { gameId, outcome: { type: 'win', winner }, seatCount: 4, players, profileIds }), at())
+      }
+    }
   }
 
   const results = { trap: duel.trap.done(), turf: duel.turf.done(), tag: duel.tag.done(), snake: snake.done() }
   const games = Object.keys(results) as (keyof typeof results)[]
+  const partyResult = party.done()
 
   // What every scene shares: sound off, every How to Play seen, the three profiles with Maya in seat 1, dark
   const root: Record<string, unknown> = {
     sound: { enabled: false },
     profiles,
     profileSelection: { 1: maya.id, 2: leo.id, 3: null, 4: null },
-    seatColors: { lastGuestColor: { 1: P1, 2: P2 }, lastCpuColor: P2, profileColors: {} },
+    seatColors: { lastGuestColor: { 1: P1, 2: P2, ...PARTY_SEAT_COLORS }, lastCpuColor: P2, profileColors: {} },
+    partyAchievements: partyResult.save,
     ...Object.fromEntries(
       games.flatMap((g) => [
         [`${g}Guide`, { versionSeen: 1 }],
@@ -158,9 +179,13 @@ function generate(now: number) {
     // 01-duel: Trap face to face, Maya against Leo
     twoPlayer: { opponent: { seatTwo: 'person' }, ...settings('normal', 'pillars') },
     // Turf, Tag and Snake against the CPU; Trap against Mainframe on Portals; Home and the stats screen
-    vsCpu: { opponent: { seatTwo: 'cpu' }, ...settings('hard', 'portals') }
+    vsCpu: { opponent: { seatTwo: 'cpu' }, ...settings('hard', 'portals') },
+    // The party shot on a phone: Maya against three CPUs
+    party: { opponent: { seatTwo: 'cpu' }, party: { players: 2, cpusAlone: 3, cpusTogether: 0 }, ...settings('normal', 'pillars') },
+    // The party shot on the iPad: Maya, Leo, Priya and a guest
+    partyFour: { opponent: { seatTwo: 'person' }, party: { players: 4, cpusAlone: 1, cpusTogether: 0 }, profileSelection: { 1: maya.id, 2: leo.id, 3: priya.id, 4: null }, ...settings('normal', 'pillars') }
   }
-  return { root, scenes, results }
+  return { root, scenes, results: { ...results, party: partyResult } }
 }
 
 // redux-persist keeps each slice as its own JSON string inside the root blob

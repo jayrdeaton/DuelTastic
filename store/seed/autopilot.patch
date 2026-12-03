@@ -1,106 +1,62 @@
 diff --git a/src/games/snake/hooks/useSnakeState.ts b/src/games/snake/hooks/useSnakeState.ts
-index 2b00808..e890484 100644
+index 72fee61..27068b7 100644
 --- a/src/games/snake/hooks/useSnakeState.ts
 +++ b/src/games/snake/hooks/useSnakeState.ts
-@@ -143,6 +143,13 @@ export function useSnakeState(grid: GridSize, mode: SnakeMode, settings: SnakeRo
-           // move, and the tick that consumes them all commit together. Every other mode (solo,
-           // twoPlayer) has no CPU seat, so it's just a plain tickSnake call.
-           if (mode === 'vsCpu') {
-+            // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers seat 1
-+            if (process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1') {
-+              const other = s.snakes.find((sn) => sn.id === CPU_SNAKE_ID)?.body.at(-1)
-+              const near = other ? [{ x: other.x + 1, y: other.y }, { x: other.x - 1, y: other.y }, { x: other.x, y: other.y + 1 }, { x: other.x, y: other.y - 1 }] : []
-+              const turned = applyCpuSnakeTurn({ ...s, obstacles: [...s.obstacles, ...near] }, 1, 'hard', Math.random)
-+              s = { ...turned, obstacles: s.obstacles }
-+            }
-             const afterActivation = hasPowerups ? applyCpuSnakePowerupActivation(s, CPU_SNAKE_ID, cpuDifficulty, Math.random) : s
-             return tickSnake(applyCpuSnakeTurn(afterActivation, CPU_SNAKE_ID, cpuDifficulty, Math.random), Math.random)
-           }
+@@ -148,7 +148,8 @@ export function useSnakeState(grid: GridSize, mode: SnakeRoundMode, settings: Sn
+ 
+     // One tick of the round. Each CPU decides its powerup and its turn for THIS tick immediately before
+     // it's played, the same cadence a human's queued tap-then-swipe would land at.
+-    const playTick = (before: SnakeGameState): SnakeGameState => endOnceCpusAreAlone(tickSnake(playSnakeCpus(before, cpuSeats, cpuDifficulty, hasPowerups), Math.random), cpuSeats)
++    // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers every seat, people's too
++    const playTick = (before: SnakeGameState): SnakeGameState => endOnceCpusAreAlone(tickSnake(playSnakeCpus(before, process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1' ? before.snakes.map((snake) => snake.id) : cpuSeats, cpuDifficulty, hasPowerups), Math.random), cpuSeats)
+ 
+     const loop = (timestamp: number) => {
+       if (!active) return
 diff --git a/src/games/tag/useTagState.ts b/src/games/tag/useTagState.ts
-index 7e26eaf..d6a9961 100644
+index 8a44237..5554101 100644
 --- a/src/games/tag/useTagState.ts
 +++ b/src/games/tag/useTagState.ts
-@@ -94,6 +94,8 @@ export function useTagState({ width, height, cellPx, intervalMs, layout, p1OnRig
+@@ -116,7 +116,8 @@ export function useTagState({ seats, width, height, cellPx, intervalMs, layout,
          let left = dt / intervalMs
-         // A tick at a time, so the CPU decides at the start of each one.
+         // A tick at a time, so the CPUs decide at the start of each one.
          while (left > 0 && round.phase === 'playing') {
-+          // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers seat 1
-+          if (process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1' && round.sinceTick === 0) round = applyTagCpu(round, 1, 'normal')
-           if (cpu && round.sinceTick === 0) round = applyTagCpu(round, 2, cpu)
+-          if (round.sinceTick === 0) round = playTagCpus(round, cpuSeats, cpuDifficulty)
++          // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers every seat, people's too
++          if (round.sinceTick === 0) round = playTagCpus(round, process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1' ? round.seats : cpuSeats, cpuDifficulty)
            const part = Math.min(left, 1 - round.sinceTick)
            round = tickTag(round, options.powerups, Math.random, part)
+           left -= part
 diff --git a/src/games/trap/hooks/useGameState.ts b/src/games/trap/hooks/useGameState.ts
-index c98f979..a9a733e 100644
+index 19afe4d..9910b87 100644
 --- a/src/games/trap/hooks/useGameState.ts
 +++ b/src/games/trap/hooks/useGameState.ts
-@@ -87,7 +87,17 @@ export function useGameState(width: number, height: number, settings: RoundSetti
-         setTickIntervalMs(intervalMs)
-         const trailSpeedRate = TRAIL_SPEED_RATE[settings.trailSpeedTier]
-         const enabledPowerups = settings.enabledPowerups
--        setState((s) => {
-+        setState((prev) => {
-+          // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers the human seats
-+          let s = prev
-+          if (process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1') {
-+            for (const seat of (settings.gameMode === 'vsCpu' ? [1] : [1, 2]) as Player[]) {
-+              const other = s.players[seat === 1 ? 2 : 1].trail.at(-1)
-+              const near = other ? [{ x: other.x + 1, y: other.y }, { x: other.x - 1, y: other.y }, { x: other.x, y: other.y + 1 }, { x: other.x, y: other.y - 1 }] : []
-+              const turned = applyCpuTurn({ ...s, pickups: [], obstacles: [...s.obstacles, ...near] }, 'hard', undefined, undefined, undefined, settings.wrapEdges, seat)
-+              s = { ...turned, pickups: s.pickups, obstacles: s.obstacles }
-+            }
-+          }
-           if (settings.gameMode !== 'vsCpu') return tickGame(s, undefined, trailSpeedRate, enabledPowerups, undefined, undefined, settings.wrapEdges)
-           // Built once and reused for both - see buildOccupiedSet's own comment on why this is
-           // always safe, not just an optimization that happens to hold today. The CPU decides its
-diff --git a/src/games/trap/utils/cpuAi.ts b/src/games/trap/utils/cpuAi.ts
-index b2eea2d..34fcf9a 100644
---- a/src/games/trap/utils/cpuAi.ts
-+++ b/src/games/trap/utils/cpuAi.ts
-@@ -207,9 +207,9 @@ function shouldCompensateForHack(difficulty: CpuDifficulty, random: () => number
- // existing-call-site-safety reason and, like `occupied`/`portals`, is the raw per-round truth -
- // useGameState.ts passes settings.wrapEdges straight through with no difficulty pre-gating; see
- // chooseCpuDirection's own wrapAware local for where that gate actually lives.
--export function applyCpuTurn(state: GameState, difficulty: CpuDifficulty, occupied: ReadonlySet<string> = buildOccupiedSet(state.players, state.obstacles, state.overpass), random?: () => number, portals: ReadonlyMap<string, GridCell> = buildPortalLookup(state.portals), wrapEdges: boolean = false): GameState {
-+export function applyCpuTurn(state: GameState, difficulty: CpuDifficulty, occupied: ReadonlySet<string> = buildOccupiedSet(state.players, state.obstacles, state.overpass), random?: () => number, portals: ReadonlyMap<string, GridCell> = buildPortalLookup(state.portals), wrapEdges: boolean = false, seat: Player = CPU_PLAYER): GameState {
-   if (state.phase !== 'playing') return state
--  const player = state.players[CPU_PLAYER]
-+  const player = state.players[seat]
-   if (!player.alive) return state
+@@ -109,8 +109,10 @@ export function useGameState(width: number, height: number, settings: RoundSetti
+     // same cadence a human's queued swipe would land at, so a bot's move and the tick that consumes
+     // it commit together, and its board (`occupied`) is the tick's own.
+     const playTick = (before: GameState): GameState => {
+-      if (cpuSeats.length === 0) return tickGame(before, undefined, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges)
+-      const { state: decided, occupied } = playCpus(before, cpuSeats, cpuDifficulty, { powerups: enabledPowerups.length > 0, portals, wrapEdges })
++      // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers every seat, people's too
++      const steer = process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1' ? before.seats : cpuSeats
++      if (steer.length === 0) return tickGame(before, undefined, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges)
++      const { state: decided, occupied } = playCpus(before, steer, cpuDifficulty, { powerups: enabledPowerups.length > 0, portals, wrapEdges })
+       return endWithoutPeople(before, tickGame(decided, occupied, trailSpeedRate, enabledPowerups, undefined, portals, wrapEdges), people)
+     }
  
-   // On the crossing it can only go straight, and a turn queued there would wait until it's off,
-@@ -219,7 +219,7 @@ export function applyCpuTurn(state: GameState, difficulty: CpuDifficulty, occupi
-   const hacked = player.effects.control?.type === 'hack'
-   const compensates = hacked && shouldCompensateForHack(difficulty, random ?? Math.random)
-   const direction = hacked && !compensates ? applyControlInversion(rawDirection, true) : rawDirection
--  return applyTurnIntent(state, CPU_PLAYER, direction)
-+  return applyTurnIntent(state, seat, direction)
- }
- 
- // Decides whether the CPU should activate its held powerup this tick - a difficulty-gated
 diff --git a/src/games/turf/useTurfState.ts b/src/games/turf/useTurfState.ts
-index eb0ebcb..e3d8df1 100644
+index a412e84..dd4827e 100644
 --- a/src/games/turf/useTurfState.ts
 +++ b/src/games/turf/useTurfState.ts
-@@ -8,6 +8,9 @@ import { applyTurfCpu, type TurfCpuDifficulty, type TurfCpuPlan } from './cpu'
- import { applyTurfActivation, applyTurfTurn, createTurfState, finishTurfOnTime, startTurf, tickTurf } from './engine'
- import type { TurfEvents, TurfLayout, TurfOptions, TurfSeat, TurfState } from './types'
- 
-+// TEMPORARY (store screenshots only, never commit): the CPU's own AI steers seat 1
-+let autopilotPlan: TurfCpuPlan | null = null
-+
- const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
- 
- export interface UseTurfStateParams {
-@@ -102,6 +105,12 @@ export function useTurfState({ width, height, cellPx, intervalMs, layout, p1OnRi
-               // still sounds.
-               const events: TurfEvents = { captured: { 1: 0, 2: 0 }, crashed: [], sentHome: [], collected: [] }
-               for (let i = 0; i < steps && round.phase === 'playing'; i++) {
-+                if (process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1') {
-+                  if (round.tick === 0) autopilotPlan = null
-+                  const auto = applyTurfCpu(round, 1, 'normal', autopilotPlan, options)
-+                  round = auto.state
-+                  autopilotPlan = auto.plan
-+                }
-                 if (cpu) {
-                   const decided = applyTurfCpu(round, 2, cpu, plan, options)
-                   round = decided.state
+@@ -116,8 +116,10 @@ export function useTurfState({ seats, width, height, cellPx, intervalMs, layout,
+           const events = noEvents(round.seats)
+           for (let i = 0; i < steps && round.phase === 'playing'; i++) {
+             const { out } = round
+-            if (cpuSeats.length > 0) {
+-              const decided = playTurfCpus(round, cpuSeats, cpuDifficulty, plans, options)
++            // TEMPORARY (store screenshots only, never commit): the CPU's own AI steers every seat, people's too
++            const steer = process.env.EXPO_PUBLIC_STORE_AUTOPILOT === '1' ? round.seats : cpuSeats
++            if (steer.length > 0) {
++              const decided = playTurfCpus(round, steer, cpuDifficulty, plans, options)
+               round = decided.state
+               plans = decided.plans
+             }

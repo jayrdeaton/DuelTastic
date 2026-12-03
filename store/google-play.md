@@ -64,15 +64,18 @@ Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
 
 - **App icon:** `icon-512.png`, 512 x 512, 32-bit PNG with alpha, from `assets/images/icon-dark.png`. Google rounds its corners itself.
 - **Feature graphic:** `feature-graphic.png`, 1024 x 500, no alpha: a real Trap round on the App Store header's whole 21:9 (`store/creative/build.mjs`, the app's own engine with the CPU's AI riding both seats; the App Store header itself plays its round on a smaller board since 2026-11-12, so no device cuts it), cropped to Play's shape around the middle, where both heads are. No words.
-- **Phone screenshots:** `store/screenshots/android/`, 1440x2560, six shots, with alt text (from `store/screenshots.json`):
+- **Phone screenshots:** `store/screenshots/android/`, 1440x2560, seven shots, with alt text (from `store/screenshots.json`):
   1. Two Players, One Phone: "Trap played face to face: two riders' light trails filling the board, one player at each end of the phone"
   2. Four Duel Games: "DuelTastic's Home screen listing its four games: Trap, Turf, Tag and Snake"
   3. Claim the Most Ground: "Turf against the CPU: each rider's colored ground spreading over the board, a trail looping out from it"
   4. Tag, You're It: "Tag against the CPU: the rider who is It glowing as it chases the other between pillars"
-  5. Take On the CPU: "Trap against the hardest CPU, Mainframe, on the Portals arena"
-  6. Over 120 Achievements: "The stats screen: a player's record, rankings and unlocked achievements"
+  5. Up to Four Riders: "Turf with four riders, one player against three CPUs, each rider's colored ground spreading over the board"
+  6. Take On the CPU: "Trap against the hardest CPU, Mainframe, on the Portals arena"
+  7. Over 120 Achievements: "The stats screen: a player's record, rankings and unlocked achievements"
 
-  Snake is left out for now: on the emulator, which was thrashing for memory at the time, its heads were drawn apart from their bodies or not at all. Play it on an Android phone before adding it. Home was recaptured on 2026-11-12 with `@tastic/shell` 0.8.1, which lets its blurbs wrap to three lines (two cut them off on this 411dp phone).
+  Snake is left out for now: on the emulator, which was thrashing for memory at the time, its heads were drawn apart from their bodies or not at all. That was the slow JS thread fixed since (CLAUDE.md, "Android performance on the LG Stylo 6"), and Jay played 1.2.0 on his Stylo on 2026-12-03 and found it worked well, so Snake can join the Android set at the next reshoot (Play takes eight). Home was recaptured on 2026-11-12 with `@tastic/shell` 0.8.1, which lets its blurbs wrap to three lines (two cut them off on this 411dp phone).
+
+**Recaptured 2026-12-03 for 1.2.0:** Home and the stats screen again (Home lost its player button and both took the Orbitron titles in late November), and the new Up to Four Riders (06-party: Turf, Maya against three CPUs, from the seed's `party` scene, a still from a burst of `screencap`s about 25 seconds in). The other four are the 2026-11-11 captures. Jay's LG Stylo was plugged in at the time, so every adb command named the emulator (`ANDROID_SERIAL=emulator-5554`; `reseed-android.sh` goes through it too). The emulator showed a notification icon by the clock in demo mode until each notification was snoozed (`adb shell dumpsys notification --noredact`, then `cmd notification snooze --for 86400000 '<key>'` for each key).
 
 How the screenshots were made (2026-11-11): the shared `Pixel_9` emulator (Android 16, dark, demo mode at 9:41), a local release build made `debuggable` (in the generated `android/`) so `store/seed/reseed-android.sh` could write the seed into AsyncStorage, built with the autopilot (`store/seed/autopilot.patch`, `EXPO_PUBLIC_STORE_AUTOPILOT=1`, reverted after). Taps went in as `adb shell input swipe x y x y 150` (a bare tap often didn't register on the loaded emulator), and the rounds were caught as bursts of `adb exec-out screencap` stills (`screenrecord` failed about half the time). Composed with the app-store-prep skill's `compose.mjs`, Orbitron Bold, the same captions as the iPhone.
 

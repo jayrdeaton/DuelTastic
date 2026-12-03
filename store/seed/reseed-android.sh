@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Reseeds the running emulator's DuelTastic install for the store screenshots and relaunches it. Needs a debuggable
 # build (run-as only reaches a debuggable app's data); see store/README.md.
-#   store/seed/reseed-android.sh [--scene twoPlayer|vsCpu] [--grid large]
+#   store/seed/reseed-android.sh [--scene twoPlayer|vsCpu|party|partyFour] [--grid large]
 DIR=${0:A:h}
 PKG=com.infinitetoken.dueltastic
 db=$(mktemp -d)/RKStorage

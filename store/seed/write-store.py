@@ -3,11 +3,12 @@
 data BEFORE the app launches, so it opens on Home with sound off, every How to Play seen, three profiles (Maya in
 seat 1) and three weeks of stats and achievements in all four games. See store/README.md.
 
-  write-store.py ios <simulator udid> [--scene twoPlayer|vsCpu] [--grid small|medium|large]
-  write-store.py android <out.db> [--scene twoPlayer|vsCpu] [--grid small|medium|large]
+  write-store.py ios <simulator udid> [--scene twoPlayer|vsCpu|party|partyFour] [--grid small|medium|large]
+  write-store.py android <out.db> [--scene twoPlayer|vsCpu|party|partyFour] [--grid small|medium|large]
 
 --scene: twoPlayer (the default) puts Leo in seat 2 face to face; vsCpu puts the CPU there (the hardest level, Trap
-on Portals). --grid sets every game's grid size for Maya (the iPad shots use large). The app must not be running.
+on Portals); party is Maya against three CPUs; partyFour is Maya, Leo, Priya and a guest (needs an iPad's room).
+--grid sets every game's grid size for Maya (the iPad shots use large). The app must not be running.
 
 iOS: the store is redux-persist on @react-native-async-storage: Library/Application Support/<bundle
 id>/RCTAsyncLocalStorage_V1, with values over 1024 characters in a file named by the MD5 of the key. The profiles also

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Reseeds one simulator's DuelTastic install for the store screenshots and relaunches it.
-#   store/seed/reseed.sh <simulator udid> [--scene twoPlayer|vsCpu] [--grid large]
+#   store/seed/reseed.sh <simulator udid> [--scene twoPlayer|vsCpu|party|partyFour] [--grid large]
 # Run store/seed/generate.test.ts first. See store/README.md.
 DIR=${0:A:h}
 udid=$1

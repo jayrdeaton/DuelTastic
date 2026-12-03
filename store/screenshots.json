@@ -113,17 +113,42 @@
       "device": "ipad"
     },
     {
-      "name": "06-cpu",
+      "name": "06-party",
+      "title": "Up to Four Riders",
+      "sub": "Take on three CPUs at once",
+      "device": "iphone"
+    },
+    {
+      "name": "06-party",
+      "title": "Up to Four Riders",
+      "sub": "Take on three CPUs at once",
+      "device": "iphone-medium"
+    },
+    {
+      "name": "06-party",
+      "title": "Four Players, One iPad",
+      "sub": "Or fill the seats with CPUs",
+      "device": "ipad"
+    },
+    {
+      "name": "06-party",
+      "title": "Up to Four Riders",
+      "sub": "Take on three CPUs at once",
+      "device": "android",
+      "alt": "Turf with four riders, one player against three CPUs, each rider's colored ground spreading over the board"
+    },
+    {
+      "name": "07-cpu",
       "title": "Take On the CPU",
       "sub": "From Drone up to Mainframe",
       "alt": "Trap against the hardest CPU, Mainframe, on the Portals arena"
     },
     {
-      "name": "07-stats",
+      "name": "08-stats",
       "title": "Over 120 Achievements",
       "sub": "Stats for every player",
       "alt": "The stats screen: a player's record, rankings and unlocked achievements"
     }
   ],
-  "_note": "Tag and Snake skip the iPad (too small to read on the 13-inch board). Android leaves out Snake until it's been played on an Android phone (on the thrashing emulator its heads came apart from the bodies). alt is Play's alt text (140 at most)."
+  "_note": "Android leaves out Snake (on the thrashing emulator its heads came apart from the bodies in 2026-11; fixed since, but not recaptured). 06-party is Turf: one player against three CPUs on the phones, four people on the iPad. alt is Play's alt text (140 at most)."
 }
