@@ -84,6 +84,7 @@ How the screenshots were made (2026-11-11): the shared `Pixel_9` emulator (Andro
 - **App category:** Game, Arcade.
 - **Tags:** up to five from Play's list, picked in the console (Arcade, Local Multiplayer, Casual, Offline and Snake fit, if offered).
 - **Contact details:** email support@infinitetoken.com (public, as PuckTastic's; 2026-11-12), website https://games.infinitetoken.com/dueltastic, no phone.
+- **Countries and regions** (Production, 2026-12-04): every one but Vietnam, as on the App Store (`store/README.md`, Pricing and Availability: Vietnam needs a game license from a local company). China mainland isn't on Play's list at all.
 
 ## App content
 

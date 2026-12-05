@@ -69,23 +69,23 @@ The Device ID is the random client ID expo-updates makes at install and sends wi
 
 **Age rating** (by hand until eas-cli can send it): Apple has required an answer to its Social Media question since September 2026, and eas-cli 27.7.2's metadata schema has no `socialMedia` field, so a push with `advisory` updates everything else and then fails ("You must provide a value for the attribute 'socialMedia'"). It's out of `store.config.json`; answer it in App Store Connect (App Information, Age Rating). Every content question None: no cartoon, fantasy or realistic violence (riders crash into walls and trails; nothing is hurt), no horror, mature themes, profanity, substances, sexual content, medical or wellness topics, contests or simulated gambling. No gambling, loot boxes, ads, messaging or chat, user-generated content, social media, unrestricted web access, parental controls or age assurance. Not made for kids (no Kids category). The result is 4+. Put `advisory` back once eas-cli's schema has `socialMedia`.
 
-**App Review Information:** sign-in not required. Contact: name, email and phone (the phone stays out of `store.config.json`, which is public). The same notes go in TestFlight's Test Information (Beta App Review Information) for the first build tested outside the team. Notes (rewritten 2026-11-08 for the OS turning tablets and the opponent button):
+**App Review Information:** sign-in not required. Contact: name, email and phone (the phone stays out of `store.config.json`, which is public). The same notes go in TestFlight's Test Information (Beta App Review Information) for the first build tested outside the team. Notes (rewritten 2026-11-08 for the OS turning tablets and the opponent button; the setup screen, the iPad and How to Play updated 2026-12-04 for 1.2.0's parties and How to Play over the board):
 
 > No account or sign-in is needed, and there are no in-app purchases or ads.
 >
 > DuelTastic replaces two apps submitted earlier, LightCyclesTastic and SnakeTastic, which App Review declined under guideline 4.3 as too similar to our other apps. Following that feedback, both are now games in this one app (LightCycles is now Trap), alongside two new games, Turf and Tag.
 >
-> DuelTastic is four games in one app (Trap, Turf, Tag and Snake): pick one from the Home screen. Each game opens on a setup screen, where the button beside player 1's own picks the opponent: the CPU at one of three levels, Solo in Snake to play alone, or Player for two people on one device.
+> DuelTastic is four games in one app (Trap, Turf, Tag and Snake): pick one from the Home screen. Each game opens on a setup screen, where the button beside player 1's own picks who plays: how many people, how many CPUs and the CPUs' level (in Snake, one person and no CPUs plays alone).
 >
 > Two Player is played face to face: each player swipes in their own half of the screen to steer, so the top half's buttons and text are upside down on purpose.
 >
 > Three or four riders can play too: CPUs take the extra seats on any device, and on an iPad up to four people play, each in their own area of the screen, with the buttons and text on the far side upside down on purpose.
 >
-> The iPhone stays in portrait. The iPad turns with the device. On an iPad held sideways, Trap, Turf and Tag keep their tall face-to-face board in the middle of the screen, the same board as on a phone, and Snake's board fills the screen, with two players side by side.
+> The iPhone stays in portrait. The iPad turns with the device. On an iPad held sideways, a game for two in Trap, Turf and Tag keeps its tall face-to-face board in the middle of the screen, the same board as on a phone, and Snake's board fills the screen, with two players side by side. A game for three or four fills the screen in every game.
 >
 > Player profiles are shared through an App Group with other Tastic games by the same developer, if any are installed. No profile, progress or other game data leaves the device.
 >
-> Each game shows its How to Play cards the first time it's opened. Tap Skip to go straight to it. The button at the end of each game's row on the Home screen shows them again.
+> Each game shows its How to Play cards over the board the first time a match starts, and the match waits until they're closed. Tap Skip to go straight to it. The button at the end of each game's row on the Home screen shows them again.
 
 **Content Rights:** the app contains third-party content, and the rights are covered: the Orbitron font (SIL Open Font License) and Material Design Icons (Apache 2.0, via @expo/vector-icons). The sound effects in `assets/sounds/` are Jay's own: he generated them himself (confirmed 2026-10-21). Snake's in `src/games/snake/sounds/` are his too: the six files are byte-identical to the retro set in `~/Developer/Sounds/soft/`, the set he generated for the Tastic games (checked 2026-11-12).
 

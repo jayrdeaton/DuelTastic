@@ -1,6 +1,5 @@
-import { IconButton } from '@rific/feedback-press'
 import { useIsTouchPrimaryDevice } from '@tastic/core'
-import { type MenuOption, type PopoverHost, SectionedDropdown } from '@tastic/hud'
+import { type MenuOption, OptionActions, OptionGroup, type PopoverHost, SectionedDropdown } from '@tastic/hud'
 import { assignSeatScheme } from '@tastic/input'
 import type { SeatControlLook } from '@tastic/shell'
 import { type ReactNode, useCallback } from 'react'
@@ -63,31 +62,33 @@ interface LoadoutOptionsRowProps {
   // The row's own popover ids (GameLoadout.optionIds), to elevate it while one of them is open.
   ids: readonly string[]
   host: PopoverHost
-  // Both one-shot actions on the match settings as a whole, in their own row above the menus.
+  // Both one-shot actions on the match settings as a whole, over the menus (hud's OptionActions).
   // Undefined while the loadout folds them into its shared action band instead.
   onRandomize?: () => void
   onReset?: () => void
   dark: boolean
+  // The form (the shell's LoadoutOptionsProps.compact): dials when two or more people share the screen,
+  // a full-width list of the same menus, each a row with its name and pick, with one person.
+  compact: boolean
   // The game's menus (SectionedDropdowns on `host`).
   children: ReactNode
 }
 
-// A game's match-options row in the loadout: randomize/reset, then its menus, wrapping onto a second
-// centered line on a narrow screen.
-export function LoadoutOptionsRow({ ids, host, onRandomize, onReset, dark, children }: LoadoutOptionsRowProps) {
+// A game's match options in the loadout, drawn either way from one description (hud's OptionGroup):
+// randomize/reset (two icons beside the dials, labeled buttons over the list), then its menus, as dials
+// wrapping onto a second centered line on a narrow screen, or as the one-person list.
+export function LoadoutOptionsRow({ ids, host, onRandomize, onReset, dark, compact, children }: LoadoutOptionsRowProps) {
   // Elevated only for one of its own popovers: on a shared host (one human) the seat panels' popovers
   // are on the same host, and elevating for those too would let DOM order decide which paints on top.
   const ownPopoverOpen = host.openId !== null && ids.includes(host.openId)
   const fg = dark ? '#FFFFFF' : '#000000'
   return (
     <View style={[styles.container, ownPopoverOpen && styles.containerOpen]}>
-      {onRandomize && onReset && (
-        <View style={styles.actionsRow}>
-          <IconButton icon='dice-multiple' iconColor={fg} size={18} onPress={onRandomize} accessibilityLabel='Randomize match settings' />
-          <IconButton icon='restore' iconColor={fg} size={18} onPress={onReset} accessibilityLabel='Reset match settings to defaults' />
-        </View>
-      )}
-      <View style={styles.row}>{children}</View>
+      {onRandomize && onReset && <OptionActions compact={compact} onRandomize={onRandomize} onReset={onReset} color={fg} />}
+      {/* Room for each dial's TriggerGauge arc to breathe against its neighbors. */}
+      <OptionGroup compact={compact} gap={20}>
+        {children}
+      </OptionGroup>
     </View>
   )
 }
@@ -112,12 +113,6 @@ export function useKeySchemeControl(controlScheme: PlayerMap<KeyScheme>, setCont
 }
 
 const styles = StyleSheet.create({
-  // Small, secondary-weight (size 18 vs. the menus' own icon size) so Randomize/Reset read as quick
-  // actions on the settings below rather than one more setting.
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 12
-  },
   container: {
     alignItems: 'center',
     gap: 4
@@ -126,14 +121,5 @@ const styles = StyleSheet.create({
   // above a later sibling panel (each View is its own stacking context on the web).
   containerOpen: {
     zIndex: 100
-  },
-  row: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    // A narrow device drops the last menus to a second centered line instead of off the edge.
-    flexWrap: 'wrap',
-    // Room for each menu's TriggerGauge arc to breathe against its neighbors.
-    gap: 20,
-    justifyContent: 'center'
   }
 })

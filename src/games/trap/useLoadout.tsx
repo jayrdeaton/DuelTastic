@@ -85,10 +85,10 @@ export function useLoadout(mode: RoundMode, humanSeats: readonly Player[]): Game
   }, [setSettings])
 
   const options = useCallback(
-    ({ host, accentColor, mutedColor, onAccentColor, dark, onRandomize, onReset }: LoadoutOptionsProps) => {
+    ({ host, accentColor, mutedColor, onAccentColor, dark, onRandomize, onReset, compact }: LoadoutOptionsProps) => {
       const look = { accentColor, mutedColor, onAccentColor, dark }
       return (
-        <LoadoutOptionsRow ids={OPTION_IDS} host={host} onRandomize={onRandomize} onReset={onReset} dark={dark}>
+        <LoadoutOptionsRow ids={OPTION_IDS} host={host} onRandomize={onRandomize} onReset={onReset} dark={dark} compact={compact}>
           {/* Board first, size second, as in every game's loadout. */}
           <SectionedDropdown
             id='arena'

@@ -43,11 +43,19 @@ describe("the pack store's storage key", () => {
     expect(await storage.getAllKeys()).toEqual(['dueltastic:root'])
   })
 
+  // Solo is kept from launch to launch (Snake's), as the CPU is; a person isn't (the next test).
   it('reads its state back from dueltastic:root on the next launch', async () => {
-    const { store } = await launch({ 'dueltastic:root': rootBlob({ turfGuide: { versionSeen: 1 }, opponent: { seatTwo: 'person' } }) })
+    const { store } = await launch({ 'dueltastic:root': rootBlob({ turfGuide: { versionSeen: 1 }, opponent: { seatTwo: 'nobody' } }) })
 
     expect(selectTurfGuide(store.getState())).toBe(1)
-    expect(store.getState().opponent).toEqual({ seatTwo: 'person' })
+    expect(store.getState().opponent).toEqual({ seatTwo: 'nobody' })
+  })
+
+  // A person in seat 2 lasts until the app closes (@tastic/shell 0.29, Jay 2026-12-05): a launch opens on the CPU.
+  it('opens on the CPU when a person was in seat 2', async () => {
+    const { store } = await launch({ 'dueltastic:root': rootBlob({ opponent: { seatTwo: 'person' } }) })
+
+    expect(store.getState().opponent).toEqual({ seatTwo: 'cpu' })
   })
 
   it('starts a fresh install with the CPU in seat 2 and every game unseen', async () => {

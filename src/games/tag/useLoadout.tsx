@@ -53,10 +53,10 @@ export function useLoadout(mode: RoundMode, humanSeats: readonly Player[]): Game
   }, [setSettings])
 
   const options = useCallback(
-    ({ host, accentColor, mutedColor, onAccentColor, dark, onRandomize, onReset }: LoadoutOptionsProps) => {
+    ({ host, accentColor, mutedColor, onAccentColor, dark, onRandomize, onReset, compact }: LoadoutOptionsProps) => {
       const look = { accentColor, mutedColor, onAccentColor, dark }
       return (
-        <LoadoutOptionsRow ids={OPTION_IDS} host={host} onRandomize={onRandomize} onReset={onReset} dark={dark}>
+        <LoadoutOptionsRow ids={OPTION_IDS} host={host} onRandomize={onRandomize} onReset={onReset} dark={dark} compact={compact}>
           <SectionedDropdown id='tagRules' host={host} icon='gavel' accessibilityLabel='Rules' sections={[{ kind: 'single', id: 'tagRule', options: ruleOptions, value: settings.rule, onChange: (rule) => setSettings({ rule }) }]} {...look} />
           <SectionedDropdown
             id='tagArena'

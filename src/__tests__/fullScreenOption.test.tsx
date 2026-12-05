@@ -12,7 +12,7 @@ let mockRoom = false
 jest.mock('@tastic/shell', () => ({ ...jest.requireActual('@tastic/shell'), useRoomForParty: () => mockRoom }))
 
 const HOST = { openId: null, toggle: jest.fn(), close: jest.fn() } as unknown as LoadoutOptionsProps['host']
-const LOOK = { host: HOST, accentColor: '#fff', mutedColor: '#888', onAccentColor: '#000', dark: true, titleShown: true } as LoadoutOptionsProps
+const LOOK = { host: HOST, accentColor: '#fff', mutedColor: '#888', onAccentColor: '#000', dark: true, titleShown: true, compact: true } as LoadoutOptionsProps
 
 type Section = { id: string; options: readonly { value: string }[]; value: unknown; onChange: (value: never) => void }
 
