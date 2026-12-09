@@ -1,8 +1,7 @@
 import { getContrastColor, useAutoPaperTheme } from '@rific/auto-paper'
 import { Button } from '@rific/feedback-press'
-import { overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
+import { DialogHeader, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import { StyleSheet, View } from 'react-native'
-import { Icon, Text } from 'react-native-paper'
 
 import { ordinal } from '@/shared/match/places'
 import { isFarZone, zoneFor, zoneStyles } from '@/shared/match/playerZones'
@@ -74,10 +73,7 @@ export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots,
     return (
       <OverlayBackdrop style={styles.backdrop}>
         <OverlayCard style={styles.singleCard}>
-          <Icon source={icon} size={64} color={color} />
-          <Text variant='headlineLarge' style={[styles.overlayTitle, { color }]}>
-            {text}
-          </Text>
+          <DialogHeader icon={icon} title={text} color={color} />
           {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left, Play Again (filled) on the
           right, side by side, as on the 2 Player cards below (Jay, 2026-10-20). */}
           <View style={overlayActionStyles.actions}>
@@ -107,15 +103,10 @@ export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots,
     const cardRotation = spotFor(player).rotation
     // The same card as the solo dialog above, so each seat's card is as big and as easy to hit as
     // vsCpu's. It used to be a compact version (28pt icon, 130x28 buttons), far too small (Jay,
-    // 2026-10-16). Worst case it's under 302pt tall (its size when it also carried a one-line unlock
-    // badge, since moved to toasts): under half of an iPhone SE's 667pt screen. Unlocks are toasts in
-    // each seat's half (SeatToasters).
+    // 2026-10-16). Unlocks are toasts in each seat's half (SeatToasters).
     return (
       <OverlayCard style={[styles.seatCard, cardRotation % 360 !== 0 && { transform: [{ rotate: `${cardRotation}deg` }] }]}>
-        <Icon source={icon} size={64} color={color} />
-        <Text variant='headlineLarge' style={[styles.overlayTitle, { color }]}>
-          {text}
-        </Text>
+        <DialogHeader icon={icon} title={text} color={color} />
         {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
         this player's color) on the right, side by side, wrapping to a stack only on a card too narrow
         for both. Side by side keeps the card short, leaving room in the half for this player's unlock
@@ -148,9 +139,6 @@ const styles = StyleSheet.create({
   // The single card, as ConfirmDialog's: room from the screen's edges, and the card's full width
   // allowance (OverlayCard's maxWidth, 360) so its action row has room to sit side by side.
   backdrop: { paddingHorizontal: 24 },
-  // headlineLarge/headlineSmall's own line-height leaves slack under the glyphs that the flex `gap`
-  // above stacks on top of - this claws it back, same fix MatchOverlays' own dialogs already use.
-  overlayTitle: { fontWeight: 'bold', marginBottom: -8 },
   // A player's own card in their half: the full width allowance (OverlayCard's maxWidth, 360), as
   // ConfirmDialog's card takes, so the action row has room to sit side by side; sized to its content
   // the card would be as narrow as one button and the row would wrap.

@@ -1,8 +1,8 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
 import { Button } from '@rific/feedback-press'
-import { OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
+import { DialogHeader, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import { StyleSheet, View } from 'react-native'
-import { Icon, Text } from 'react-native-paper'
+import { Text } from 'react-native-paper'
 
 import RoundHistoryPips from '@/shared/match/RoundHistoryPips'
 import { GameMode, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
@@ -47,7 +47,9 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
   // third-person ("ALICE WINS"), same as every other label here - only that one case's grammar
   // actually changes when a name is substituted in.
   const labelOf = (seat: Player) => profileNames[seat] ?? (cpuSeats.includes(seat) ? (cpuSeats.length === 1 ? 'CPU' : `CPU ${seat}`) : gameMode === 'vsCpu' ? 'YOU' : `P${seat}`)
-  const title = matchWinner === null ? 'MATCH TIED' : `${labelOf(matchWinner)} ${gameMode === 'vsCpu' && matchWinner === 1 && !profileNames[1] ? 'WIN' : 'WINS'} THE MATCH!`
+  // Uppercased whole, so a mixed-case profile name substituted into "{name} WINS THE MATCH!" reads in
+  // the same case as the rest of the sentence.
+  const title = (matchWinner === null ? 'MATCH TIED' : `${labelOf(matchWinner)} ${gameMode === 'vsCpu' && matchWinner === 1 && !profileNames[1] ? 'WIN' : 'WINS'} THE MATCH!`).toUpperCase()
   const icon = matchWinner === null ? 'handshake-outline' : cpuSeats.includes(matchWinner) ? 'robot' : 'trophy'
   const titleColor = matchWinner === null ? fg : colors[matchWinner]
 
@@ -64,10 +66,7 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
   return (
     <OverlayBackdrop>
       <OverlayCard>
-        <Icon source={icon} size={64} color={titleColor} />
-        <Text variant='headlineLarge' style={[styles.overlayTitle, { color: titleColor }]}>
-          {title}
-        </Text>
+        <DialogHeader icon={icon} title={title} color={titleColor} />
         <View style={styles.scoreRow}>
           {beforeDraws.map(score)}
           {draws > 0 && (
@@ -89,10 +88,6 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
 
 const styles = StyleSheet.create({
   overlayButton: { width: 160 },
-  // Uppercased via style rather than baked into the title string itself, so a mixed-case profile
-  // name substituted into "{name} WINS THE MATCH!" always reads in the same case as the rest of the
-  // sentence instead of visually breaking the flow.
-  overlayTitle: { fontWeight: 'bold', marginBottom: -8, textAlign: 'center', textTransform: 'uppercase' },
   scoreLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
   scoreRow: { alignItems: 'flex-end', flexDirection: 'row', gap: 24 },
   scoreSide: { alignItems: 'center', gap: 2 },

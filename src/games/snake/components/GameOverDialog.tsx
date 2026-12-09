@@ -1,6 +1,6 @@
 import { getContrastColor, useAutoPaperTheme } from '@rific/auto-paper'
 import { Button } from '@rific/feedback-press'
-import { overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
+import { DialogHeader, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import type { ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Icon, Text } from 'react-native-paper'
@@ -105,10 +105,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
     return (
       <View key={seat} style={[styles.zone, zoneStyles[zone], { borderColor: seatColor, backgroundColor: `${seatColor}22` }]} testID={`seat-result-${seat}`}>
         <OverlayCard style={[styles.zoneCard, rotation === 180 && styles.turned]}>
-          <Icon source={icon} size={40} color={color} />
-          <Text variant='headlineMedium' style={[styles.title, { color }]}>
-            {text}
-          </Text>
+          <DialogHeader icon={icon} title={text} color={color} />
           {children}
           {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
           the seat's color) on the right, side by side, wrapping to a stack only on a card too narrow
@@ -150,10 +147,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
       return (
         <OverlayBackdrop style={styles.backdrop}>
           <OverlayCard style={styles.card}>
-            <Icon source={icon} size={64} color={color} />
-            <Text variant='headlineLarge' style={[styles.title, { color }]}>
-              {text}
-            </Text>
+            <DialogHeader icon={icon} title={text} color={color} />
             {scoreColumn('SCORE', result.score)}
             <View style={overlayActionStyles.actions}>
               <Button mode='outlined' onPress={onHome} style={overlayActionStyles.actionButton} textColor={fg}>
@@ -219,10 +213,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   return (
     <OverlayBackdrop style={styles.backdrop}>
       <OverlayCard style={styles.card}>
-        <Icon source={icon} size={64} color={color} />
-        <Text variant='headlineLarge' style={[styles.title, { color }]}>
-          {text}
-        </Text>
+        <DialogHeader icon={icon} title={text} color={color} />
 
         {solo ? (
           <Text variant='displaySmall' style={[styles.soloScore, { color: fg }]}>
@@ -296,10 +287,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 32
   },
-  // displaySmall/headlineLarge's own line-height leaves slack under the glyphs that the card's flex
-  // `gap` stacks on top of - clawed back the same way RoundOverDialog's own overlayTitle does.
+  // displaySmall's own line-height leaves slack above the glyphs that the card's flex `gap` stacks on
+  // top of: this claws it back.
   soloScore: { fontWeight: 'bold', marginTop: -8 },
-  title: { fontWeight: 'bold', marginBottom: -8 },
   turned: { transform: [{ rotate: '180deg' }] },
   // The per-seat split's zones are the shared zoneStyles, as RoundOverDialog's are. A seat's zone is half
   // the screen, or a quarter for four, and overflow: 'hidden' clips an extreme case at the zone's edge
@@ -316,10 +306,9 @@ const styles = StyleSheet.create({
   },
   // A seat's card has the single card's buttons (`button`, Paper's full 40pt height) so each seat
   // gets the same size target. They used to be 130 wide with the label margin cut to 4 (about 28pt
-  // tall), too small to hit reliably (Jay, 2026-10-17). The rest is trimmed from the single card
-  // (smaller icon, title and gaps) because this card also carries both scores and the best: worst
-  // case it's under 312pt tall (its size when it also carried a one-line unlock badge, since moved
-  // to toasts), under half of an iPhone SE's 667pt screen and of an iPad mini's 744pt. The single card's own sizes would be about 404pt, more than half of a 375x812 phone.
+  // tall), too small to hit reliably (Jay, 2026-10-17). Its gaps and padding are trimmed from the
+  // single card's because this card also carries both scores and the best, so it stays under half of
+  // an iPhone SE's 667pt screen. The header is the single card's, hud's compact DialogHeader.
   // The full width allowance (OverlayCard's maxWidth, 360), as ConfirmDialog's card takes, so the
   // action row has room to sit side by side: sized to its content the card would be as narrow as
   // one button and the row would wrap.
