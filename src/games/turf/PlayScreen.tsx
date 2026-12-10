@@ -4,7 +4,7 @@ import { safeBack } from '@tastic/shell'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { View } from 'react-native'
 
-import { boardStyle } from '@/shared/match/boardFit'
+import { boardStyle, drawnSize } from '@/shared/match/boardFit'
 import { deathAnimationDurationMs, GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
@@ -28,7 +28,7 @@ import { useTurfState } from './useTurfState'
 // same match as every game (useMatchControls, useMatchFlow and MatchOverlays: the countdown, the round
 // cards, Play Again, Quit Match?, the Paused dialog and Settings), steered with the same swipes and
 // keys.
-function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin }: MatchRoundProps<TurfSettings>) {
+function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin, onNextRound }: MatchRoundProps<TurfSettings>) {
   const [width] = useState(widthAtMount)
   const [height] = useState(heightAtMount)
   const [orientationMode] = useState(orientationModeAtMount)
@@ -67,7 +67,7 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
     if (last.length === 0) return TURF_RESULT_HOLD_MS
     return Math.max(...last.map(({ trail, leftFrom }) => deathAnimationDurationMs(trail.length + (leftFrom ? 1 : 0)).totalMs))
   }
-  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, resultDelayMs })
+  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, onNextRound, resultDelayMs })
 
   // A crash that sends a rider home (Crash Sends Home) lands with the crash sound and a buzz, as a
   // crash that ends the round does (useMatchFlow).
@@ -86,18 +86,16 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   // The cells there are to own.
   const totalCells = useMemo(() => state.blocked.length - state.blocked.reduce((sum, value) => sum + value, 0), [state.blocked])
   const powerupsOn = options.powerups.length > 0
-  // A party's readouts read each player's place; a round for two's the other's share.
+  // A party's readouts read each player's place.
   const places = gameMode === 'party' && turfPlaces(state)
   const { colors: themeColors } = useAutoPaperTheme()
   const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
+  const drawn = drawnSize(fit)
   const secondsLeft = Math.ceil(timeLeftMs / 1000)
-  // Each player's share of the board, then in a round for two the other's, or in a party their place; and the clock.
-  const content = (seat: Player, scored: boolean) => {
-    if (!scored) return {}
+  // Each player's own share of the board (the CPU's too), in a party their place, and the clock.
+  const content = (seat: Player) => {
     const share = { score: percent(state.ground[seat]!, totalCells), clock: clockText(secondsLeft) }
-    if (places) return { ...share, place: ordinal(places[seat]!) }
-    const them: Player = seat === 1 ? 2 : 1
-    return { ...share, otherColor: colors[them]!, otherScore: percent(state.ground[them]!, totalCells) }
+    return places ? { ...share, place: ordinal(places[seat]!) } : share
   }
 
   return (
@@ -112,7 +110,6 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
         fit={fit}
         heads={seats.filter((seat) => state.out[seat] === undefined).map((seat) => headAt(state.players[seat]!.head, cellPx))}
         seats={seats}
-        party={gameMode === 'party'}
         humanPlayers={humanPlayers}
         orientationMode={orientationMode}
         p1OnRight={p1OnRight}
@@ -127,7 +124,7 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
         content={content}
       />
 
-      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
+      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} boardWidth={drawn.width} boardHeight={drawn.height} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>
   )
 }

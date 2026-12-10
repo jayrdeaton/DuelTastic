@@ -4,7 +4,7 @@ import { safeBack } from '@tastic/shell'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { View } from 'react-native'
 
-import { boardStyle } from '@/shared/match/boardFit'
+import { boardStyle, drawnSize } from '@/shared/match/boardFit'
 import { GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
@@ -33,7 +33,7 @@ const isTangled = (player: TagPlayer) => player.effects.reverse !== null
 // A Tag match inside the shared frame (MatchScreen): Tag's own state, board and readouts, in the same
 // match as every game (useMatchControls, useMatchFlow and MatchOverlays), steered with the same swipes
 // and keys. The seats take turns starting as It, seat 2 first.
-function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin }: MatchRoundProps<TagSettings>) {
+function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin, onNextRound }: MatchRoundProps<TagSettings>) {
   const [width] = useState(widthAtMount)
   const [height] = useState(heightAtMount)
   const [orientationMode] = useState(orientationModeAtMount)
@@ -42,7 +42,6 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
   const [safeAreaInsetsPx] = useState(safeAreaInsetsPxAtMount)
 
   const controls = useMatchControls(roundHistory)
-  const party = gameMode === 'party'
   const options = useMemo<TagOptions>(() => ({ rule: settings.rule, arena: settings.arena, roundSeconds: settings.roundSeconds, powerups: settings.powerups }), [settings.rule, settings.arena, settings.roundSeconds, settings.powerups])
   // The shared grid size, as in every game, and a pace scaled to it, so a rider crosses the screen as
   // fast at every grid size.
@@ -65,7 +64,7 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
   const tangled4 = p4 && isTangled(p4)
   const tangled = useMemo(() => playerMap(tangled1, tangled2, tangled3, tangled4), [tangled1, tangled2, tangled3, tangled4])
   const itSeconds = (seat: Player) => Math.round((state.itTicks[seat]! * intervalMs) / 1000)
-  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, resultDelayMs: () => TAG_RESULT_HOLD_MS })
+  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, onNextRound, resultDelayMs: () => TAG_RESULT_HOLD_MS })
 
   // A tag lands with a sound and a buzz, and so does a bump into the edge or a pillar, with the crash
   // sound (Turf's crash home's).
@@ -87,18 +86,13 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
   const { colors: themeColors } = useAutoPaperTheme()
   const structureColor = boardStructureColor(themeColors)
   const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
+  const drawn = drawnSize(fit)
   const secondsLeft = Math.ceil(timeLeftMs / 1000)
-  // Whether each player is It or running and the clock; on Least Time It their time as It, and in a round for two
-  // the other's.
-  const content = (seat: Player, scored: boolean) => {
-    if (!scored) return {}
+  // Whether each player is It or running (the CPU too) and the clock; on Least Time It their own time as It.
+  const content = (seat: Player) => {
     const isIt = state.it === seat
     const status = { status: isIt ? 'IT' : 'RUN', statusFilled: isIt, clock: clockText(secondsLeft) }
-    if (options.rule !== 'leastIt') return status
-    const own = { ...status, score: `${itSeconds(seat)}s` }
-    if (party) return own
-    const them: Player = seat === 1 ? 2 : 1
-    return { ...own, otherColor: colors[them]!, otherScore: `${itSeconds(them)}s` }
+    return options.rule === 'leastIt' ? { ...status, score: `${itSeconds(seat)}s` } : status
   }
 
   return (
@@ -113,7 +107,6 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
         fit={fit}
         heads={ridersIn(state).map((seat) => headAt(state.players[seat]!.head, cellPx))}
         seats={seats}
-        party={party}
         humanPlayers={humanPlayers}
         orientationMode={orientationMode}
         p1OnRight={p1OnRight}
@@ -128,7 +121,7 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
         content={content}
       />
 
-      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
+      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} boardWidth={drawn.width} boardHeight={drawn.height} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>
   )
 }

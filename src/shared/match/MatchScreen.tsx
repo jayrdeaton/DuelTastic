@@ -23,10 +23,11 @@ const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 // What a game's round component is handed (Trap's GameRound, TurfRound, TagRound).
 export interface MatchRoundProps<S> {
   // The board's one-time DESIGN measurement - read once, at mount (a round component freezes it
-  // with a lazy useState), the size the grid itself is built from. It never changes again for the
-  // life of the match: the cols/rows a round plays out on can't change without invalidating every
-  // cell already laid down in that coordinate space, so a side shouldn't swap out from under a
-  // player mid-round just because the phone got bumped or picked up. The floating dialogs live in
+  // with a lazy useState), the size the grid itself is built from. It never changes for the life of
+  // the round: the cols/rows a round plays out on can't change without invalidating every cell
+  // already laid down in that coordinate space, so a side shouldn't swap out from under a player
+  // mid-round just because the phone got bumped or picked up. The next round is built on the window's
+  // size then (onNextRound). The floating dialogs live in
   // MatchOverlays, the board's sibling, so their live rotation tracking never re-renders the board.
   width: number
   height: number
@@ -63,8 +64,11 @@ export interface MatchRoundProps<S> {
   roundHistory: RoundOutcome[]
   // Reports a just-finished round upward instead of the round tracking its own history.
   onRoundOutcome: (outcome: RoundOutcome) => void
-  // Reports that play has begun: from here on the board keeps its size (see designSize below).
+  // Reports that play has begun: from here on the round keeps its board's size (see designSize below).
   onBegin: () => void
+  // Play Again, agreed: plays the round's own rematch, or the next round on a board built for the window's
+  // size now when that has changed (MatchScreen's nextRound).
+  onNextRound: (rematch: () => void) => void
 }
 
 // What every game's settings carry for the frame: the CPU's difficulty (for the stats) and, where
@@ -230,13 +234,26 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   const liveHeight = fullBleed ? windowHeight : windowHeight - insets.top - insets.bottom
   const safeAreaInsetsPx = fullBleed ? insets : ZERO_INSETS
 
+  // Play Again plays the next round on the window's size now: a window made wider or narrower during a match
+  // gets a board built to fill it from the next round on (Jay, 2026-12-10), as Snake's next game does. Until
+  // then the round's board scales to fit, keeping its shape, so a wider window can't add columns mid-round. A
+  // new size is a new round of its own (the Round's key), countdown and all; the same size is the round's
+  // own rematch.
+  const nextRound = useCallback(
+    (rematch: () => void) => {
+      if (designSize && Math.abs(designSize.width - liveWidth) < 1 && Math.abs(designSize.height - liveHeight) < 1) rematch()
+      else setDesignSize({ width: liveWidth, height: liveHeight })
+    },
+    [designSize, liveWidth, liveHeight]
+  )
+
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
       <GameMotion />
       {/* The OS status bar is hidden on the play screen (RootLayout's PLAY_OPTIONS), for the whole
       match, whether or not the board is bleeding under the safe area. */}
       <View testID='board-area' style={[styles.boardArea, fullBleed ? styles.boardAreaFullBleed : { top: insets.top, bottom: insets.bottom, left: insets.left + boardSideInset - boardPadding, right: insets.right + boardSideInset - boardPadding }, { paddingHorizontal: boardPadding }]} onLayout={onBoardLayout}>
-        {designSize && <Round key={`${designSize.width}x${designSize.height}`} width={designSize.width} height={designSize.height} liveWidth={liveWidth} liveHeight={liveHeight} fills={fills} safeAreaInsetsPx={safeAreaInsetsPx} settings={settings} gameMode={gameMode} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} pickupColor={pickupColor} profileNames={profileNames} orientationMode={orientationMode} p1OnRight={p1OnRight} roundHistory={roundHistory} onRoundOutcome={handleRoundOutcome} onBegin={onBegin} />}
+        {designSize && <Round key={`${designSize.width}x${designSize.height}`} width={designSize.width} height={designSize.height} liveWidth={liveWidth} liveHeight={liveHeight} fills={fills} safeAreaInsetsPx={safeAreaInsetsPx} settings={settings} gameMode={gameMode} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} pickupColor={pickupColor} profileNames={profileNames} orientationMode={orientationMode} p1OnRight={p1OnRight} roundHistory={roundHistory} onRoundOutcome={handleRoundOutcome} onBegin={onBegin} onNextRound={nextRound} />}
       </View>
     </View>
   )

@@ -88,13 +88,15 @@ export interface UseMatchFlowParams {
   rematch: () => void
   onRoundOutcome: (outcome: RoundOutcome) => void
   onBegin: () => void
+  // MatchScreen's: plays rematch, or the next round on the window's size now (MatchRoundProps.onNextRound).
+  onNextRound: (rematch: () => void) => void
   // How long the round's end plays out on the board before its result card shows, read once when
   // the round ends (Trap waits for the slower crashed trail's death sequence).
   resultDelayMs: () => number
 }
 
 // After the game's state hook: what happens when a round ends and how the next one starts.
-export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rematch, onRoundOutcome, onBegin, resultDelayMs }: UseMatchFlowParams) {
+export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rematch, onRoundOutcome, onBegin, onNextRound, resultDelayMs }: UseMatchFlowParams) {
   const { matchOver, setMatchOver, paused, trackPhase } = controls
   const dispatch = useDispatch<Dispatch<Action>>()
 
@@ -200,11 +202,12 @@ export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rema
   }, [phase, clearToasts])
 
   // Play Again starts the next round once every human in this one has pressed it (against the CPU,
-  // just player 1). Guarded on matchOver so a Quit landing with an agreed rematch still ends it.
+  // just player 1), on the window's size now (onNextRound). Guarded on matchOver so a Quit landing with an
+  // agreed rematch still ends it.
   useEffect(() => {
     if (phase !== 'roundOver' || matchOver) return
-    if (humanPlayers.every((p) => rematchReady[p])) rematch()
-  }, [phase, matchOver, humanPlayers, rematchReady, rematch])
+    if (humanPlayers.every((p) => rematchReady[p])) onNextRound(rematch)
+  }, [phase, matchOver, humanPlayers, rematchReady, rematch, onNextRound])
 
   return { showResultDialog, rematchReady, handleQuit, handleRequestRematch, controlsVisible, atComputer, edgeHidden }
 }

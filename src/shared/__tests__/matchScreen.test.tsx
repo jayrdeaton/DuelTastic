@@ -25,15 +25,17 @@ jest.mock('../useUnlockToasts', () => ({ SEAT_TOAST_STACKS: {}, useUnlockToasts:
 
 let mounts = 0
 let begin: () => void
-let handed: Pick<MatchRoundProps<object>, 'fills' | 'safeAreaInsetsPx' | 'liveHeight'>
-function Round({ width, height, fills, safeAreaInsetsPx, liveHeight, onBegin }: MatchRoundProps<{ cpuDifficulty: 'normal' }>) {
+let next: (rematch: () => void) => void
+let handed: Pick<MatchRoundProps<object>, 'fills' | 'safeAreaInsetsPx' | 'liveWidth' | 'liveHeight'>
+function Round({ width, height, fills, safeAreaInsetsPx, liveWidth, liveHeight, onBegin, onNextRound }: MatchRoundProps<{ cpuDifficulty: 'normal' }>) {
   // Each mount is a round of its own, started on that size.
   const [round] = useState(() => ++mounts)
   useEffect(() => {
     begin = onBegin
-  }, [onBegin])
+    next = onNextRound
+  }, [onBegin, onNextRound])
   useEffect(() => {
-    handed = { fills, safeAreaInsetsPx, liveHeight }
+    handed = { fills, safeAreaInsetsPx, liveWidth, liveHeight }
   })
   return <Text testID='round'>{`${round}: ${width}x${height}`}</Text>
 }
@@ -57,6 +59,36 @@ it('starts the round over on the size the screen settles at, and keeps the one p
   await act(async () => begin())
   await layout(1000, 700)
   expect(shown()).toBe('2: 1376x1012')
+})
+
+// Play Again plays the next round on the window's size now, so a window resized during a match gets a board to
+// fill it from the next round on (Jay, 2026-12-10: "the play area is not widening").
+it('plays the next round on a board built for the window as it is now', async () => {
+  mounts = 0
+  await render(<MatchScreen gameId='trap' defaults={{ cpuDifficulty: 'normal' }} Round={Round} recordRoundOutcome={() => ({ device: [], profiles: {} })} />)
+  const rematch = jest.fn()
+
+  // The window as the match started (measured again until play begins): the round's own rematch.
+  await layout(1376, 988)
+  const { liveWidth, liveHeight } = handed
+  await layout(liveWidth, liveHeight)
+  expect(shown()).toBe(`2: ${liveWidth}x${liveHeight}`)
+  await act(async () => begin())
+  await act(async () => next(rematch))
+  expect(rematch).toHaveBeenCalledTimes(1)
+  expect(shown()).toBe(`2: ${liveWidth}x${liveHeight}`)
+  await screen.unmount()
+
+  // A board from a window of another size (a match started in a narrower one): the next round is a new one,
+  // on the window's size, and the old round plays no rematch of its own.
+  rematch.mockClear()
+  await render(<MatchScreen gameId='trap' defaults={{ cpuDifficulty: 'normal' }} Round={Round} recordRoundOutcome={() => ({ device: [], profiles: {} })} />)
+  await layout(239, 806)
+  expect(shown()).toBe('3: 239x806')
+  await act(async () => begin())
+  await act(async () => next(rematch))
+  expect(rematch).not.toHaveBeenCalled()
+  expect(shown()).toBe(`4: ${liveWidth}x${liveHeight}`)
 })
 
 // A party on a tablet goes by a Full Screen of its own, on unless the player turns it off; every other round by the

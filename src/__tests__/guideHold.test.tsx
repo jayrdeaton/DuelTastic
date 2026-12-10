@@ -55,6 +55,8 @@ describe('a match under its How to Play cards', () => {
       phase: 'onboarding',
       orientationMode: 'faceToFace',
       p1OnRight: true,
+      boardWidth: 390,
+      boardHeight: 800,
       settingsOpen: false,
       onSettingsDismiss: jest.fn(),
       onSettingsOpen: jest.fn(),

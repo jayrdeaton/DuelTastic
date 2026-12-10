@@ -68,7 +68,6 @@ describe('Readouts', () => {
     fit: FIT,
     heads: [],
     seats: [1, 2],
-    party: false,
     humanPlayers: [1, 2],
     orientationMode: 'faceToFace',
     p1OnRight: false,
@@ -77,7 +76,7 @@ describe('Readouts', () => {
     out: {},
     powerupsOn: true,
     heldIcon: (seat) => (seat === 2 ? 'lightning-bolt' : null),
-    content: (seat) => ({ score: String(seat * 2), otherColor: COLORS[seat === 1 ? 2 : 1], otherScore: String((seat === 1 ? 2 : 1) * 2) })
+    content: (seat) => ({ score: String(seat * 2) })
   }
   const readout = (seat: number) => screen.getByTestId(`readout-${seat}`)
   const side = (seat: number) => {
@@ -85,7 +84,7 @@ describe('Readouts', () => {
     return [left !== undefined ? 'left' : 'right', top !== undefined ? 'top' : 'bottom', transform?.[0]?.rotate ?? 'upright']
   }
 
-  it("gives each person in a round for two their own score and the other side's, what they hold first, the far one turned", async () => {
+  it('gives each person in a round for two their own score alone, what they hold first, the far one turned (Jay, 2026-12-10)', async () => {
     await render(<Readouts {...props} />)
     expect(side(1)).toEqual(['left', 'bottom', 'upright'])
     expect(side(2)).toEqual(['right', 'top', '180deg'])
@@ -93,27 +92,33 @@ describe('Readouts', () => {
       within(readout(seat))
         .getAllByText(/.+/)
         .map((node) => node.props.children)
-    expect(texts(1)).toEqual(['empty', '2', '4'])
-    expect(texts(2)).toEqual(['lightning-bolt', '4', '2'])
+    expect(texts(1)).toEqual(['empty', '2'])
+    expect(texts(2)).toEqual(['lightning-bolt', '4'])
   })
 
-  it('gives the CPU of a round for two its color and what it holds, only while powerups are on', async () => {
-    const vsCpu = { ...props, humanPlayers: [1] as const, content: (_seat: 1 | 2 | 3 | 4, scored: boolean) => (scored ? { score: '3' } : {}) }
-    const view = await render(<Readouts {...vsCpu} />)
-    expect(
-      within(readout(2))
+  it('gives the CPU of a round for two its own score in its own corner, with or without powerups', async () => {
+    const vsCpu = { ...props, humanPlayers: [1] as const, content: (seat: 1 | 2 | 3 | 4) => ({ score: String(seat) }) }
+    const texts = (seat: number) =>
+      within(readout(seat))
         .getAllByText(/.+/)
         .map((node) => node.props.children)
-    ).toEqual(['lightning-bolt'])
+    const view = await render(<Readouts {...vsCpu} />)
+    expect(texts(2)).toEqual(['lightning-bolt', '2'])
+    expect(texts(1)).toEqual(['empty', '1'])
     // Nobody's across the table, so it reads upright, below the chips in the top corner.
     expect(side(2)).toEqual(['right', 'top', 'upright'])
     await view.rerender(<Readouts {...vsCpu} powerupsOn={false} />)
-    expect(screen.queryByTestId('readout-2')).toBeNull()
-    expect(within(readout(1)).queryByText('empty')).toBeNull()
+    expect(texts(2)).toEqual(['2'])
+    expect(texts(1)).toEqual(['1'])
+  })
+
+  it("reads every pill from player 1's end when they're the only person, a party's CPUs' too", async () => {
+    await render(<Readouts {...props} seats={[1, 2, 3, 4]} humanPlayers={[1]} />)
+    expect([1, 2, 3, 4].map((seat) => side(seat)[2])).toEqual(['upright', 'upright', 'upright', 'upright'])
   })
 
   it("gives everyone in a party theirs, a CPU's included, and dims one that's out, holding nothing", async () => {
-    await render(<Readouts {...props} seats={[1, 2, 3, 4]} party humanPlayers={[1, 2, 3, 4]} out={{ 2: 4 }} content={(seat) => ({ score: String(seat), place: '1st' })} />)
+    await render(<Readouts {...props} seats={[1, 2, 3, 4]} humanPlayers={[1, 2, 3, 4]} out={{ 2: 4 }} content={(seat) => ({ score: String(seat), place: '1st' })} />)
     expect([1, 2, 3, 4].map(side)).toEqual([
       ['left', 'bottom', 'upright'],
       ['right', 'top', '180deg'],
@@ -130,6 +135,30 @@ describe('Readouts', () => {
     await render(<Readouts {...props} shown={false} />)
     expect(screen.queryByTestId('readout-1')).toBeNull()
   })
+
+  it('lays its pills out on the board as drawn, not the room round it (Jay, 2026-12-10)', async () => {
+    // A computer's window three times as wide as the board, which stays in its own shape in the middle.
+    await render(<Readouts {...props} fit={{ ...FIT, room: { width: 1200, height: 800 } }} />)
+    expect(flat(screen.getByTestId('readouts').props.style)).toMatchObject({ width: 400, height: 800 })
+    // Half the size in a room as wide as it and twice as tall: drawn 200 by 400.
+    await render(<Readouts {...props} fit={{ ...FIT, room: { width: 200, height: 800 } }} />)
+    expect(flat(screen.getByTestId('readouts').props.style)).toMatchObject({ width: 200, height: 400 })
+  })
+
+  it("drops a top pill below the chips only where they're over the board, not beside it", async () => {
+    const vsCpu = { ...props, humanPlayers: [1] as const }
+    const top = () => flat(readout(2).props.style).top
+    const view = await render(<Readouts {...vsCpu} />)
+    expect(top()).toBe(64)
+    await view.rerender(<Readouts {...vsCpu} chipsBeside />)
+    expect(top()).toBe(8)
+    // At a computer MatchScreen pads the board in clear of them.
+    mockAtComputer = true
+    await view.rerender(<Readouts {...vsCpu} />)
+    expect(top()).toBe(8)
+    await view.rerender(<Readouts {...vsCpu} chipsBeside={false} />)
+    expect(top()).toBe(64)
+  })
 })
 
 describe('clockText', () => {
@@ -144,7 +173,6 @@ describe('a readout under a head', () => {
     fit: FIT,
     heads: [],
     seats: [1, 2],
-    party: false,
     humanPlayers: [1, 2],
     orientationMode: 'faceToFace',
     p1OnRight: false,

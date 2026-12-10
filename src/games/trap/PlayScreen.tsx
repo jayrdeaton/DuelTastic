@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS } from '@/games/trap/redux/settingsSlice'
 import { trapStats } from '@/games/trap/stats'
 import type { Direction, Player, PlayerMap, RoundSettings, Settings } from '@/games/trap/types'
 import { seatsIn } from '@/games/trap/utils/gameEngine'
-import { boardStyle } from '@/shared/match/boardFit'
+import { boardStyle, drawnSize } from '@/shared/match/boardFit'
 import { deathAnimationDurationMs } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
@@ -24,7 +24,7 @@ import { useMatchControls, useMatchFlow } from '@/shared/match/useMatchFlow'
 // a real board size. Mounted exactly once for the life of a match - width/height/orientationMode/
 // p1OnRight below are all frozen at that single mount via lazy useState, so a later rotation never
 // tears the round down, rebuilds the grid, or touches the board/touch layer at all.
-function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings: matchSettings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin }: MatchRoundProps<Settings>) {
+function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings: matchSettings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin, onNextRound }: MatchRoundProps<Settings>) {
   const [settings] = useState<RoundSettings>(() => ({ ...matchSettings, gameMode }))
   const [width] = useState(widthAtMount)
   const [height] = useState(heightAtMount)
@@ -35,7 +35,6 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   const controls = useMatchControls(roundHistory)
   const { state, turn, activate, beginPlaying, rematch, tickIntervalMs, cellPx } = useGameState(width, height, settings, colors, orientationMode, p1OnRight, safeAreaInsetsPx, controls.paused, seats, cpuSeats)
 
-  const party = gameMode === 'party'
   // Seats 3 and 4 are only there in a party with that many (PlayerMap).
   const { 1: rider1, 2: rider2, 3: rider3, 4: rider4 } = state.players
   // Both keyed on the values in them, not on state.players (a new object every tick), so the
@@ -63,18 +62,14 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
     const crashed = seats.filter((seat) => !state.players[seat]!.alive && state.out[seat] === undefined)
     return Math.max(0, ...crashed.map((seat) => deathAnimationDurationMs(state.players[seat]!.trail.length).totalMs))
   }
-  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, resultDelayMs })
+  const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, onNextRound, resultDelayMs })
 
   const { colors: themeColors } = useAutoPaperTheme()
   const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
-  // Each player's rounds won this match, then in a round for two the other side's.
+  const drawn = drawnSize(fit)
+  // Each player's rounds won this match, in their own corner (the CPU's too).
   const wins = (seat: Player) => String(roundHistory.filter((outcome) => outcome.type === 'win' && outcome.winner === seat).length)
-  const content = (seat: Player, scored: boolean) => {
-    if (!scored) return {}
-    if (party) return { score: wins(seat) }
-    const them: Player = seat === 1 ? 2 : 1
-    return { score: wins(seat), otherColor: colors[them]!, otherScore: wins(them) }
-  }
+  const content = (seat: Player) => ({ score: wins(seat) })
   const obstacleColor = boardStructureColor(themeColors)
 
   return (
@@ -92,7 +87,6 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
         fit={fit}
         heads={seatsIn(state).map((seat) => headAt(state.players[seat]!.trail.at(-1)!, cellPx))}
         seats={seats}
-        party={party}
         humanPlayers={humanPlayers}
         orientationMode={orientationMode}
         p1OnRight={p1OnRight}
@@ -111,7 +105,7 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
       sibling, so their live rotation tracking can never re-render the board/touch subtree above (see
       that component's own doc). Also outside the scaled View, same reason as the readouts: a dialog
       shouldn't shrink just because the board did. */}
-      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome ?? null} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
+      <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} boardWidth={drawn.width} boardHeight={drawn.height} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome ?? null} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>
   )
 }

@@ -58,3 +58,10 @@ export function boardScale({ size, room, grid, cellPx, fills }: BoardFit): Size 
   const sameShape = room.width - width * scale < cell && room.height - height * scale < cell
   return sameShape ? { width, height, scaleX, scaleY, stretched: true } : { width, height, scaleX: scale, scaleY: scale, stretched: false }
 }
+
+// How big the board is drawn: its own size times boardStyle's scale. BoardFrame lays the players' dashed areas
+// and the corner readouts out in a box this size, centered where the board is.
+export function drawnSize(fit: BoardFit): Size {
+  const { width, height, scaleX, scaleY } = boardScale(fit)
+  return { width: width * scaleX, height: height * scaleY }
+}

@@ -5,7 +5,8 @@ import { type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { HeldPowerup } from '@/shared/HeldPowerup'
-import { type BoardFit, boardScale } from '@/shared/match/boardFit'
+import { type BoardFit, boardScale, drawnSize } from '@/shared/match/boardFit'
+import { BoardFrame } from '@/shared/match/BoardFrame'
 import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
 import { isFarZone, zoneFor } from '@/shared/match/playerZones'
 import type { OrientationMode, Player, PlayerMap } from '@/shared/match/types'
@@ -63,7 +64,8 @@ export function readoutCorner(seat: Player, seatCount: number, orientationMode: 
 }
 
 // The readouts a head is under or beside: each rect against each head mapped from the board onto the screen
-// (boardStyle's scale, about the board's middle, which is the middle of the area the readouts are laid out in).
+// (boardStyle's scale, about the board's middle, which is the middle of the area the readouts are laid out in:
+// BoardFrame's, the board as drawn).
 export function coveredSeats(fit: BoardFit, area: { width: number; height: number } | null, rects: Partial<Record<Player, ReadoutRect>>, heads: readonly ReadoutHead[]): Player[] {
   if (!area) return []
   const { width, height, scaleX, scaleY } = boardScale(fit)
@@ -106,7 +108,7 @@ export function useReadoutCover(fit: BoardFit, heads: readonly ReadoutHead[]) {
 }
 
 // What a readout says, past the player's color and what they're holding.
-export type ReadoutContent = Pick<ReadoutProps, 'status' | 'statusFilled' | 'score' | 'otherColor' | 'otherScore' | 'place' | 'clock'>
+export type ReadoutContent = Pick<ReadoutProps, 'status' | 'statusFilled' | 'score' | 'place' | 'clock'>
 
 export interface ReadoutsProps {
   // Hidden during the countdown, whose dashed areas say whose end is whose.
@@ -115,36 +117,38 @@ export interface ReadoutsProps {
   fit: BoardFit
   heads: readonly ReadoutHead[]
   seats: readonly Player[]
-  party: boolean
   humanPlayers: readonly Player[]
   orientationMode: OrientationMode
   p1OnRight: boolean
   faceToFace?: boolean
+  // Whether the back and settings chips sit beside the board rather than over its top corners, so a top readout
+  // needn't drop below them. Left out, at a computer, where MatchScreen pads the board in clear of them.
+  chipsBeside?: boolean
   insets: Insets
   colors: PlayerMap<string>
   // The seats out of a party round so far: dimmed, holding nothing.
   out: Partial<Record<Player, number>>
   powerupsOn: boolean
   heldIcon: (seat: Player) => string | null
-  // What a seat's readout says. `scored` is false for the CPU of a round for two, whose score is in the
-  // person's readout: its own has its color and what it's holding.
-  content: (seat: Player, scored: boolean) => ReadoutContent
+  // What a seat's readout says: its own score, never another's (Jay, 2026-12-10: every corner its own score).
+  content: (seat: Player) => ReadoutContent
 }
 
-// Every seat's readout in a round, laid out over the whole area the board is centered in, letting every touch
-// through. Everyone has one in a party; in a round for two each person does, and the CPU only while there are
-// powerups to hold. Not memoized: it reads the heads every step, and each Readout in it is.
-export function Readouts({ shown, fit, heads, seats, party, humanPlayers, orientationMode, p1OnRight, faceToFace, insets, colors, out, powerupsOn, heldIcon, content }: ReadoutsProps) {
+// Every seat's readout in a round, in the corners of the board as drawn (BoardFrame), letting every touch
+// through. Every seat has one, a CPU's included, with its own score. Not memoized: it reads the heads every step,
+// and each Readout in it is.
+export function Readouts({ shown, fit, heads, seats, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, insets, colors, out, powerupsOn, heldIcon, content }: ReadoutsProps) {
   const { covered, onRect, onArea } = useReadoutCover(fit, heads)
+  const atComputer = useAtComputer()
+  const beside = chipsBeside ?? atComputer
+  const { width, height } = drawnSize(fit)
   return (
-    <View pointerEvents='box-none' style={StyleSheet.absoluteFill} onLayout={onArea} testID='readouts'>
+    <BoardFrame width={width} height={height} onLayout={onArea} testID='readouts'>
       {shown &&
         seats.map((seat) => {
-          const scored = party || humanPlayers.includes(seat)
-          if (!scored && !powerupsOn) return null
-          return <Readout key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} orientationMode={orientationMode} p1OnRight={p1OnRight} faceToFace={faceToFace} insets={insets} covered={covered[seat] === true} onRect={onRect} out={out[seat] !== undefined} powerupsOn={powerupsOn} heldIcon={out[seat] === undefined ? heldIcon(seat) : null} color={colors[seat]!} {...content(seat, scored)} />
+          return <Readout key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} orientationMode={orientationMode} p1OnRight={p1OnRight} faceToFace={faceToFace} chipsBeside={beside} insets={insets} covered={covered[seat] === true} onRect={onRect} out={out[seat] !== undefined} powerupsOn={powerupsOn} heldIcon={out[seat] === undefined ? heldIcon(seat) : null} color={colors[seat]!} {...content(seat)} />
         })}
-    </View>
+    </BoardFrame>
   )
 }
 
@@ -159,6 +163,8 @@ export interface ReadoutProps {
   // Whether people sit at both ends of the screen. Left out, two or more do but at a computer; Snake, which
   // also seats two side by side in a wide window, says.
   faceToFace?: boolean
+  // The back and settings chips are beside the board, not over its top corners (ReadoutsProps.chipsBeside).
+  chipsBeside?: boolean
   // The safe area the board runs under, zero where it stops short of it (MatchRoundProps.safeAreaInsetsPx).
   insets: Insets
   // A head is under it or beside it (useReadoutCover): it fades.
@@ -173,10 +179,8 @@ export interface ReadoutProps {
   // "IT" or "RUN" in Tag, filled with the player's color while it's theirs.
   status?: string
   statusFilled?: boolean
-  // The player's own score, bold, beside their color; then, in a round for two, the other side's.
+  // The player's own score, bold, beside their color.
   score?: string
-  otherColor?: string
-  otherScore?: string
   // Where they stand in a party round ("2nd").
   place?: string
   // The round's clock, "1:05".
@@ -184,16 +188,16 @@ export interface ReadoutProps {
 }
 
 // One player's readout. Memoized, and handed only what it shows: the round renders on every step.
-export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, orientationMode, p1OnRight, faceToFace, insets, covered, onRect, out, powerupsOn, heldIcon, color, status, statusFilled, score, otherColor, otherScore, place, clock }: ReadoutProps) {
+export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, insets, covered, onRect, out, powerupsOn, heldIcon, color, status, statusFilled, score, place, clock }: ReadoutProps) {
   const atComputer = useAtComputer()
   const across = faceToFace ?? (humanPlayers.length > 1 && !atComputer)
   const corner = readoutCorner(seat, seatCount, orientationMode, p1OnRight)
   const top = corner === 'topLeft' || corner === 'topRight'
   const left = corner === 'topLeft' || corner === 'bottomLeft'
   // Where nobody's at the far end, the back and settings chips are in the top corners, so a top readout sits
-  // below them.
+  // below them, unless they're beside the board.
   const spot = {
-    ...(top ? { top: EDGE_GAP + insets.top + (across ? 0 : DESKTOP_CHIP_BAND) } : { bottom: EDGE_GAP + insets.bottom }),
+    ...(top ? { top: EDGE_GAP + insets.top + (across || chipsBeside ? 0 : DESKTOP_CHIP_BAND) } : { bottom: EDGE_GAP + insets.bottom }),
     ...(left ? { left: EDGE_GAP + insets.left } : { right: EDGE_GAP + insets.right })
   }
   // Turned to face a person across the table.
@@ -224,12 +228,6 @@ export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, or
         )}
         <View style={[styles.dot, { backgroundColor: color }]} />
         {score !== undefined && <Text style={[styles.text, styles.own]}>{score}</Text>}
-        {otherColor !== undefined && otherScore !== undefined && (
-          <>
-            <View style={[styles.dot, { backgroundColor: otherColor }]} />
-            <Text style={styles.text}>{otherScore}</Text>
-          </>
-        )}
         {place !== undefined && <Text style={styles.text}>{place}</Text>}
         {clock !== undefined && <Text style={[styles.text, styles.clock]}>{clock}</Text>}
       </View>

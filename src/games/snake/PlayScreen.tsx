@@ -14,7 +14,8 @@ import { Text } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useDispatch } from 'react-redux'
 
-import { boardStyle, useBigScreenParty } from '@/shared/match/boardFit'
+import { boardStyle, drawnSize, useBigScreenParty } from '@/shared/match/boardFit'
+import { BoardFrame } from '@/shared/match/BoardFrame'
 import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
 import { GameMotion } from '@/shared/match/GameMotion'
 import { OutBanners } from '@/shared/match/OutBanners'
@@ -516,14 +517,8 @@ export default function PlayScreen() {
   const color1 = snakeOf(1)?.color ?? fgMuted
   const color2 = snakeOf(2)?.color ?? fgMuted
   const seatColors = usePartySeats([snakeOf(3)?.color, snakeOf(4)?.color], [color1, color2])
-  // Each snake's points, then in a round for two the other snake's (the CPU's against it).
-  const readoutContent = (seat: SnakeId, scored: boolean) => {
-    if (!scored) return {}
-    const own = { score: String(scores[seat] ?? 0) }
-    if (party || mode === 'solo') return own
-    const them: SnakeId = seat === 1 ? 2 : 1
-    return { ...own, otherColor: seatColors[them]!, otherScore: String(scores[them] ?? 0) }
-  }
+  // Each snake's own points, in its own corner (the CPU's too).
+  const readoutContent = (seat: SnakeId) => ({ score: String(scores[seat] ?? 0) })
 
   // One 2 Player seat's own card on GameOverDialog: its own result, its score against the other
   // seat's, and its own bucket's best (see seatStats above).
@@ -570,6 +565,10 @@ export default function PlayScreen() {
   const designWidth = state.grid.cols * cellPx
   const designHeight = state.grid.rows * cellPx
   const fit = { size: { width: designWidth, height: designHeight }, room: { width: availableWidth, height: availableHeight }, grid: state.grid, cellPx, fills }
+  const drawn = drawnSize(fit)
+  // The back and settings chips sit in the window's top corners: beside the board at a computer where there's a
+  // band or a gutter as wide as them down each side, so a top readout needn't drop below them.
+  const chipsBeside = atComputer && (chipBand > 0 || (!fullScreen && gutterWidth >= DESKTOP_CHIP_BAND))
 
   const playing = phase === 'playing'
   // The chips and the dialogs, rendered only when something in them changes: the screen renders on
@@ -593,7 +592,6 @@ export default function PlayScreen() {
     return (
       <>
         {/* A party's snakes that are out, while the rest play on. Under everything else here. */}
-        {party && playing && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={seatColors} />}
 
         {/* Kept as its own sibling of the board/gesture tree above, mirroring Trap's/BoxHockey's
         identically-motivated MatchOverlays split - its live window read's re-renders should never
@@ -619,9 +617,10 @@ export default function PlayScreen() {
         <ConfirmDialog visible={backgroundPaused} title='Paused' message={progressMessage} confirmLabel='Resume' cancelLabel='Quit' icon='pause-circle-outline' destructive={false} onConfirm={resume} onCancel={handleQuit} />
       </>
     )
-  }, [mode, party, playing, out, seats, seatColors, scores, fgMuted, controlsVisible, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, faceToFace, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
+  }, [mode, seats, seatColors, scores, fgMuted, controlsVisible, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, faceToFace, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
   // Two or more people on one screen, each with their own part of it.
   const shared = humanPlayers.length > 1
+  const gameOverDialog = <GameOverDialog score={humanScore} highScore={Math.max(bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} partyResults={partyResults} retryReady={retryReady} onRequestRetry={handleRequestRetry} seatSpots={seatSpots} />
   const safeEdges = { top: insets.top, bottom: insets.bottom, left: insets.left + gutterWidth, right: insets.right + gutterWidth }
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
@@ -646,11 +645,11 @@ export default function PlayScreen() {
           fit={fit}
           heads={state.snakes.filter(({ alive }) => alive).map(({ body }) => headAt(body[0], cellPx))}
           seats={seats}
-          party={party}
           humanPlayers={humanPlayers}
           orientationMode={orientationMode}
           p1OnRight={p1OnRight}
           faceToFace={faceToFace}
+          chipsBeside={chipsBeside}
           insets={safeAreaInsetsPx}
           colors={seatColors}
           out={out}
@@ -661,21 +660,26 @@ export default function PlayScreen() {
           }}
           content={readoutContent}
         />
+        {/* Each person's dashed area (the countdown's, more than one person's game over cards) and a party's OUT
+        banners keep to the board's outline, where its colored edge is. Unmounted (rather than merely hidden)
+        while settings, the quit confirmation, the Paused dialog or How to Play is open: OnboardingOverlay's
+        countdown timers are scheduled once on mount with no pause hook of their own, so unmounting is what stops
+        them ticking underneath any of those dialogs, and remounting on close restarts the count from '3'. */}
+        <BoardFrame width={drawn.width} height={drawn.height} testID='board-frame'>
+          {phase === 'onboarding' && !paused && state.snakes[0] && <OnboardingOverlay onComplete={handleBeginPlaying} humanPlayers={humanPlayers} seatSpots={seatSpots} colors={seatColors} />}
+          {party && playing && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={seatColors} />}
+          {shared && phase === 'gameOver' && showGameOverDialog && gameOverDialog}
+        </BoardFrame>
       </View>
       <KeyboardInputLayer enabled={playing && !paused} humanPlayers={humanPlayers} controlScheme={controlScheme} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} out={out} />
 
-      {/* Unmounted (rather than merely hidden) while settings, the quit confirmation, the Paused
-      dialog or How to Play is open: OnboardingOverlay's countdown timers are scheduled once on mount with no pause
-      hook of their own, so unmounting is what stops them ticking underneath any of those dialogs,
-      and remounting on close is what restarts the count from '3' instead of resuming mid-count with
-      stale timers. */}
-      {/* Each person's part of the countdown and the result sits over the board's own area, so its edge is the
-      board's. One person's covers the screen, and at a computer everyone's does. */}
-      <View style={[StyleSheet.absoluteFill, shared && !atComputer && !fullScreen && safeEdges]} pointerEvents='box-none'>
-        {phase === 'onboarding' && !paused && state.snakes[0] && <OnboardingOverlay onComplete={handleBeginPlaying} humanPlayers={humanPlayers} seatSpots={seatSpots} colors={seatColors} />}
-
-        {phase === 'gameOver' && showGameOverDialog && <GameOverDialog score={humanScore} highScore={Math.max(bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} partyResults={partyResults} retryReady={retryReady} onRequestRetry={handleRequestRetry} seatSpots={seatSpots} />}
-      </View>
+      {/* One person's game over is a plain card, centered on the screen; more than one person's are in the board
+      frame above. */}
+      {!shared && phase === 'gameOver' && showGameOverDialog && (
+        <View style={StyleSheet.absoluteFill} pointerEvents='box-none'>
+          {gameOverDialog}
+        </View>
+      )}
 
       {overlays}
     </View>

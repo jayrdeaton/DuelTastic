@@ -3,6 +3,7 @@ import { MatchChips, SettingsDialog, useAtComputer } from '@tastic/shell'
 import { needsSharedNeutralZone } from '@tastic/split-screen'
 import { memo } from 'react'
 
+import { BoardFrame } from '@/shared/match/BoardFrame'
 import MatchOverDialog from '@/shared/match/MatchOverDialog'
 import OnboardingOverlay from '@/shared/match/OnboardingOverlay'
 import { OutBanners } from '@/shared/match/OutBanners'
@@ -18,6 +19,10 @@ export interface MatchOverlaysProps {
   // internal zone-split logic, so a dialog's structural layout always matches the board's.
   orientationMode: OrientationMode
   p1OnRight: boolean
+  // The board as drawn (drawnSize): the countdown's dashed areas, the OUT banners and the result cards with more
+  // than one person keep to its outline (BoardFrame). Plain numbers, so this stays memoized through a round.
+  boardWidth: number
+  boardHeight: number
   settingsOpen: boolean
   onSettingsDismiss: () => void
   // Opens the settings dialog - this lives here (not just onSettingsDismiss) because the chip
@@ -71,7 +76,7 @@ export interface MatchOverlaysProps {
 // Memoized: none of its props change while a round is ridden (each round screen hands it callbacks
 // that never change, useMatchControls' openSettings and closeSettings among them), so a tick, which
 // re-renders the round screen, skips everything here (the hidden dialogs' hooks included).
-export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMode, p1OnRight, settingsOpen, onSettingsDismiss, onSettingsOpen, confirmVisible, cancelBack, guideCovering, seats, cpuSeats, humanPlayers, colors, profileNames, roundHistory, onOnboardingComplete, showResultDialog, matchOver, controlsVisible, outcome, gameMode, out, rematchReady, onRequestRematch, onQuit, onExit, onBackPress, backgroundPaused, onResume, onConfirmQuit }: MatchOverlaysProps) {
+export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMode, p1OnRight, boardWidth, boardHeight, settingsOpen, onSettingsDismiss, onSettingsOpen, confirmVisible, cancelBack, guideCovering, seats, cpuSeats, humanPlayers, colors, profileNames, roundHistory, onOnboardingComplete, showResultDialog, matchOver, controlsVisible, outcome, gameMode, out, rematchReady, onRequestRematch, onQuit, onExit, onBackPress, backgroundPaused, onResume, onConfirmQuit }: MatchOverlaysProps) {
   // The one live read here: only a computer seats 2 Player side by side (the shell's useAtComputer);
   // on a phone or tablet, natively or in its browser, the board's own face-to-face split decides.
   const sideBySide = useAtComputer()
@@ -90,6 +95,7 @@ export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMod
   const useCornerLayout = sideBySide || !needsSharedNeutralZone(orientationMode, humanPlayers.length)
 
   const progressMessage = <RoundHistoryPips roundHistory={roundHistory} colors={colors} />
+  const roundCard = phase === 'roundOver' && showResultDialog && !matchOver && outcome && <RoundOverDialog orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} gameMode={gameMode} outcome={outcome} colors={colors} rematchReady={rematchReady} onRequestRematch={onRequestRematch} onQuit={onQuit} />
   return (
     <>
       {/* Unmounted (rather than merely hidden) while settings, the quit confirmation, the Paused
@@ -99,11 +105,17 @@ export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMod
       stale timers. */}
       {/* Both dialogs below branch internally on humanPlayers.length (see each one's own doc): one
       upright card for vsCpu, and a card per seat with more people, placed and turned by seatSpots. */}
-      {phase === 'onboarding' && !settingsOpen && !confirmVisible && !backgroundPaused && !guideCovering && <OnboardingOverlay orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} colors={colors} roundHistory={roundHistory} onComplete={onOnboardingComplete} />}
+      {/* Each player's dashed area, OUT banner and (with more than one person) result card keep to the board's
+      outline, where its colored edge is; one person's result card is a plain card, centered on the screen. */}
+      <BoardFrame width={boardWidth} height={boardHeight} testID='board-frame'>
+        {phase === 'onboarding' && !settingsOpen && !confirmVisible && !backgroundPaused && !guideCovering && <OnboardingOverlay orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} colors={colors} roundHistory={roundHistory} onComplete={onOnboardingComplete} />}
 
-      {phase === 'playing' && out && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={colors} />}
+        {phase === 'playing' && out && seatSpots && <OutBanners out={out} seatSpots={seatSpots} colors={colors} />}
 
-      {phase === 'roundOver' && showResultDialog && !matchOver && outcome && <RoundOverDialog orientationMode={orientationMode} p1OnRight={p1OnRight} seatSpots={seatSpots} humanPlayers={humanPlayers} gameMode={gameMode} outcome={outcome} colors={colors} rematchReady={rematchReady} onRequestRematch={onRequestRematch} onQuit={onQuit} />}
+        {humanPlayers.length > 1 && roundCard}
+      </BoardFrame>
+
+      {humanPlayers.length === 1 && roundCard}
 
       {/* Terminal - either player quitting from the dialog above ends the match outright, so this
       replaces it rather than layering on top, and tallies every round played this streak (see
