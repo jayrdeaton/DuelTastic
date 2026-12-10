@@ -58,7 +58,7 @@ Part of the Tastic family of games.
 Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
 ```
 
-**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.` For 1.2.0, if an earlier version is already on Play: the App Store's What's New (`store/README.md`) with "a tablet" for "an iPad".
+**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.` Every later version: the App Store's What's New (`store/README.md`), with "a tablet" for "an iPad" where it says one (1.2.0's did, 1.3.0's doesn't).
 
 **Graphics** (in `store/screenshots/google-play/`, gitignored):
 

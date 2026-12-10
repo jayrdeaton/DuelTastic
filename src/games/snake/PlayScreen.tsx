@@ -16,7 +16,10 @@ import { useDispatch } from 'react-redux'
 
 import { boardStyle, useBigScreenParty } from '@/shared/match/boardFit'
 import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
+import { GameMotion } from '@/shared/match/GameMotion'
 import { OutBanners } from '@/shared/match/OutBanners'
+import { headAt, Readouts } from '@/shared/match/Readout'
+import { seatAreasShown } from '@/shared/match/seatAreas'
 import { seatToastSpots } from '@/shared/match/seatToastSpots'
 import { cpuSeatsFor, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
@@ -28,10 +31,8 @@ import { GameOverDialog, type GameOverOutcome, type GameOverSeatResult, type Par
 import KeyboardInputLayer from './components/KeyboardInputLayer'
 import OnboardingOverlay from './components/OnboardingOverlay'
 import { SnakeBoard } from './components/SnakeBoard'
-import { SnakePartyHud } from './components/SnakePartyHud'
-import { SnakePowerupHud } from './components/SnakePowerupHud'
 import TouchInputLayer from './components/TouchInputLayer'
-import { MAX_BOARD_CONTENT_WIDTH, SNAKE_CELL_PX, SNAKE_GAME_OVER_DIALOG_HOLD_MS, snakeDeathFadeMs } from './constants/snake'
+import { MAX_BOARD_CONTENT_WIDTH, SNAKE_CELL_PX, SNAKE_GAME_OVER_DIALOG_HOLD_MS, SNAKE_POWERUP_ICONS, snakeDeathFadeMs } from './constants/snake'
 import { SNAKE_SOUNDS } from './constants/sounds'
 import { usePartySeats } from './hooks/usePartySeats'
 import { useSeatSplit } from './hooks/useSeatSplit'
@@ -98,8 +99,8 @@ export default function PlayScreen() {
   // below). On a phone or tablet they only show before and after a round.
   const atComputer = useAtComputer()
   // A party's board fills the window: four people need every bit of it. But for a band down each side of
-  // it at a computer, where the chips and everyone's badges are (PartyCorner) - boardArea's padding, as in
-  // the shared MatchScreen, so the badges sit in the page's own corners.
+  // it at a computer, where the chips and everyone's readouts are (Readout.tsx) - boardArea's padding, as in
+  // the shared MatchScreen, so the readouts sit in the page's own corners.
   const gutterWidth = party ? 0 : computeContentBounds(width, MAX_BOARD_CONTENT_WIDTH).gutterWidth
   const chipBand = party && atComputer ? DESKTOP_CHIP_BAND : 0
   // The AVAILABLE width/height computeGridSize sizes the grid from - not just a visual crop applied
@@ -304,12 +305,6 @@ export default function PlayScreen() {
   const mesmerized2 = isMesmerized(snakeOf(2)) ?? false
   const controlInverted = usePartySeats([isMesmerized(snakeOf(3)), isMesmerized(snakeOf(4))], [mesmerized1, mesmerized2])
 
-  // The same for SnakePowerupHud, and a party's SnakePartyHud.
-  const held1 = snakeOf(1)?.heldPowerup ?? null
-  const held2 = snakeOf(2)?.heldPowerup ?? null
-  const held = useMemo<Record<1 | 2, SnakePowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
-  const partyHeld = usePartySeats([snakeOf(3)?.heldPowerup, snakeOf(4)?.heldPowerup], [held1, held2])
-
   // Snake 1 is always the human in every mode (solo's only snake, or Vs CPU's human seat); snake
   // 2 is the CPU in Vs CPU or the second human in 2 Player. See snakeEngine.ts's own spawn
   // convention for why seat 2 is always the non-primary one.
@@ -476,6 +471,9 @@ export default function PlayScreen() {
 
   // When the back and settings chips (the shell's MatchChips) show: play is off.
   const controlsVisible = atComputer || phase === 'onboarding' || (phase === 'gameOver' && showGameOverDialog)
+  // While the players' dashed areas are up (the countdown, more than one person's game over cards), the
+  // board's colored edge fades out, as in every game (seatAreasShown).
+  const edgeHidden = seatAreasShown(phase === 'onboarding', phase === 'gameOver' && showGameOverDialog, humanPlayers.length)
 
   // Mirrors phase === 'playing' into Redux (the shell's liveplaySlice - see its own doc) rather than calling
   // @tastic/edge-guard's useEdgeGestureGuard directly here: that hook stays mounted once at the app
@@ -513,11 +511,19 @@ export default function PlayScreen() {
 
   const bg = dark ? '#000000' : '#FFFFFF'
   const fgMuted = dark ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.5)'
-  // Each seat's snake's color, as its game was started with: its countdown, its badge, its OUT banner and
+  // Each seat's snake's color, as its game was started with: its countdown, its readout, its OUT banner and
   // its GameOverDialog card's zone and Retry.
   const color1 = snakeOf(1)?.color ?? fgMuted
   const color2 = snakeOf(2)?.color ?? fgMuted
   const seatColors = usePartySeats([snakeOf(3)?.color, snakeOf(4)?.color], [color1, color2])
+  // Each snake's points, then in a round for two the other snake's (the CPU's against it).
+  const readoutContent = (seat: SnakeId, scored: boolean) => {
+    if (!scored) return {}
+    const own = { score: String(scores[seat] ?? 0) }
+    if (party || mode === 'solo') return own
+    const them: SnakeId = seat === 1 ? 2 : 1
+    return { ...own, otherColor: seatColors[them]!, otherScore: String(scores[them] ?? 0) }
+  }
 
   // One 2 Player seat's own card on GameOverDialog: its own result, its score against the other
   // seat's, and its own bucket's best (see seatStats above).
@@ -563,6 +569,7 @@ export default function PlayScreen() {
   // gutter or inset was ever applied.
   const designWidth = state.grid.cols * cellPx
   const designHeight = state.grid.rows * cellPx
+  const fit = { size: { width: designWidth, height: designHeight }, room: { width: availableWidth, height: availableHeight }, grid: state.grid, cellPx, fills }
 
   const playing = phase === 'playing'
   // The chips and the dialogs, rendered only when something in them changes: the screen renders on
@@ -618,6 +625,7 @@ export default function PlayScreen() {
   const safeEdges = { top: insets.top, bottom: insets.bottom, left: insets.left + gutterWidth, right: insets.right + gutterWidth }
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
+      <GameMotion />
       {/* The OS status bar is hidden on this screen only (the shell's RootLayout PLAY_OPTIONS), not on
       the loadout or Home: for the whole time a round is in progress, for full-screen
       immersion during actual play. */}
@@ -628,13 +636,31 @@ export default function PlayScreen() {
       bleeding the board all the way to the physical screen edge instead. Mirrors Trap's
       identical boardArea/boardAreaFullBleed split. */}
       <View testID='board-area' style={[styles.boardArea, fullScreen ? styles.boardAreaFullBleed : safeEdges, { paddingHorizontal: chipBand }]} onLayout={handleBoardLayout}>
-        <View style={boardStyle({ size: { width: designWidth, height: designHeight }, room: { width: availableWidth, height: availableHeight }, grid: state.grid, cellPx, fills })}>
-          <SnakeBoard snakes={state.snakes} food={state.food} colors={seatColors} obstacles={state.obstacles} portals={state.portals} tunnels={state.tunnels} pickups={state.pickups} phase={state.phase} cellPx={cellPx} grid={state.grid} tick={state.tick} tickIntervalMs={tickIntervalMs} wrapEdges={wrapEdges} onboarding={phase === 'onboarding'} />
+        <View style={boardStyle(fit)}>
+          <SnakeBoard snakes={state.snakes} food={state.food} colors={seatColors} obstacles={state.obstacles} portals={state.portals} tunnels={state.tunnels} pickups={state.pickups} phase={state.phase} cellPx={cellPx} grid={state.grid} tick={state.tick} tickIntervalMs={tickIntervalMs} wrapEdges={wrapEdges} onboarding={phase === 'onboarding'} edgeHidden={edgeHidden} />
           <TouchInputLayer humanPlayers={humanPlayers} enabled={playing && !paused} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} out={out} />
-          {!party && enabledPowerups.length > 0 && <SnakePowerupHud held={held} solo={mode === 'solo'} />}
         </View>
-        {/* Outside the scaled View: a badge is the same size however the board is scaled. */}
-        {party && <SnakePartyHud seats={seats} humanPlayers={humanPlayers} faceToFace={faceToFace} scores={scores} held={partyHeld} colors={seatColors} out={out} powerupsOn={enabledPowerups.length > 0} insets={safeAreaInsetsPx} />}
+        {/* Outside the scaled View: a readout is the same size however the board is scaled. */}
+        <Readouts
+          shown={phase !== 'onboarding'}
+          fit={fit}
+          heads={state.snakes.filter(({ alive }) => alive).map(({ body }) => headAt(body[0], cellPx))}
+          seats={seats}
+          party={party}
+          humanPlayers={humanPlayers}
+          orientationMode={orientationMode}
+          p1OnRight={p1OnRight}
+          faceToFace={faceToFace}
+          insets={safeAreaInsetsPx}
+          colors={seatColors}
+          out={out}
+          powerupsOn={enabledPowerups.length > 0}
+          heldIcon={(seat) => {
+            const held = snakeOf(seat as SnakeId)?.heldPowerup
+            return held ? SNAKE_POWERUP_ICONS[held] : null
+          }}
+          content={readoutContent}
+        />
       </View>
       <KeyboardInputLayer enabled={playing && !paused} humanPlayers={humanPlayers} controlScheme={controlScheme} onTurn={handleTurn} onActivate={handleActivate} controlInverted={controlInverted} currentDirections={currentDirections} out={out} />
 

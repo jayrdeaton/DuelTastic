@@ -26,7 +26,7 @@ export function GuideTurfClaim() {
 export function GuideTurfCut() {
   const { colors } = useAutoPaperTheme()
   return (
-    <View accessible accessibilityLabel="A rider cutting the other rider's trail" style={styles.stage}>
+    <View accessible accessibilityLabel="A rider cutting an opponent's trail" style={styles.stage}>
       <View style={[styles.cutGround, { backgroundColor: colors.secondary }]} />
       <View style={[styles.cutTrail, { backgroundColor: colors.secondary }]} />
       <View style={[styles.cutHead, { backgroundColor: colors.secondary }]} />

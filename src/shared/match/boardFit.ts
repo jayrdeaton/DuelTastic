@@ -36,8 +36,19 @@ export interface BoardFit {
 // disagree about where anything is. One that fills its room takes up what's
 // left of it past the last whole cell too, less than a cell each way, so that its walls are the room's edges.
 // Not in a room of another shape (an iPad turned mid-round), where that would stretch it out of shape.
-export function boardStyle({ size, room, grid, cellPx, fills }: BoardFit): ViewStyle {
-  if (!fills) return { ...size, transform: [{ scale: Math.min(room.width / size.width, room.height / size.height) }] }
+export function boardStyle(fit: BoardFit): ViewStyle {
+  const { width, height, scaleX, scaleY, stretched } = boardScale(fit)
+  return { width, height, transform: stretched ? [{ scaleX }, { scaleY }] : [{ scale: scaleX }] }
+}
+
+// The board's own size (its View's, before the transform) and how far boardStyle scales it each way, which
+// is also how a point on the board maps onto the screen (the corner readouts' cover check, Readout.tsx).
+// `stretched` when it fills a room of its own shape, each axis to its own edge.
+export function boardScale({ size, room, grid, cellPx, fills }: BoardFit): Size & { scaleX: number; scaleY: number; stretched: boolean } {
+  if (!fills) {
+    const scale = Math.min(room.width / size.width, room.height / size.height)
+    return { ...size, scaleX: scale, scaleY: scale, stretched: false }
+  }
   const width = grid.cols * cellPx
   const height = grid.rows * cellPx
   const scaleX = room.width / width
@@ -45,5 +56,5 @@ export function boardStyle({ size, room, grid, cellPx, fills }: BoardFit): ViewS
   const scale = Math.min(scaleX, scaleY)
   const cell = cellPx * scale
   const sameShape = room.width - width * scale < cell && room.height - height * scale < cell
-  return { width, height, transform: sameShape ? [{ scaleX }, { scaleY }] : [{ scale }] }
+  return sameShape ? { width, height, scaleX, scaleY, stretched: true } : { width, height, scaleX: scale, scaleY: scale, stretched: false }
 }

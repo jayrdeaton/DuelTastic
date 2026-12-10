@@ -9,6 +9,7 @@ import { useDispatch } from 'react-redux'
 import type { Action, Dispatch } from 'redux'
 
 import { ROUND_OVER_DIALOG_HOLD_MS } from '@/shared/match/constants'
+import { seatAreasShown } from '@/shared/match/seatAreas'
 import type { GamePhase, Places, Player, RoundOutcome } from '@/shared/match/types'
 import { useGameSound } from '@/shared/useGameSound'
 
@@ -178,6 +179,10 @@ export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rema
   const atComputer = useAtComputer()
   const controlsVisible = atComputer || phase === 'onboarding' || (phase === 'roundOver' && showResultDialog) || matchOver
 
+  // While the players' dashed areas are up (the countdown, more than one person's result cards), the board's
+  // colored edge fades out (seatAreasShown).
+  const edgeHidden = seatAreasShown(phase === 'onboarding', phase === 'roundOver' && showResultDialog && !matchOver, humanPlayers.length)
+
   // Live, unpaused play, for @tastic/shell's Providers.tsx EdgeGuardBridge (the one useEdgeGestureGuard call).
   // Reset on unmount too, so leaving mid-round by any path can't leave Edge Guard stuck on.
   useEffect(() => {
@@ -201,5 +206,5 @@ export function useMatchFlow({ controls, phase, outcome, humanPlayers, out, rema
     if (humanPlayers.every((p) => rematchReady[p])) rematch()
   }, [phase, matchOver, humanPlayers, rematchReady, rematch])
 
-  return { showResultDialog, rematchReady, handleQuit, handleRequestRematch, controlsVisible, atComputer }
+  return { showResultDialog, rematchReady, handleQuit, handleRequestRematch, controlsVisible, atComputer, edgeHidden }
 }

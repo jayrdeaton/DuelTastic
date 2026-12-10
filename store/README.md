@@ -22,7 +22,15 @@ Limits: title 30, subtitle 30, promotional text 170 (editable any time without r
 
 `releaseNotes` (What's New) is left out for the first version, which has none. Add it to `info.en-US` for every later version.
 
-**What's New for 1.2.0** (in `store.config.json`, 326 characters):
+**What's New for 1.3.0** (in `store.config.json`, 260 characters; Jay, 2026-12-09: ship the new UI as 1.3.0):
+
+> • Playing alone, each game's options are one simple list
+> • On a phone, pick a saved player right from the opponent menu
+> • Cleaner menus and result cards
+> • How to Play from Settings, even in the middle of a match
+> • The warp arena is called Portals in every game
+
+**What's New for 1.2.0** (326 characters):
 
 > • Three and four riders in every game: up to four people on an iPad, and CPUs to fill the seats on any device
 > • Five party achievements

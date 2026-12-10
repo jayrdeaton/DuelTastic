@@ -6,9 +6,9 @@ type ArenaPickerMode = 'trap' | 'snake' | 'tag' | 'turf'
 
 const ARENA_LABELS: Record<ArenaPickerMode, Partial<Record<SharedArenaVariant, string>>> = {
   trap: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Portals', underpass: 'Overpass' },
-  snake: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Holes', underpass: 'Tunnels' },
-  tag: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Holes' },
-  turf: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Gates' }
+  snake: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Portals', underpass: 'Tunnels' },
+  tag: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Portals' },
+  turf: { open: 'Open', pillars: 'Pillars', gauntlet: 'Gauntlet', portals: 'Portals' }
 }
 
 const ARENA_ICONS: Record<SharedArenaVariant, string> = {
@@ -37,20 +37,20 @@ const ARENA_DESCRIPTIONS: Record<ArenaPickerMode, Partial<Record<SharedArenaVari
     open: 'Nothing but the edge',
     pillars: 'Scattered solid blocks',
     gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked holes',
+    portals: 'Linked warp points',
     underpass: 'Safe crossing tunnel'
   },
   tag: {
     open: 'Nothing but the edge',
     pillars: 'Scattered solid blocks',
     gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked holes'
+    portals: 'Linked warp points'
   },
   turf: {
     open: 'Nothing but the edge',
     pillars: 'Scattered solid blocks',
     gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked gates'
+    portals: 'Linked warp points'
   }
 }
 

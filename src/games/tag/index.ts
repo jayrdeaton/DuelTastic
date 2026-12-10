@@ -26,7 +26,7 @@ interface GuideInput {
 export const tag: GameDefinition = {
   id: 'tag',
   title: 'Tag',
-  blurb: 'The playground classic. Catch the other rider, then run.',
+  blurb: 'The playground classic. Catch your opponent, then run.',
   icon: GameIcon,
   seatTwo: ['cpu', 'person'],
   maxPlayers: 4,

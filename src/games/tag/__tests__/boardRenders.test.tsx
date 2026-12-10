@@ -15,7 +15,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/board
 
 const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
 function props(state: TagState): TagBoardProps {
-  return { grid: state.grid, cellPx: 8, pillars: state.pillars, portals: state.portals, seats: state.seats, players: state.players, out: state.out, it: state.it, orientationMode: 'faceToFace', p1OnRight: true, freezeLeft: freezeLeft(state), colors: { ...COLORS }, phase: state.phase, tick: state.tick, intervalMs: 42, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c' }
+  return { grid: state.grid, cellPx: 8, pillars: state.pillars, portals: state.portals, seats: state.seats, players: state.players, out: state.out, it: state.it, orientationMode: 'faceToFace', p1OnRight: true, freezeLeft: freezeLeft(state), colors: { ...COLORS }, phase: state.phase, tick: state.tick, intervalMs: 42, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c', edgeHidden: false }
 }
 
 const step = (state: TagState) => tickTag(state, ['dash'], () => 0.4)

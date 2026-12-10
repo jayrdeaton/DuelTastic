@@ -164,7 +164,7 @@ describe('a party', () => {
     expect(mockProps.keys).toMatchObject({ humanPlayers: [1, 2, 3, 4], controlScheme: DEFAULT_SETTINGS.controlScheme })
     expect(mockProps.board.colors).toEqual(COLORS)
     expect(mockProps.chips).toMatchObject({ faceToFace: true, playing: true })
-    for (const seat of [1, 2, 3, 4]) expect(screen.getByTestId(`corner-${seat}`)).toBeTruthy()
+    for (const seat of [1, 2, 3, 4]) expect(screen.getByTestId(`readout-${seat}`)).toBeTruthy()
   })
 
   it('fills the window, but for the chips’ band down each side at a computer', async () => {
@@ -315,7 +315,7 @@ describe('a party with CPUs in it', () => {
     expect(mockProps.toasters.spots).toEqual(spots)
     expect(mockProps.chips.faceToFace).toBe(faceToFace)
     // A CPU's corner still has its score.
-    for (const seat of [1, 2, 3, 4]) expect(screen.getByTestId(`corner-${seat}`)).toBeTruthy()
+    for (const seat of [1, 2, 3, 4]) expect(screen.getByTestId(`readout-${seat}`)).toBeTruthy()
   })
 
   it('keeps its seats the same arrays through a tick, so the input layers and the tick loop do', async () => {
@@ -431,7 +431,9 @@ describe('a round for two', () => {
     expect(mockBoardSize.mock.calls[0][0]).toMatchObject({ mode: 'twoPlayer', count: 2, cpuSeats: [], colors: { 1: COLORS[1], 2: COLORS[2] } })
     expect(mockProps.countdown).toMatchObject({ humanPlayers: [1, 2], seatSpots: { 1: { rotation: 0, zone: 'left' }, 2: { rotation: 0, zone: 'right' } }, colors: { 1: COLORS[1], 2: COLORS[2] } })
     expect(mockProps.touch).toMatchObject({ currentDirections: { 1: 'up', 2: 'down' } })
-    expect(screen.queryByTestId('corner-1')).toBeNull()
+    // Each person's readout, as in every round (Readout.tsx), and nothing of a party's.
+    for (const seat of [1, 2]) expect(screen.getByTestId(`readout-${seat}`)).toBeTruthy()
+    expect(screen.queryByTestId('readout-3')).toBeNull()
     await next(ended(withSnakes(mockGame, [2], { 1: 3, 2: 1 }), { type: 'win', winner: 1 }))
     expect(soundsOf(GAME_OVER_SOUND)).toBe(1)
     expect(mockRecordRound.mock.calls).toEqual([

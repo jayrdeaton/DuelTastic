@@ -14,7 +14,7 @@ export function GuideTrailCrash() {
   const { colors } = useAutoPaperTheme()
 
   return (
-    <View accessible accessibilityLabel="A rider crashing into another rider's trail" style={styles.stage}>
+    <View accessible accessibilityLabel="A rider crashing into an opponent's trail" style={styles.stage}>
       <View style={[styles.trailAcross, { backgroundColor: colors.primary }]} />
       <View style={[styles.trailDown, { backgroundColor: colors.secondary }]} />
       <View style={[styles.head, { backgroundColor: colors.primary }]} />

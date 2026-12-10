@@ -52,7 +52,7 @@ function powerupOptions(other: string): MenuOption<SnakePowerupType>[] {
 
 const POWERUP_OPTIONS = powerupOptions('your opponent')
 // In a party one aimed at someone else hits the nearest snake.
-const PARTY_POWERUP_OPTIONS = powerupOptions('the nearest snake')
+const PARTY_POWERUP_OPTIONS = powerupOptions('the nearest opponent')
 
 const OPTION_IDS = ['snakeBoard', 'snakeGridSize', 'snakeSpeed', 'snakePowerups']
 

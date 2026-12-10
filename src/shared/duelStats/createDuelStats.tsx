@@ -12,6 +12,9 @@ import { DEFAULT_PROFILE_STATS, DEFAULT_STATS, isValidStats } from '@/shared/due
 import type { ColorStats, ProfileStats, StatsState } from '@/shared/duelStats/types'
 import type { RoundOutcome } from '@/shared/match/types'
 
+// Under Everyone's OVERALL totals once a 2 Player round has a winner.
+export const TWO_PLAYER_TOTALS_NOTE = 'A 2 Player round is a win for one player and a loss for the other.'
+
 interface DuelStatsOptions {
   // The game's id: its stats and achievements are saved under `${id}Achievements`.
   id: string
@@ -59,6 +62,13 @@ export function createDuelStats({ id, firstGameTitle }: DuelStatsOptions) {
           <StatRow label='Wins' value={String(overall.wins)} />
           <StatRow label='Losses' value={String(overall.losses)} />
           <StatRow label='Draws' value={String(overall.draws)} />
+          {/* Everyone's Wins and Losses count both sides of a 2 Player round, so with any played they
+          add up to more than Played, which reads as a mistake without a word (Jay, 2026-12-09). */}
+          {!profileBucket && stats.twoPlayer.p1Wins + stats.twoPlayer.p2Wins > 0 && (
+            <Text variant='bodySmall' style={{ color: fgMuted }}>
+              {TWO_PLAYER_TOTALS_NOTE}
+            </Text>
+          )}
         </StatSection>
 
         <StatSection label='VS CPU'>

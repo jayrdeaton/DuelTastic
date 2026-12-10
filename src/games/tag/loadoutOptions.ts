@@ -36,4 +36,4 @@ function powerupOptions(other: string): MenuOption<TagPowerup>[] {
 
 export const TAG_POWERUP_OPTIONS = powerupOptions('your opponent')
 // In a party a runner's lands on It, and It's on the nearest runner.
-export const TAG_PARTY_POWERUP_OPTIONS = powerupOptions('another rider')
+export const TAG_PARTY_POWERUP_OPTIONS = powerupOptions('an opponent')

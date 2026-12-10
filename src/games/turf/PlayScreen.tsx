@@ -8,22 +8,23 @@ import { boardStyle } from '@/shared/match/boardFit'
 import { deathAnimationDurationMs, GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
+import { ordinal } from '@/shared/match/places'
+import { clockText, headAt, Readouts } from '@/shared/match/Readout'
 import { boardStructureColor } from '@/shared/match/structureColor'
 import TouchInputLayer from '@/shared/match/TouchInputLayer'
-import type { Direction, PlayerMap } from '@/shared/match/types'
+import type { Direction, Player, PlayerMap } from '@/shared/match/types'
 import { useMatchControls, useMatchFlow } from '@/shared/match/useMatchFlow'
 import { useGameSound } from '@/shared/useGameSound'
 
-import { TURF_RESULT_HOLD_MS, TURF_SPEED_INTERVAL_MS } from './constants'
+import { TURF_POWERUP_ICONS, TURF_RESULT_HOLD_MS, TURF_SPEED_INTERVAL_MS } from './constants'
 import { turfPlaces } from './engine'
 import { DEFAULT_SETTINGS } from './settings'
 import { turfStats } from './stats'
 import TurfBoardHost from './TurfBoardHost'
-import { TurfHud, TurfPartyBadge } from './TurfHud'
 import type { TurfOptions, TurfSettings } from './types'
 import { useTurfState } from './useTurfState'
 
-// A Turf match inside the shared frame (MatchScreen): Turf's own state, board and score badges, in the
+// A Turf match inside the shared frame (MatchScreen): Turf's own state, board and readouts, in the
 // same match as every game (useMatchControls, useMatchFlow and MatchOverlays: the countdown, the round
 // cards, Play Again, Quit Match?, the Paused dialog and Settings), steered with the same swipes and
 // keys.
@@ -85,19 +86,46 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   // The cells there are to own.
   const totalCells = useMemo(() => state.blocked.length - state.blocked.reduce((sum, value) => sum + value, 0), [state.blocked])
   const powerupsOn = options.powerups.length > 0
-  // A party's badges read each player's place; a round for two's read the other's share.
+  // A party's readouts read each player's place; a round for two's the other's share.
   const places = gameMode === 'party' && turfPlaces(state)
   const { colors: themeColors } = useAutoPaperTheme()
+  const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
+  const secondsLeft = Math.ceil(timeLeftMs / 1000)
+  // Each player's share of the board, then in a round for two the other's, or in a party their place; and the clock.
+  const content = (seat: Player, scored: boolean) => {
+    if (!scored) return {}
+    const share = { score: percent(state.ground[seat]!, totalCells), clock: clockText(secondsLeft) }
+    if (places) return { ...share, place: ordinal(places[seat]!) }
+    const them: Player = seat === 1 ? 2 : 1
+    return { ...share, otherColor: colors[them]!, otherScore: percent(state.ground[them]!, totalCells) }
+  }
 
   return (
     <>
-      <View style={boardStyle({ size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills })}>
-        <TurfBoardHost grid={state.grid} cellPx={cellPx} owner={state.owner} obstacles={state.obstacles} portals={state.portals} seats={seats} players={state.players} colors={colors} orientationMode={orientationMode} p1OnRight={p1OnRight} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={boardStructureColor(themeColors)} pickups={state.pickups} pickupColor={pickupColor} />
+      <View style={boardStyle(fit)}>
+        <TurfBoardHost grid={state.grid} cellPx={cellPx} owner={state.owner} obstacles={state.obstacles} portals={state.portals} seats={seats} players={state.players} colors={colors} orientationMode={orientationMode} p1OnRight={p1OnRight} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={boardStructureColor(themeColors)} pickups={state.pickups} pickupColor={pickupColor} edgeHidden={flow.edgeHidden} />
         <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} out={state.out} />
       </View>
 
-      {state.phase !== 'onboarding' && places && seats.map((seat) => <TurfPartyBadge key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} insets={safeAreaInsetsPx} ground={state.ground[seat]!} totalCells={totalCells} place={places[seat]!} secondsLeft={Math.ceil(timeLeftMs / 1000)} color={colors[seat]!} held={state.players[seat]!.held} powerupsOn={powerupsOn} />)}
-      {state.phase !== 'onboarding' && !places && <TurfHud insets={safeAreaInsetsPx} ground1={state.ground[1]} ground2={state.ground[2]} totalCells={totalCells} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={powerupsOn} />}
+      <Readouts
+        shown={state.phase !== 'onboarding'}
+        fit={fit}
+        heads={seats.filter((seat) => state.out[seat] === undefined).map((seat) => headAt(state.players[seat]!.head, cellPx))}
+        seats={seats}
+        party={gameMode === 'party'}
+        humanPlayers={humanPlayers}
+        orientationMode={orientationMode}
+        p1OnRight={p1OnRight}
+        insets={safeAreaInsetsPx}
+        colors={colors}
+        out={state.out}
+        powerupsOn={powerupsOn}
+        heldIcon={(seat) => {
+          const held = state.players[seat]!.held
+          return held && TURF_POWERUP_ICONS[held]
+        }}
+        content={content}
+      />
 
       <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>
@@ -108,4 +136,10 @@ function TurfRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
 export default function PlayScreen() {
   const { recordRoundOutcome } = turfStats.useDuelStats()
   return <MatchScreen gameId='turf' defaults={DEFAULT_SETTINGS} Round={TurfRound} recordRoundOutcome={recordRoundOutcome} />
+}
+
+// A share of the board. Under 1% reads "<1%", not "0%", which would look like nothing left.
+export function percent(cells: number, total: number): string {
+  const share = (cells / total) * 100
+  return cells > 0 && share < 0.5 ? '<1%' : `${Math.round(share)}%`
 }

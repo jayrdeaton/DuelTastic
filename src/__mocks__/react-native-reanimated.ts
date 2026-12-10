@@ -10,7 +10,17 @@ const Animated = {
   ScrollView: RN.ScrollView,
   FlatList: RN.FlatList,
   createAnimatedComponent: (Component: unknown) => Component,
-  useSharedValue: <T>(value: T) => ({ value }),
+  // With get() and set(), as Reanimated 4's shared values have (the React Compiler's lint asks for them).
+  useSharedValue: <T>(value: T) => {
+    const shared = {
+      value,
+      get: () => shared.value,
+      set: (next: T) => {
+        shared.value = next
+      }
+    }
+    return shared
+  },
   useAnimatedStyle: (updater?: () => unknown) => (typeof updater === 'function' ? updater() : {}),
   useAnimatedProps: (updater?: () => unknown) => (typeof updater === 'function' ? updater() : {}),
   useAnimatedScrollHandler: (handler: (...args: unknown[]) => unknown) => handler,
@@ -43,6 +53,8 @@ const Animated = {
     EXTEND: 'extend',
     IDENTITY: 'identity'
   },
+  ReduceMotion: { System: 'system', Always: 'always', Never: 'never' },
+  ReducedMotionConfig: () => null,
   FadeIn: { duration: () => ({}) },
   FadeOut: { duration: () => ({}) },
   Layout: { duration: () => ({}) },

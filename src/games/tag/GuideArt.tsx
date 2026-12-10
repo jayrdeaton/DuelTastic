@@ -8,7 +8,7 @@ import { Icon } from 'react-native-paper'
 export function GuideTagChase() {
   const { colors } = useAutoPaperTheme()
   return (
-    <View accessible accessibilityLabel='It chasing the other rider around a pillar' style={styles.stage}>
+    <View accessible accessibilityLabel='It chasing an opponent around a pillar' style={styles.stage}>
       <View style={[styles.pillar, { backgroundColor: colors.outline }]} />
       <View style={[styles.itGlow, { backgroundColor: colors.primary }]} />
       <View style={[styles.it, { backgroundColor: colors.primary }]} />

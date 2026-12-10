@@ -18,7 +18,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/board
 const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
 
 function props(state: SnakeGameState): SnakeBoardProps {
-  return { snakes: state.snakes, food: state.food, colors: COLORS, obstacles: state.obstacles, portals: state.portals, tunnels: state.tunnels, pickups: state.pickups, phase: state.phase, cellPx: 18, grid: state.grid, tick: state.tick, tickIntervalMs: 117, wrapEdges: state.wrapEdges, onboarding: false }
+  return { snakes: state.snakes, food: state.food, colors: COLORS, obstacles: state.obstacles, portals: state.portals, tunnels: state.tunnels, pickups: state.pickups, phase: state.phase, cellPx: 18, grid: state.grid, tick: state.tick, tickIntervalMs: 117, wrapEdges: state.wrapEdges, onboarding: false, edgeHidden: false }
 }
 
 const seeded = () => 0.4

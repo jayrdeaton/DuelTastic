@@ -1,8 +1,10 @@
-import { Path, Skia, type SkPath } from '@shopify/react-native-skia'
+import { Group, Path, Skia, type SkPath } from '@shopify/react-native-skia'
 import type { GridSize } from '@tastic/grid'
-import { useMemo } from 'react'
+import { type ReactNode, useEffect, useMemo } from 'react'
+import { useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { ZONE_RECTS, zoneFor } from './playerZones'
+import { EDGE_FADE_MS } from './seatAreas'
 import type { OrientationMode, Player, PlayerMap } from './types'
 
 // One seat's share of the board's edge: the part of it that runs along their own zone, so the walls say
@@ -64,4 +66,14 @@ export function SplitWalls({ grid, cellPx, orientationMode, p1OnRight, seats, co
       ))}
     </>
   )
+}
+
+// The board's colored edge, faded out while `hidden` (the players' dashed areas are up, seatAreasShown)
+// and back in when it isn't, rather than popping off and on.
+export function EdgeFade({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  const opacity = useSharedValue(hidden ? 0 : 1)
+  useEffect(() => {
+    opacity.set(withTiming(hidden ? 0 : 1, { duration: EDGE_FADE_MS }))
+  }, [hidden, opacity])
+  return <Group opacity={opacity}>{children}</Group>
 }

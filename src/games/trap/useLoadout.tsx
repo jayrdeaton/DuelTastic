@@ -27,7 +27,7 @@ const TRAIL_SPEED_OPTIONS: MenuOption<TrailSpeedTier>[] = [
   { value: 'fast', label: 'Fast', icon: 'seed-outline' }
 ]
 
-// Icons match POWERUP_ICONS exactly - the same glyph a held item shows in PowerupHud.tsx once
+// Icons match POWERUP_ICONS exactly - the same glyph a held item shows in its readout (Readout.tsx) once
 // revealed, so a player who's already seen one in a HUD badge recognizes it here too. `other` is who
 // the ones aimed at someone else hit.
 function powerupOptions(other: string): MenuOption<PowerupType>[] {
@@ -41,7 +41,7 @@ function powerupOptions(other: string): MenuOption<PowerupType>[] {
   ]
 }
 const POWERUP_OPTIONS = powerupOptions('your opponent')
-const PARTY_POWERUP_OPTIONS = powerupOptions('the nearest rider')
+const PARTY_POWERUP_OPTIONS = powerupOptions('the nearest opponent')
 
 const OPTION_IDS = ['arena', 'gridSize', 'speed', 'trailSpeed', 'powerups']
 

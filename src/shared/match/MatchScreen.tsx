@@ -10,6 +10,7 @@ import type { RoundContext } from '@/shared/duelStats/statsEngine'
 import type { AchievementDefinition } from '@/shared/duelStats/types'
 import { useBigScreenParty } from '@/shared/match/boardFit'
 import { DESKTOP_CHIP_BAND, MAX_BOARD_CONTENT_WIDTH } from '@/shared/match/constants'
+import { GameMotion } from '@/shared/match/GameMotion'
 import { type CpuDifficulty, cpuSeatsFor, type GameMode, type OrientationMode, type Player, type PlayerMap, type RoundOutcome, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
 import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
@@ -231,6 +232,7 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
 
   return (
     <View style={[styles.root, { backgroundColor: bg }]}>
+      <GameMotion />
       {/* The OS status bar is hidden on the play screen (RootLayout's PLAY_OPTIONS), for the whole
       match, whether or not the board is bleeding under the safe area. */}
       <View testID='board-area' style={[styles.boardArea, fullBleed ? styles.boardAreaFullBleed : { top: insets.top, bottom: insets.bottom, left: insets.left + boardSideInset - boardPadding, right: insets.right + boardSideInset - boardPadding }, { paddingHorizontal: boardPadding }]} onLayout={onBoardLayout}>

@@ -11,7 +11,7 @@ import { Gates, useGateColors } from '@/shared/match/Gates'
 import { RiderCrash } from '@/shared/match/RiderCrash'
 import { RiderHead } from '@/shared/match/RiderHead'
 import { HEAD_RADIUS_CELLS } from '@/shared/match/riderSkin'
-import { SplitWalls } from '@/shared/match/SplitWalls'
+import { EdgeFade, SplitWalls } from '@/shared/match/SplitWalls'
 import { tailTrailPath } from '@/shared/match/trailPath'
 import type { Places, Player, PlayerMap } from '@/shared/match/types'
 import { useRiderGlide } from '@/shared/match/useRiderGlide'
@@ -46,6 +46,8 @@ export interface TagBoardProps {
   structureColor: string
   pickups: Pickup<TagPowerup>[]
   pickupColor: string
+  // While the players' dashed areas are up (seatAreasShown), the colored edge fades out.
+  edgeHidden: boolean
 }
 
 // The heads are every game's size (HEAD_RADIUS_CELLS, Trap's and Turf's), It's a little bigger.
@@ -208,7 +210,7 @@ export function TagBoard(props: TagBoardProps) {
   return <Riders {...props} index={0} riders={NO_RIDERS} />
 }
 
-function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientationMode, p1OnRight, freezeLeft, colors, phase, structureColor, pickups, pickupColor }: TagBoardProps & { riders: readonly DrawnRider[] }) {
+function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientationMode, p1OnRight, freezeLeft, colors, structureColor, pickups, pickupColor, edgeHidden }: TagBoardProps & { riders: readonly DrawnRider[] }) {
   // Every arena's blocks as cells, so the Pillars arena's pillars and the shared arenas' walls are
   // drawn the same as in every game (ArenaBlocks).
   const blockCells = useMemo(() => pillars.flatMap((p) => Array.from({ length: p.width * p.height }, (_, i) => ({ x: p.x + (i % p.width), y: p.y + Math.floor(i / p.width) }))), [pillars])
@@ -223,7 +225,6 @@ function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientatio
   useEffect(() => {
     left.value = freezeLeft
   }, [left, freezeLeft])
-  const onboarding = phase === 'onboarding'
 
   // The board's Skia tree, rendered again only when something other than a step changes (a tag, a
   // freeze's end, a daze, a box, an effect, a rider going out): a step moves the riders through shared
@@ -236,7 +237,9 @@ function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientatio
     return (
       <View style={styles.container}>
         <Canvas style={StyleSheet.absoluteFill}>
-          {!onboarding && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={wallColors} strokeWidth={EDGE_STROKE_WIDTH} />}
+          <EdgeFade hidden={edgeHidden}>
+            <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={wallColors} strokeWidth={EDGE_STROKE_WIDTH} />
+          </EdgeFade>
           <ArenaBlocks cells={blockCells} cellPx={cellPx} color={structureColor} />
           <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
           {pickups.map((pickup) => (
@@ -246,7 +249,7 @@ function BoardCanvas({ riders, grid, cellPx, pillars, portals, seats, orientatio
         </Canvas>
       </View>
     )
-  }, [grid, cellPx, orientationMode, p1OnRight, seats, onboarding, blockCells, structureColor, portals, gateColors, pickups, pickupColor, riders, left, pulse])
+  }, [grid, cellPx, orientationMode, p1OnRight, seats, edgeHidden, blockCells, structureColor, portals, gateColors, pickups, pickupColor, riders, left, pulse])
 }
 
 const styles = StyleSheet.create({

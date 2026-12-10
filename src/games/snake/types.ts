@@ -93,7 +93,7 @@ export interface SnakePowerupPickup {
   id: string
   // Decided at spawn time, not collection - see SnakeBoardCanvas.tsx's Pickups layer, which
   // deliberately ignores this field and renders every live pickup identically, mystery-box style.
-  // Only revealed once collected, in the holder's own HUD badge (SnakePowerupHud.tsx).
+  // Only revealed once collected, in the holder's own readout (Readout.tsx).
   type: SnakePowerupType
   cell: GridCell
 }

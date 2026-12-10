@@ -16,7 +16,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/board
 const COLORS = { 1: '#2196f3', 2: '#f44336' }
 // The pack's play screen makes these once a render from the theme; here they're just strings.
 function props(state: GameState): GameBoardProps {
-  return { seats: state.seats, players: state.players, phase: state.phase, tickIntervalMs: 67, cellPx: 8, grid: state.grid, orientationMode: 'faceToFace', p1OnRight: true, tick: state.tick, pickups: state.pickups, pickupColor: '#5cf32c', obstacles: state.obstacles, obstacleColor: '#7b787a', portals: state.portals, overpass: state.overpass, deckColor: '#000000', trailSpeedRate: 0.5, wrapEdges: false }
+  return { seats: state.seats, players: state.players, tickIntervalMs: 67, cellPx: 8, grid: state.grid, orientationMode: 'faceToFace', p1OnRight: true, tick: state.tick, pickups: state.pickups, pickupColor: '#5cf32c', obstacles: state.obstacles, obstacleColor: '#7b787a', portals: state.portals, overpass: state.overpass, deckColor: '#000000', trailSpeedRate: 0.5, wrapEdges: false, edgeHidden: false }
 }
 
 const seeded = () => 0.4

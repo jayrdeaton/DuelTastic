@@ -33,7 +33,7 @@ import { ArenaBlocks } from '@/shared/match/ArenaBlocks'
 import type { GateColors } from '@/shared/match/gateColors'
 import { Gates, useGateColors } from '@/shared/match/Gates'
 import { MAX_FRAME_MS } from '@/shared/match/glideClock'
-import { SplitWalls } from '@/shared/match/SplitWalls'
+import { EdgeFade, SplitWalls } from '@/shared/match/SplitWalls'
 import { boardStructureColor } from '@/shared/match/structureColor'
 
 export interface SnakeBoardProps {
@@ -66,9 +66,11 @@ export interface SnakeBoardProps {
   // (SnakeGameState['phase'], the engine's narrower 'playing' | 'roundOver' - see useSnakeState.ts's
   // own header comment on why Snake's engine has no 'onboarding' concept of its own at all, unlike
   // Trap's: there, the analogous board reads 'onboarding' straight off state.phase, no second
-  // signal needed). Hides Walls during it - see that component's own comment - and times the
-  // countdown (useBodySegments).
+  // signal needed). Times the countdown (useBodySegments).
   onboarding: boolean
+  // While the players' dashed areas are up (seatAreasShown: the countdown, more than one person's game
+  // over cards), the colored edge fades out.
+  edgeHidden: boolean
 }
 
 // What each board below is handed: the same, with the gates' colors and the accent worked out.
@@ -1304,22 +1306,27 @@ function FoodDot({ at, cellPx, phase, color }: FoodDotProps) {
 // no second snake to split against, so it's just the one snake's own color around the whole
 // perimeter - same "this is your wall" reading, there's just only one snake for it to belong to.
 // Hidden entirely under wrapEdges, same reasoning as Trap - an edge that wraps instead of
-// killing isn't a wall, so there's nothing true left for an outline to mark. Also hidden during
-// onboarding, same reasoning and same outcome as Trap's identical check, just sourced
-// differently - see SnakeBoardProps' own comment on why `onboarding` has to be a separate prop here
-// instead of reading straight off `phase`: the boundary marker is only meaningful once a round is
-// actually live, and it visually clutters the countdown's own player-zone overlay
-// (OnboardingOverlay.tsx).
-function Walls({ snakes, grid, cellPx, split, hidden }: { snakes: readonly DrawnSnake[]; grid: GridSize; cellPx: number; split: SeatSplit; hidden: boolean }) {
-  if (hidden) return null
+// killing isn't a wall, so there's nothing true left for an outline to mark. Faded out while the
+// players' dashed areas are up (the countdown's, more than one person's game over cards), which would
+// draw a second outline beside it, as in every game (EdgeFade).
+function Walls({ snakes, grid, cellPx, split, wrapEdges, hidden }: { snakes: readonly DrawnSnake[]; grid: GridSize; cellPx: number; split: SeatSplit; wrapEdges: boolean; hidden: boolean }) {
+  if (wrapEdges) return null
 
   if (snakes.length === 1) {
     // Half its stroke in from the edge, as SplitWalls' are, so all of it is on the board.
-    return <Rect x={WALL_STROKE_WIDTH / 2} y={WALL_STROKE_WIDTH / 2} width={grid.cols * cellPx - WALL_STROKE_WIDTH} height={grid.rows * cellPx - WALL_STROKE_WIDTH} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snakes[0].look.color} />
+    return (
+      <EdgeFade hidden={hidden}>
+        <Rect x={WALL_STROKE_WIDTH / 2} y={WALL_STROKE_WIDTH / 2} width={grid.cols * cellPx - WALL_STROKE_WIDTH} height={grid.rows * cellPx - WALL_STROKE_WIDTH} style='stroke' strokeWidth={WALL_STROKE_WIDTH} color={snakes[0].look.color} />
+      </EdgeFade>
+    )
   }
 
   const colors = Object.fromEntries(snakes.map(({ id, look }) => [id, look.color])) as PlayerMap<string>
-  return <SplitWalls grid={grid} cellPx={cellPx} orientationMode={split.orientationMode} p1OnRight={split.p1OnRight} seats={snakes.map(({ id }) => id)} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
+  return (
+    <EdgeFade hidden={hidden}>
+      <SplitWalls grid={grid} cellPx={cellPx} orientationMode={split.orientationMode} p1OnRight={split.p1OnRight} seats={snakes.map(({ id }) => id)} colors={colors} strokeWidth={WALL_STROKE_WIDTH} />
+    </EdgeFade>
+  )
 }
 
 // Step 9 - game-over flash: a brief whole-board opacity pulse the instant `phase` transitions to
@@ -1395,7 +1402,7 @@ function Tunnels({ tunnels, cellPx, color }: { tunnels: SnakeTunnel[]; cellPx: n
 // 2's color). Kept at Snake's own size rather than the other games' (pickupRadiusPx, nearly two cells
 // across), since a snake only takes a box from its exact cell. Every live pickup renders identically
 // regardless of type - the type is only ever revealed once collected, in the holder's own HUD badge
-// (see SnakePowerupHud.tsx).
+// (see Readout.tsx).
 function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; cellPx: number; color: string }) {
   const radius = cellPx * SNAKE_POWERUP_PICKUP_RADIUS_RATIO
   return (
@@ -1422,7 +1429,7 @@ function Pickups({ pickups, cellPx, color }: { pickups: SnakePowerupPickup[]; ce
 // out), at the size of Snake's own boxes (they were rings in secondaryContainer, a shade of player 2's
 // color).
 // First-pass color choices - verify visually against the app's actual light/dark palettes.
-function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tickIntervalMs, wrapEdges, onboarding }: BoardProps, wave: SharedValue<number>, food: readonly FoodAt[], snakes: readonly DrawnSnake[]) {
+function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickups, phase, cellPx, grid, tickIntervalMs, wrapEdges, onboarding, edgeHidden }: BoardProps, wave: SharedValue<number>, food: readonly FoodAt[], snakes: readonly DrawnSnake[]) {
   const { colors } = useAutoPaperTheme()
   const { onSurface } = colors
   const structureColor = boardStructureColor(colors)
@@ -1450,7 +1457,7 @@ function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickup
     const metrics: SnakeMetrics = { cellPx, cols: grid.cols, rows: grid.rows, portals, frequency: (2 * Math.PI) / (WAVE_WAVELENGTH_CELLS * cellPx), amplitude: WAVE_AMPLITUDE_RATIO * cellPx, rampLength: WAVE_RAMP_CELLS * cellPx, bandPx: SNAKE_DEATH_FADE_BAND_CELLS * cellPx }
     return (
       <Canvas style={StyleSheet.absoluteFill}>
-        <Walls snakes={snakes} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} hidden={wrapEdges || onboarding} />
+        <Walls snakes={snakes} grid={grid} cellPx={cellPx} split={{ orientationMode, p1OnRight }} wrapEdges={wrapEdges} hidden={edgeHidden} />
         <Obstacles obstacles={obstacles} cellPx={cellPx} color={structureColor} />
         <Tunnels tunnels={tunnels} cellPx={cellPx} color={structureColor} />
         <Gates portals={portals} cellPx={cellPx} colors={gateColors} radius={cellPx * SNAKE_POWERUP_PICKUP_RADIUS_RATIO} />
@@ -1464,7 +1471,7 @@ function useBoard({ gateColors, accentColor, obstacles, portals, tunnels, pickup
         <GameOverFlash phase={phase} grid={grid} cellPx={cellPx} />
       </Canvas>
     )
-  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, onboarding, obstacles, tunnels, portals, pickups, structureColor, gateColors, accentColor, onSurface, food, wave, wavePhaseScale, segments, snakes, phase])
+  }, [grid, cellPx, orientationMode, p1OnRight, wrapEdges, edgeHidden, obstacles, tunnels, portals, pickups, structureColor, gateColors, accentColor, onSurface, food, wave, wavePhaseScale, segments, snakes, phase])
 }
 
 // What every snake on the board is drawn from besides itself.

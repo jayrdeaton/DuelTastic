@@ -23,7 +23,7 @@ interface GuideInput {
 export const trap: GameDefinition = {
   id: 'trap',
   title: 'Trap',
-  blurb: 'The classic light-trail duel. Box the other rider in.',
+  blurb: 'The classic light-trail duel. Box your opponent in.',
   icon: GameIcon,
   seatTwo: ['cpu', 'person'],
   maxPlayers: 4,

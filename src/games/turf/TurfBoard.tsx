@@ -11,7 +11,7 @@ import { Gates, useGateColors } from '@/shared/match/Gates'
 import { RiderCrash } from '@/shared/match/RiderCrash'
 import { RiderHead } from '@/shared/match/RiderHead'
 import { HEAD_RADIUS_CELLS } from '@/shared/match/riderSkin'
-import { SplitWalls } from '@/shared/match/SplitWalls'
+import { EdgeFade, SplitWalls } from '@/shared/match/SplitWalls'
 import { changeTrailBars, flatCells, type TrailBars, trailBarsOf, trailBarsPath, trailChange } from '@/shared/match/trailBars'
 import { trailPath } from '@/shared/match/trailPath'
 import type { Player, PlayerMap } from '@/shared/match/types'
@@ -42,6 +42,8 @@ export interface TurfBoardProps {
   structureColor: string
   pickups: Pickup<TurfPowerup>[]
   pickupColor: string
+  // While the players' dashed areas are up (seatAreasShown), the colored edge fades out.
+  edgeHidden: boolean
 }
 
 // Ground is solid, in the seat's own color (Jay), so it reads as owned turf first; the trail is the
@@ -207,7 +209,7 @@ interface DrawnRider {
 // a slower phone (CLAUDE.md, "Android performance on the LG Stylo 6"), so nothing a step changes
 // belongs in this list. The Canvas is in it too: it registers a frame callback again each time it's
 // rendered.
-function Scene({ riders, seats, grid, cellPx, owner, obstacles, portals, players, colors, orientationMode, p1OnRight, phase, structureColor, pickups, pickupColor }: TurfBoardProps & { riders: readonly DrawnRider[] }) {
+function Scene({ riders, seats, grid, cellPx, owner, obstacles, portals, players, colors, orientationMode, p1OnRight, phase, structureColor, pickups, pickupColor, edgeHidden }: TurfBoardProps & { riders: readonly DrawnRider[] }) {
   const gateColors = useGateColors(colors)
   // The riders themselves only before the round and after it.
   const still = phase === 'playing' ? null : players
@@ -222,7 +224,9 @@ function Scene({ riders, seats, grid, cellPx, owner, obstacles, portals, players
           ))}
           <ArenaBlocks cells={obstacles} cellPx={cellPx} color={structureColor} />
           <Gates portals={portals} cellPx={cellPx} colors={gateColors} />
-          {phase !== 'onboarding' && <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={seatColors} strokeWidth={EDGE_STROKE_WIDTH} />}
+          <EdgeFade hidden={edgeHidden}>
+            <SplitWalls grid={grid} cellPx={cellPx} orientationMode={orientationMode} p1OnRight={p1OnRight} seats={seats} colors={seatColors} strokeWidth={EDGE_STROKE_WIDTH} />
+          </EdgeFade>
           {pickups.map((pickup) => (
             <PickupGlyph key={pickup.id} pickup={pickup} cellPx={cellPx} color={pickupColor} />
           ))}
@@ -236,7 +240,7 @@ function Scene({ riders, seats, grid, cellPx, owner, obstacles, portals, players
         </Canvas>
       </View>
     )
-  }, [riders, seats, owner, grid, cellPx, obstacles, structureColor, portals, gateColors, phase, orientationMode, p1OnRight, pickups, pickupColor, still])
+  }, [riders, seats, owner, grid, cellPx, obstacles, structureColor, portals, gateColors, orientationMode, p1OnRight, pickups, pickupColor, edgeHidden, still])
 }
 
 const NONE: readonly DrawnRider[] = []

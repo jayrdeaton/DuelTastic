@@ -8,18 +8,18 @@ import { boardStyle } from '@/shared/match/boardFit'
 import { GRID_CELL_PX, scaleMsForCellPx } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
+import { clockText, headAt, Readouts } from '@/shared/match/Readout'
 import { boardStructureColor } from '@/shared/match/structureColor'
 import TouchInputLayer from '@/shared/match/TouchInputLayer'
 import type { Player, PlayerMap } from '@/shared/match/types'
 import { useMatchControls, useMatchFlow } from '@/shared/match/useMatchFlow'
 import { useGameSound } from '@/shared/useGameSound'
 
-import { TAG_RESULT_HOLD_MS, TAG_SPEED_INTERVAL_MS } from './constants'
+import { TAG_POWERUP_ICONS, TAG_RESULT_HOLD_MS, TAG_SPEED_INTERVAL_MS } from './constants'
 import { freezeLeft, ridersIn, startingItFor } from './engine'
 import { DEFAULT_SETTINGS } from './settings'
 import { tagStats } from './stats'
 import TagBoardHost from './TagBoardHost'
-import { TagCorner, TagHud } from './TagHud'
 import type { TagOptions, TagPlayer, TagSettings } from './types'
 import { useTagState } from './useTagState'
 
@@ -30,7 +30,7 @@ function playerMap<T>(first: T, second: T, third: T | undefined, fourth: T | und
 
 const isTangled = (player: TagPlayer) => player.effects.reverse !== null
 
-// A Tag match inside the shared frame (MatchScreen): Tag's own state, board and badges, in the same
+// A Tag match inside the shared frame (MatchScreen): Tag's own state, board and readouts, in the same
 // match as every game (useMatchControls, useMatchFlow and MatchOverlays), steered with the same swipes
 // and keys. The seats take turns starting as It, seat 2 first.
 function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveHeight, fills, safeAreaInsetsPx: safeAreaInsetsPxAtMount, settings, gameMode, seats, cpuSeats, humanPlayers, colors, pickupColor, profileNames, orientationMode: orientationModeAtMount, p1OnRight: p1OnRightAtMount, roundHistory, onRoundOutcome, onBegin }: MatchRoundProps<TagSettings>) {
@@ -86,16 +86,47 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
 
   const { colors: themeColors } = useAutoPaperTheme()
   const structureColor = boardStructureColor(themeColors)
+  const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
+  const secondsLeft = Math.ceil(timeLeftMs / 1000)
+  // Whether each player is It or running and the clock; on Least Time It their time as It, and in a round for two
+  // the other's.
+  const content = (seat: Player, scored: boolean) => {
+    if (!scored) return {}
+    const isIt = state.it === seat
+    const status = { status: isIt ? 'IT' : 'RUN', statusFilled: isIt, clock: clockText(secondsLeft) }
+    if (options.rule !== 'leastIt') return status
+    const own = { ...status, score: `${itSeconds(seat)}s` }
+    if (party) return own
+    const them: Player = seat === 1 ? 2 : 1
+    return { ...own, otherColor: colors[them]!, otherScore: `${itSeconds(them)}s` }
+  }
 
   return (
     <>
-      <View style={boardStyle({ size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills })}>
-        <TagBoardHost grid={state.grid} cellPx={cellPx} pillars={state.pillars} portals={state.portals} seats={seats} players={state.players} out={state.out} it={state.it} orientationMode={orientationMode} p1OnRight={p1OnRight} freezeLeft={freezeLeft(state)} colors={colors} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={structureColor} pickups={state.pickups} pickupColor={pickupColor} />
+      <View style={boardStyle(fit)}>
+        <TagBoardHost grid={state.grid} cellPx={cellPx} pillars={state.pillars} portals={state.portals} seats={seats} players={state.players} out={state.out} it={state.it} orientationMode={orientationMode} p1OnRight={p1OnRight} freezeLeft={freezeLeft(state)} colors={colors} phase={state.phase} tick={state.tick} intervalMs={intervalMs} structureColor={structureColor} pickups={state.pickups} pickupColor={pickupColor} edgeHidden={flow.edgeHidden} />
         <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={tangled} currentDirections={currentDirections} keyScheme={settings.controlScheme} out={state.out} />
       </View>
 
-      {state.phase !== 'onboarding' && !party && <TagHud insets={safeAreaInsetsPx} it={state.it} itSeconds1={itSeconds(1)} itSeconds2={itSeconds(2)} rule={options.rule} secondsLeft={Math.ceil(timeLeftMs / 1000)} colors={colors} humanPlayers={humanPlayers} held1={state.players[1].held} held2={state.players[2].held} powerupsOn={options.powerups.length > 0} />}
-      {state.phase !== 'onboarding' && party && ridersIn(state).map((seat) => <TagCorner key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} color={colors[seat]!} isIt={state.it === seat} itSeconds={options.rule === 'leastIt' ? itSeconds(seat) : null} secondsLeft={Math.ceil(timeLeftMs / 1000)} held={state.players[seat]!.held} powerupsOn={options.powerups.length > 0} insets={safeAreaInsetsPx} />)}
+      <Readouts
+        shown={state.phase !== 'onboarding'}
+        fit={fit}
+        heads={ridersIn(state).map((seat) => headAt(state.players[seat]!.head, cellPx))}
+        seats={seats}
+        party={party}
+        humanPlayers={humanPlayers}
+        orientationMode={orientationMode}
+        p1OnRight={p1OnRight}
+        insets={safeAreaInsetsPx}
+        colors={colors}
+        out={state.out}
+        powerupsOn={options.powerups.length > 0}
+        heldIcon={(seat) => {
+          const held = state.players[seat]!.held
+          return held && TAG_POWERUP_ICONS[held]
+        }}
+        content={content}
+      />
 
       <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>

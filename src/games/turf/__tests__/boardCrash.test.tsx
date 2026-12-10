@@ -28,13 +28,13 @@ jest.mock('@shopify/react-native-skia', () => {
 })
 jest.mock('@/shared/match/ArenaBlocks', () => ({ ArenaBlocks: () => null }))
 jest.mock('@/shared/match/Gates', () => ({ Gates: () => null, useGateColors: () => [] }))
-jest.mock('@/shared/match/SplitWalls', () => ({ SplitWalls: () => null }))
+jest.mock('@/shared/match/SplitWalls', () => ({ SplitWalls: () => null, EdgeFade: ({ children }: { children: unknown }) => children }))
 jest.mock('@/shared/match/RiderHead', () => ({ RiderHead: () => null }))
 jest.mock('@/shared/BoardPowerups', () => ({ EffectRings: () => null, PickupGlyph: () => null }))
 jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/boardRenders').mockReanimated)
 
 const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50' }
-const props = (state: TurfState): TurfBoardProps => ({ grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, seats: state.seats, players: state.players, colors: COLORS, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#ffffff' })
+const props = (state: TurfState): TurfBoardProps => ({ grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, seats: state.seats, players: state.players, colors: COLORS, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#ffffff', edgeHidden: false })
 const offTheBoard = (state: TurfState, seat: 2 | 3): TurfState => ({ ...state, players: { ...state.players, [seat]: { ...state.players[seat]!, head: { x: 0, y: 30 }, direction: 'left', trail: [] } } })
 
 it('bursts each rider once, whichever of the round and its end comes after', async () => {

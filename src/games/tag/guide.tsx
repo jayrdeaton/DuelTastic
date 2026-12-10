@@ -27,12 +27,12 @@ interface GuideStepsInput {
 }
 
 const RULE_BODIES: Record<TagRule, string> = {
-  hotPotato: "If you're It, catch the other rider. Whoever's It at the buzzer loses.",
-  leastIt: "If you're It, catch the other rider. Less time as It wins."
+  hotPotato: "If you're It, catch your opponent. Whoever's It at the buzzer loses.",
+  leastIt: "If you're It, catch your opponent. Less time as It wins."
 }
 const PARTY_RULE_BODIES: Record<TagRule, string> = {
-  hotPotato: "If you're It, catch a rider. Whoever's It as a heat ends is out. Last one in wins.",
-  leastIt: "If you're It, catch a rider. Least time as It wins."
+  hotPotato: "If you're It, catch an opponent. Whoever's It as a heat ends is out. Last one in wins.",
+  leastIt: "If you're It, catch an opponent. Least time as It wins."
 }
 
 // Tag's three cards: steering and how everyone shares one device are every game's (shared/match), between

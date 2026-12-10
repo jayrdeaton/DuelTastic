@@ -10,7 +10,7 @@ import { type GateColors, gateColors } from '@/shared/match/gateColors'
 import type { PlayerMap } from '@/shared/match/types'
 import { pickupRadiusPx } from '@/shared/powerups'
 
-// The gates of the linked-gates arena (Trap's Portals, Snake's and Tag's Holes, Turf's Gates),
+// The gates of the linked-gates arena (Portals, in every game),
 // drawn the same in every game: @tastic/sprites' vortex Portal, three arms spinning into a dark core.
 // Import it only from a board file: it pulls in Skia, which on web has to wait for CanvasKit (see the
 // boards' host pairs).

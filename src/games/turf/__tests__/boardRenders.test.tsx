@@ -14,7 +14,7 @@ jest.mock('react-native-reanimated', () => jest.requireActual('@/testUtils/board
 
 const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
 function props(state: TurfState): TurfBoardProps {
-  return { grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, seats: state.seats, players: state.players, colors: { ...COLORS }, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c' }
+  return { grid: state.grid, cellPx: 8, owner: state.owner, obstacles: state.obstacles, portals: state.portals, seats: state.seats, players: state.players, colors: { ...COLORS }, orientationMode: 'faceToFace', p1OnRight: true, phase: state.phase, tick: state.tick, intervalMs: 90, structureColor: '#7b787a', pickups: state.pickups, pickupColor: '#5cf32c', edgeHidden: false }
 }
 
 const RULES = { ...DEFAULT_TURF_RULES, crash: 'home' as const, powerups: ['dash' as const] }

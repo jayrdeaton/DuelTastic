@@ -4,17 +4,17 @@ import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 
 import GameBoardHost from '@/games/trap/components/GameBoardHost'
-import { PartyPowerupHud, PowerupHud } from '@/games/trap/components/PowerupHud'
-import { TRAIL_SPEED_RATE } from '@/games/trap/constants/game'
+import { POWERUP_ICONS, TRAIL_SPEED_RATE } from '@/games/trap/constants/game'
 import { useGameState } from '@/games/trap/hooks/useGameState'
 import { DEFAULT_SETTINGS } from '@/games/trap/redux/settingsSlice'
 import { trapStats } from '@/games/trap/stats'
-import type { Direction, PlayerMap, PowerupType, RoundSettings, Settings } from '@/games/trap/types'
+import type { Direction, Player, PlayerMap, RoundSettings, Settings } from '@/games/trap/types'
 import { seatsIn } from '@/games/trap/utils/gameEngine'
 import { boardStyle } from '@/shared/match/boardFit'
 import { deathAnimationDurationMs } from '@/shared/match/constants'
 import { MatchOverlays } from '@/shared/match/MatchOverlays'
 import { type MatchRoundProps, MatchScreen } from '@/shared/match/MatchScreen'
+import { headAt, Readouts } from '@/shared/match/Readout'
 import { boardStructureColor } from '@/shared/match/structureColor'
 import TouchInputLayer from '@/shared/match/TouchInputLayer'
 import { useMatchControls, useMatchFlow } from '@/shared/match/useMatchFlow'
@@ -53,11 +53,6 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   const direction4 = rider4?.direction
   const currentDirections = useMemo<PlayerMap<Direction>>(() => ({ 1: direction1, 2: direction2, 3: direction3, 4: direction4 }), [direction1, direction2, direction3, direction4])
 
-  // The same for PowerupHud, which a round for two has (a party's badges are each handed their own).
-  const held1 = rider1.heldPowerup
-  const held2 = rider2.heldPowerup
-  const held = useMemo<Record<1 | 2, PowerupType | null>>(() => ({ 1: held1, 2: held2 }), [held1, held2])
-
   // The board reacts to the round's end at once - each crashed player's own Rider (see
   // GameBoard.tsx) starts its explosion-then-wipe death sequence the instant its `alive` flips false -
   // and the result card waits for the slowest of those that crashed as the round ended (everyone left, on
@@ -70,29 +65,51 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
   }
   const flow = useMatchFlow({ controls, phase: state.phase, outcome: state.outcome, humanPlayers, out: state.out, rematch, onRoundOutcome, onBegin, resultDelayMs })
 
-  const showHeld = state.phase === 'playing' && settings.enabledPowerups.length > 0
   const { colors: themeColors } = useAutoPaperTheme()
+  const fit = { size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills }
+  // Each player's rounds won this match, then in a round for two the other side's.
+  const wins = (seat: Player) => String(roundHistory.filter((outcome) => outcome.type === 'win' && outcome.winner === seat).length)
+  const content = (seat: Player, scored: boolean) => {
+    if (!scored) return {}
+    if (party) return { score: wins(seat) }
+    const them: Player = seat === 1 ? 2 : 1
+    return { score: wins(seat), otherColor: colors[them]!, otherScore: wins(them) }
+  }
   const obstacleColor = boardStructureColor(themeColors)
 
   return (
     <>
       {/* The design-resolution board and its touch zones, scaled as one to the live room (boardStyle), and
       centered in boardArea (MatchScreen) by the transform's own center. */}
-      <View style={boardStyle({ size: { width, height }, room: { width: liveWidth, height: liveHeight }, grid: state.grid, cellPx, fills })}>
-        <GameBoardHost seats={seats} players={state.players} phase={state.phase} tickIntervalMs={tickIntervalMs} cellPx={cellPx} grid={state.grid} orientationMode={orientationMode} p1OnRight={p1OnRight} tick={state.tick} pickups={state.pickups} pickupColor={pickupColor} obstacles={state.obstacles} obstacleColor={obstacleColor} portals={state.portals} overpass={state.overpass} deckColor={themeColors.background} trailSpeedRate={TRAIL_SPEED_RATE[settings.trailSpeedTier]} wrapEdges={settings.wrapEdges} />
+      <View style={boardStyle(fit)}>
+        <GameBoardHost seats={seats} players={state.players} tickIntervalMs={tickIntervalMs} cellPx={cellPx} grid={state.grid} orientationMode={orientationMode} p1OnRight={p1OnRight} tick={state.tick} pickups={state.pickups} pickupColor={pickupColor} obstacles={state.obstacles} obstacleColor={obstacleColor} portals={state.portals} overpass={state.overpass} deckColor={themeColors.background} trailSpeedRate={TRAIL_SPEED_RATE[settings.trailSpeedTier]} wrapEdges={settings.wrapEdges} edgeHidden={flow.edgeHidden} />
         <TouchInputLayer orientationMode={orientationMode} p1OnRight={p1OnRight} humanPlayers={humanPlayers} enabled={state.phase === 'playing' && !controls.paused} onTurn={turn} onActivate={activate} controlInverted={controlInverted} currentDirections={currentDirections} keyScheme={settings.controlScheme} out={state.out} />
       </View>
 
-      {/* Deliberately OUTSIDE the scaled View above, unlike GameBoardHost/TouchInputLayer - a held
-      powerup's badge is UI chrome, not part of the rendered world, and needs to stay a legible,
-      comfortably-tappable fixed size (see PowerupHud's own 12px corner insets) regardless of
-      whatever size the board itself is currently scaled to. */}
-      {showHeld && !party && <PowerupHud held={held} orientationMode={orientationMode} p1OnRight={p1OnRight} atComputer={flow.atComputer} insets={safeAreaInsetsPx} />}
-      {showHeld && party && seatsIn(state).map((seat) => <PartyPowerupHud key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} held={state.players[seat]!.heldPowerup} insets={safeAreaInsetsPx} />)}
+      {/* Outside the scaled View above: a readout is the same size however the board is scaled. */}
+      <Readouts
+        shown={state.phase !== 'onboarding'}
+        fit={fit}
+        heads={seatsIn(state).map((seat) => headAt(state.players[seat]!.trail.at(-1)!, cellPx))}
+        seats={seats}
+        party={party}
+        humanPlayers={humanPlayers}
+        orientationMode={orientationMode}
+        p1OnRight={p1OnRight}
+        insets={safeAreaInsetsPx}
+        colors={colors}
+        out={state.out}
+        powerupsOn={settings.enabledPowerups.length > 0}
+        heldIcon={(seat) => {
+          const held = state.players[seat]!.heldPowerup
+          return held && POWERUP_ICONS[held]
+        }}
+        content={content}
+      />
 
       {/* Every floating dialog, and the back and settings chips, live in MatchOverlays, the board's
       sibling, so their live rotation tracking can never re-render the board/touch subtree above (see
-      that component's own doc). Also outside the scaled View, same reason as PowerupHud: a dialog
+      that component's own doc). Also outside the scaled View, same reason as the readouts: a dialog
       shouldn't shrink just because the board did. */}
       <MatchOverlays phase={state.phase} orientationMode={orientationMode} p1OnRight={p1OnRight} settingsOpen={controls.settingsOpen} onSettingsDismiss={controls.closeSettings} onSettingsOpen={controls.openSettings} confirmVisible={controls.confirmVisible} cancelBack={controls.cancelBack} guideCovering={controls.guideCovering} seats={seats} cpuSeats={cpuSeats} humanPlayers={humanPlayers} colors={colors} profileNames={profileNames} roundHistory={roundHistory} onOnboardingComplete={beginPlaying} showResultDialog={flow.showResultDialog} matchOver={controls.matchOver} controlsVisible={flow.controlsVisible} outcome={state.outcome ?? null} gameMode={gameMode} out={state.out} rematchReady={flow.rematchReady} onRequestRematch={flow.handleRequestRematch} onQuit={flow.handleQuit} onExit={safeBack} onBackPress={controls.requestBack} backgroundPaused={controls.backgroundPaused} onResume={controls.resume} onConfirmQuit={controls.quit} />
     </>

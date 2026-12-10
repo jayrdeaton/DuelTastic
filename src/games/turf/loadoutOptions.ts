@@ -36,4 +36,4 @@ function powerupOptions(other: string): MenuOption<TurfPowerup>[] {
 
 export const TURF_POWERUP_OPTIONS = powerupOptions('your opponent')
 // In a party one aimed at someone else hits the nearest rider.
-export const TURF_PARTY_POWERUP_OPTIONS = powerupOptions('the nearest rider')
+export const TURF_PARTY_POWERUP_OPTIONS = powerupOptions('the nearest opponent')
