@@ -166,3 +166,7 @@ I think (and my kids agree) that the shield should last for a certain amount of 
 Achievements on desktop are full width, but on solitaire its capped to a certain width, or the profile view is at least...  These should all be the same across the fleet.
 
 ✅ Settled for every pack on `@tastic/shell` (DuelTastic, PuckTastic, CardTastic): the shell's one stats screen caps its content at 640 (`STATS_MAX_WIDTH`, since 0.1.0, 2026-10-29), Stats and Achievements alike, and Profiles takes the same 640 in its wide layout (`ROSTER_MAX_WIDTH`). The stats screen seen capped at 1280 x 800 on DuelTastic's web export, 2026-12-09.
+
+## Guest stats, upstream in every game (planned 2026-12-13)
+
+Jay, 2026-12-13: "abstract that upstream and do it in every game", of the Stats screen's Guest entry, which only CardTastic has. The plan is in `../React-Native-Game-Shell/.claude/CLAUDE.md`, "Guest stats in every game": the shell keeps a guest's stats for every game and `guestStats` goes. Here: `createDuelStats` and `partyStats` write a guest's bucket the way they write a profile's, so Stats gets a Guest entry here too. Not in the 2026-12 release round. Jay's call when it's built: one Guest entry for every guest at a table, or one per seat.
