@@ -22,10 +22,13 @@ Limits: title 30, subtitle 30, promotional text 170 (editable any time without r
 
 `releaseNotes` (What's New) is left out for the first version, which has none. Add it to `info.en-US` for every later version.
 
-**What's New for 1.3.0** (in `store.config.json`, 260 characters; Jay, 2026-12-09: ship the new UI as 1.3.0):
+**What's New for 1.3.0** (in `store.config.json`, 413 characters; Jay, 2026-12-09: ship the new UI as 1.3.0; 2026-12-14: the Players button, Remove, the corner scores and Stats added, and the phone's profile pick in the opponent menu dropped, since the Players button replaced that menu):
 
+> • Pick who's playing from the new Players button: people, CPUs and their level
+> • Remove a player from their own seat's menu
+> • Every player's score in their own corner of the board
 > • Playing alone, each game's options are one simple list
-> • On a phone, pick a saved player right from the opponent menu
+> • Stats opens on player 1's profile
 > • Cleaner menus and result cards
 > • How to Play from Settings, even in the middle of a match
 > • The warp arena is called Portals in every game

@@ -591,8 +591,6 @@ export default function PlayScreen() {
       )
     return (
       <>
-        {/* A party's snakes that are out, while the rest play on. Under everything else here. */}
-
         {/* Kept as its own sibling of the board/gesture tree above, mirroring Trap's/BoxHockey's
         identically-motivated MatchOverlays split - its live window read's re-renders should never
         cascade into the board/touch-input subtree. showBack now matches showSettings' own

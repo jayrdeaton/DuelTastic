@@ -6,6 +6,15 @@ Open fixes from the 2026-10-15 review of the 2026-10-08 fleet audit. Line number
 
 Nothing open: the 2026-10-15 live checks passed and keep-awake is in (see CLAUDE.md).
 
+## Before 1.3.0 goes to the stores (2026-12-14)
+
+Jay's, from the 1.3.0 review (CLAUDE.md, "Review for 1.3.0"):
+
+1. **Try this round on a phone** before a production build or the listings change (Jay, 2026-12-09). Nothing from the 2026-12-13 packages has run on a device or the simulator yet.
+2. **What's New for 1.3.0** is rewritten (`store.config.json`, `store/README.md`): check the wording before `eas metadata:push`.
+3. **Screenshots:** 02-home shows the old blurbs ("Box the other rider in."), and every gameplay shot the old corner badges; recapture when the listing changes.
+4. **Listing text:** the description's Trap and Tag lines say "the other rider", where Home now says "your opponent".
+
 ## Found while shooting the store screenshots (2026-11-11)
 
 On the shared `Pixel_9` emulator (Android 16), under heavy load; none checked on an Android device yet:
