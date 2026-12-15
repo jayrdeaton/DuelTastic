@@ -104,6 +104,7 @@ function TagRound({ width: widthAtMount, height: heightAtMount, liveWidth, liveH
 
       <Readouts
         shown={state.phase !== 'onboarding'}
+        chipsUp={flow.controlsVisible}
         fit={fit}
         heads={ridersIn(state).map((seat) => headAt(state.players[seat]!.head, cellPx))}
         seats={seats}

@@ -648,6 +648,7 @@ export default function PlayScreen() {
           p1OnRight={p1OnRight}
           faceToFace={faceToFace}
           chipsBeside={chipsBeside}
+          chipsUp={controlsVisible}
           insets={safeAreaInsetsPx}
           colors={seatColors}
           out={out}

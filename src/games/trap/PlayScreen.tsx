@@ -84,6 +84,7 @@ function GameRound({ width: widthAtMount, height: heightAtMount, liveWidth, live
       {/* Outside the scaled View above: a readout is the same size however the board is scaled. */}
       <Readouts
         shown={state.phase !== 'onboarding'}
+        chipsUp={flow.controlsVisible}
         fit={fit}
         heads={seatsIn(state).map((seat) => headAt(state.players[seat]!.trail.at(-1)!, cellPx))}
         seats={seats}

@@ -1,13 +1,12 @@
 import { MONO_FONT } from '@tastic/hud'
-import { useAtComputer } from '@tastic/shell'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { MATCH_CHIPS_FADE_MS, useAtComputer } from '@tastic/shell'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated'
 
 import { HeldPowerup } from '@/shared/HeldPowerup'
 import { type BoardFit, boardScale, drawnSize } from '@/shared/match/boardFit'
 import { BoardFrame } from '@/shared/match/BoardFrame'
-import { DESKTOP_CHIP_BAND } from '@/shared/match/constants'
 import { isFarZone, zoneFor } from '@/shared/match/playerZones'
 import type { OrientationMode, Player, PlayerMap } from '@/shared/match/types'
 
@@ -122,8 +121,11 @@ export interface ReadoutsProps {
   p1OnRight: boolean
   faceToFace?: boolean
   // Whether the back and settings chips sit beside the board rather than over its top corners, so a top readout
-  // needn't drop below them. Left out, at a computer, where MatchScreen pads the board in clear of them.
+  // needn't make way for them. Left out, at a computer, where MatchScreen pads the board in clear of them.
   chipsBeside?: boolean
+  // Whether the back and settings chips are up (between rounds, and at a computer always): the shell's
+  // MatchChips is drawn with playing={!chipsUp}. A top readout under them fades out meanwhile.
+  chipsUp: boolean
   insets: Insets
   colors: PlayerMap<string>
   // The seats out of a party round so far: dimmed, holding nothing.
@@ -137,7 +139,7 @@ export interface ReadoutsProps {
 // Every seat's readout in a round, in the corners of the board as drawn (BoardFrame), letting every touch
 // through. Every seat has one, a CPU's included, with its own score. Not memoized: it reads the heads every step,
 // and each Readout in it is.
-export function Readouts({ shown, fit, heads, seats, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, insets, colors, out, powerupsOn, heldIcon, content }: ReadoutsProps) {
+export function Readouts({ shown, fit, heads, seats, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, chipsUp, insets, colors, out, powerupsOn, heldIcon, content }: ReadoutsProps) {
   const { covered, onRect, onArea } = useReadoutCover(fit, heads)
   const atComputer = useAtComputer()
   const beside = chipsBeside ?? atComputer
@@ -146,7 +148,7 @@ export function Readouts({ shown, fit, heads, seats, humanPlayers, orientationMo
     <BoardFrame width={width} height={height} onLayout={onArea} testID='readouts'>
       {shown &&
         seats.map((seat) => {
-          return <Readout key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} orientationMode={orientationMode} p1OnRight={p1OnRight} faceToFace={faceToFace} chipsBeside={beside} insets={insets} covered={covered[seat] === true} onRect={onRect} out={out[seat] !== undefined} powerupsOn={powerupsOn} heldIcon={out[seat] === undefined ? heldIcon(seat) : null} color={colors[seat]!} {...content(seat)} />
+          return <Readout key={seat} seat={seat} seatCount={seats.length} humanPlayers={humanPlayers} orientationMode={orientationMode} p1OnRight={p1OnRight} faceToFace={faceToFace} chipsBeside={beside} chipsUp={chipsUp} insets={insets} covered={covered[seat] === true} onRect={onRect} out={out[seat] !== undefined} powerupsOn={powerupsOn} heldIcon={out[seat] === undefined ? heldIcon(seat) : null} color={colors[seat]!} {...content(seat)} />
         })}
     </BoardFrame>
   )
@@ -165,6 +167,8 @@ export interface ReadoutProps {
   faceToFace?: boolean
   // The back and settings chips are beside the board, not over its top corners (ReadoutsProps.chipsBeside).
   chipsBeside?: boolean
+  // The back and settings chips are up (ReadoutsProps.chipsUp).
+  chipsUp: boolean
   // The safe area the board runs under, zero where it stops short of it (MatchRoundProps.safeAreaInsetsPx).
   insets: Insets
   // A head is under it or beside it (useReadoutCover): it fades.
@@ -188,25 +192,34 @@ export interface ReadoutProps {
 }
 
 // One player's readout. Memoized, and handed only what it shows: the round renders on every step.
-export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, insets, covered, onRect, out, powerupsOn, heldIcon, color, status, statusFilled, score, place, clock }: ReadoutProps) {
+export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, chipsUp, insets, covered, onRect, out, powerupsOn, heldIcon, color, status, statusFilled, score, place, clock }: ReadoutProps) {
   const atComputer = useAtComputer()
   const across = faceToFace ?? (humanPlayers.length > 1 && !atComputer)
   const corner = readoutCorner(seat, seatCount, orientationMode, p1OnRight)
   const top = corner === 'topLeft' || corner === 'topRight'
   const left = corner === 'topLeft' || corner === 'bottomLeft'
-  // Where nobody's at the far end, the back and settings chips are in the top corners, so a top readout sits
-  // below them, unless they're beside the board.
+  // Every readout sits in its own corner, the top ones as far in as the bottom ones (Jay, 2026-12-15; until then a
+  // top one dropped below the chips wherever nobody's at the far end). There the back and settings chips share the
+  // top corners, faded out while a round is ridden, so a top readout fades out while they're up and back as they
+  // go: the two take turns with the corner rather than overlap.
+  const underChips = top && !across && !chipsBeside
+  const makingWay = underChips && chipsUp
   const spot = {
-    ...(top ? { top: EDGE_GAP + insets.top + (across || chipsBeside ? 0 : DESKTOP_CHIP_BAND) } : { bottom: EDGE_GAP + insets.bottom }),
+    ...(top ? { top: EDGE_GAP + insets.top } : { bottom: EDGE_GAP + insets.bottom }),
     ...(left ? { left: EDGE_GAP + insets.left } : { right: EDGE_GAP + insets.right })
   }
   // Turned to face a person across the table.
   const turned = top && across && humanPlayers.includes(seat)
 
-  const opacity = useSharedValue(covered ? READOUT_COVERED_OPACITY : 1)
+  const target = makingWay ? 0 : covered ? READOUT_COVERED_OPACITY : 1
+  const opacity = useSharedValue(target)
+  // Making way for the chips takes as long as their own fade; a head passing, its own.
+  const madeWay = useRef(makingWay)
   useEffect(() => {
-    opacity.set(withTiming(covered ? READOUT_COVERED_OPACITY : 1, { duration: READOUT_FADE_MS }))
-  }, [covered, opacity])
+    const duration = makingWay !== madeWay.current ? MATCH_CHIPS_FADE_MS : READOUT_FADE_MS
+    madeWay.current = makingWay
+    opacity.set(withTiming(target, { duration }))
+  }, [makingWay, target, opacity])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.get() }))
 
   const handleLayout = useCallback(

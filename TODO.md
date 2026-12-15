@@ -14,6 +14,7 @@ Jay's, from the 1.3.0 review (CLAUDE.md, "Review for 1.3.0"):
 2. **What's New for 1.3.0** is rewritten (`store.config.json`, `store/README.md`): check the wording before `eas metadata:push`.
 3. ✅ **Screenshots** recaptured 2026-12-15 for 1.3.0 (`store/README.md`, "Recaptured 2026-12-15"): Home's new blurbs and the gameplay shots' new corner badges on the iPhone, iPad and Android, and the search art rebuilt from them. Composed in `store/screenshots/`, ready to upload by hand.
 4. ✅ **Listing text:** the description's Trap, Turf and Tag lines say "your opponent", as Home does (2026-12-15, Jay; `store.config.json` and `store/google-play.md`). Goes to Apple with `eas metadata:push`, to Play by pasting. The same day Snake's First Victory and Winner family went from "another snake" to "an opponent" (`src/games/snake/constants/achievements.ts`), after the 1.3.0 builds: it reaches players in the next OTA update, not in 1.3.0's builds.
+5. **The top score pills sit in their corners** (Jay, 2026-12-15, before submitting: they sat 56pt lower than the bottom ones wherever one person plays). Fixed in `shared/match/Readout.tsx`: in the corner, fading out while Back and Settings are up there. JS only, so it reaches the 1.3.0 builds already made only by a new build or an OTA update; the gameplay screenshots showing a top pill are retaken with it.
 
 ## Found while shooting the store screenshots (2026-11-11)
 

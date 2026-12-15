@@ -7,7 +7,7 @@ import { clockText, coveredSeats, headAt, READOUT_COVERED_OPACITY, readoutCorner
 // with what they hold first, then how they're doing, faded while a rider's head is under it.
 
 let mockAtComputer = false
-jest.mock('@tastic/shell', () => ({ useAtComputer: () => mockAtComputer }))
+jest.mock('@tastic/shell', () => ({ MATCH_CHIPS_FADE_MS: 150, useAtComputer: () => mockAtComputer }))
 jest.mock('@tastic/hud', () => ({ MONO_FONT: 'mono' }))
 jest.mock('@/shared/HeldPowerup', () => {
   const { Text } = jest.requireActual('react-native')
@@ -71,6 +71,7 @@ describe('Readouts', () => {
     humanPlayers: [1, 2],
     orientationMode: 'faceToFace',
     p1OnRight: false,
+    chipsUp: false,
     insets: NO_INSETS,
     colors: COLORS,
     out: {},
@@ -145,19 +146,47 @@ describe('Readouts', () => {
     expect(flat(screen.getByTestId('readouts').props.style)).toMatchObject({ width: 200, height: 400 })
   })
 
-  it("drops a top pill below the chips only where they're over the board, not beside it", async () => {
+  it('puts a top pill in its corner as far in as a bottom one, in every mode (Jay, 2026-12-15)', async () => {
     const vsCpu = { ...props, humanPlayers: [1] as const }
-    const top = () => flat(readout(2).props.style).top
+    const edges = () => [flat(readout(2).props.style).top, flat(readout(1).props.style).bottom]
     const view = await render(<Readouts {...vsCpu} />)
-    expect(top()).toBe(64)
+    expect(edges()).toEqual([8, 8])
     await view.rerender(<Readouts {...vsCpu} chipsBeside />)
-    expect(top()).toBe(8)
-    // At a computer MatchScreen pads the board in clear of them.
+    expect(edges()).toEqual([8, 8])
+    await view.rerender(<Readouts {...props} />)
+    expect(edges()).toEqual([8, 8])
     mockAtComputer = true
     await view.rerender(<Readouts {...vsCpu} />)
-    expect(top()).toBe(8)
-    await view.rerender(<Readouts {...vsCpu} chipsBeside={false} />)
-    expect(top()).toBe(64)
+    expect(edges()).toEqual([8, 8])
+  })
+
+  it('fades a top pill out while the back and settings chips are up over it, and back as they go', async () => {
+    const vsCpu = { ...props, humanPlayers: [1] as const }
+    const opacities = () => [flat(readout(1).props.style).opacity, flat(readout(2).props.style).opacity]
+    const view = await render(<Readouts {...vsCpu} />)
+    expect(opacities()).toEqual([1, 1])
+    // Between rounds: the CPU's pill, in the top corner the settings chip shares, makes way; player 1's stays.
+    await view.rerender(<Readouts {...vsCpu} chipsUp />)
+    expect(opacities()).toEqual([1, 0])
+    await view.rerender(<Readouts {...vsCpu} chipsUp={false} />)
+    expect(opacities()).toEqual([1, 1])
+    // A party with one person: both top corners have a chip.
+    await view.rerender(<Readouts {...vsCpu} seats={[1, 2, 3, 4]} chipsUp />)
+    expect([1, 2, 3, 4].map((seat) => flat(readout(seat).props.style).opacity)).toEqual([1, 0, 1, 0])
+  })
+
+  it("keeps a top pill up while the chips are up where they aren't over it", async () => {
+    const vsCpu = { ...props, humanPlayers: [1] as const }
+    const top = () => flat(readout(2).props.style).opacity
+    // Face to face the chips sit on the sides, at the middle.
+    const view = await render(<Readouts {...props} chipsUp />)
+    expect(top()).toBe(1)
+    await view.rerender(<Readouts {...vsCpu} chipsBeside chipsUp />)
+    expect(top()).toBe(1)
+    // At a computer MatchScreen pads the board in clear of them.
+    mockAtComputer = true
+    await view.rerender(<Readouts {...vsCpu} chipsUp />)
+    expect(top()).toBe(1)
   })
 })
 
@@ -176,6 +205,7 @@ describe('a readout under a head', () => {
     humanPlayers: [1, 2],
     orientationMode: 'faceToFace',
     p1OnRight: false,
+    chipsUp: false,
     insets: NO_INSETS,
     colors: COLORS,
     out: {},
