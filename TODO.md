@@ -12,8 +12,8 @@ Jay's, from the 1.3.0 review (CLAUDE.md, "Review for 1.3.0"):
 
 1. **Try this round on a phone** before a production build or the listings change (Jay, 2026-12-09). Nothing from the 2026-12-13 packages has run on a device or the simulator yet.
 2. **What's New for 1.3.0** is rewritten (`store.config.json`, `store/README.md`): check the wording before `eas metadata:push`.
-3. **Screenshots:** 02-home shows the old blurbs ("Box the other rider in."), and every gameplay shot the old corner badges; recapture when the listing changes.
-4. **Listing text:** the description's Trap and Tag lines say "the other rider", where Home now says "your opponent".
+3. ✅ **Screenshots** recaptured 2026-12-15 for 1.3.0 (`store/README.md`, "Recaptured 2026-12-15"): Home's new blurbs and the gameplay shots' new corner badges on the iPhone, iPad and Android, and the search art rebuilt from them. Composed in `store/screenshots/`, ready to upload by hand.
+4. ✅ **Listing text:** the description's Trap, Turf and Tag lines say "your opponent", as Home does (2026-12-15, Jay; `store.config.json` and `store/google-play.md`). Goes to Apple with `eas metadata:push`, to Play by pasting. The same day Snake's First Victory and Winner family went from "another snake" to "an opponent" (`src/games/snake/constants/achievements.ts`), after the 1.3.0 builds: it reaches players in the next OTA update, not in 1.3.0's builds.
 
 ## Found while shooting the store screenshots (2026-11-11)
 

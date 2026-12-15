@@ -32,7 +32,7 @@ function beatCpuFamily(): AchievementDefinition[] {
 
 export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
   { id: 'first_game_played', title: 'First Slither', description: 'Play your first round.', tier: 'bronze', icon: 'flag-checkered', isUnlocked: (stats) => getTotalPlayed(stats) >= 1 },
-  { id: 'first_ever_win', title: 'First Victory', description: 'Beat another snake (CPU or human).', tier: 'bronze', icon: 'star', isUnlocked: (stats) => stats.versus.wins >= 1 },
+  { id: 'first_ever_win', title: 'First Victory', description: 'Beat an opponent (CPU or human).', tier: 'bronze', icon: 'star', isUnlocked: (stats) => stats.versus.wins >= 1 },
   {
     id: 'flawless_debut',
     title: "Beginner's Luck",
@@ -49,7 +49,7 @@ export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
   ...tieredFamily<StatsState>({ id: 'high_score', titles: { bronze: 'Peckish', silver: 'Hungry', gold: 'Insatiable' }, description: (n) => `Reach a score of ${n} in a single round.`, icon: 'food-apple', thresholds: { bronze: 25, silver: 75, gold: 200 }, value: getBestScoreAnyMode }),
   ...tieredFamily<StatsState>({ id: 'total_score', titles: { bronze: 'Grazer', silver: 'Feaster', gold: 'Devourer' }, description: (n) => `Score ${n} points across every round.`, icon: 'silverware-fork-knife', thresholds: { bronze: 250, silver: 2000, gold: 10000 }, value: getTotalScore }),
   ...tieredFamily<StatsState>({ id: 'longest_snake', titles: { bronze: 'Lengthy', silver: 'Serpentine', gold: 'Leviathan' }, description: (n) => `Grow a snake ${n} segments long.`, icon: 'ruler', thresholds: { bronze: 20, silver: 50, gold: 100 }, value: (stats) => stats.longestSnake }),
-  ...tieredFamily<StatsState>({ id: 'versus_wins', titles: { bronze: 'Winner', silver: 'Big Winner', gold: 'Champion' }, description: (n) => `Win ${n} rounds against another snake.`, icon: 'trophy', thresholds: { bronze: 5, silver: 25, gold: 100 }, value: (stats) => stats.versus.wins }),
+  ...tieredFamily<StatsState>({ id: 'versus_wins', titles: { bronze: 'Winner', silver: 'Big Winner', gold: 'Champion' }, description: (n) => `Win ${n} rounds against an opponent.`, icon: 'trophy', thresholds: { bronze: 5, silver: 25, gold: 100 }, value: (stats) => stats.versus.wins }),
   ...tieredFamily<StatsState>({ id: 'versus_streak', titles: { bronze: 'On a Roll', silver: 'Hot Streak', gold: 'Unstoppable' }, description: (n) => `Win ${n} rounds in a row.`, icon: 'fire', thresholds: { bronze: 3, silver: 5, gold: 10 }, value: (stats) => stats.versusStreak.bestWinStreak }),
   ...beatCpuFamily(),
   ...tieredFamily<StatsState>({ id: 'mode_explorer', titles: { bronze: 'Curious', silver: 'Well Rounded', gold: 'Every Mode' }, description: (n) => (n === TOTAL_MODES ? 'Play alone, against the CPU and with a friend.' : `Play ${n} different modes.`), icon: 'view-grid', thresholds: { bronze: 1, silver: 2, gold: TOTAL_MODES }, value: getModesPlayed }),

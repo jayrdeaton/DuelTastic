@@ -12,7 +12,7 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
   - Five arenas: Open, Pillars, Gauntlet, Portals (paired teleporters) and Underpass (a tunnel riders can cross over and under).
   - Six optional powerups: Overdrive, Stasis, Shield, Prune, Hack and Overclock.
   - Match options: three grid sizes, three speeds, a trail speed setting, Wrap Edges, and Full Screen (the board extends into the safe area).
-- **Turf:** each rider starts on a square of its own ground. Leave it to lay a trail, and get back to claim the trail and everything it loops, the other rider's ground included. Cut their trail before they get home. Most ground at the buzzer wins.
+- **Turf:** each rider starts on a square of its own ground. Leave it to lay a trail, and get back to claim the trail and everything it loops, your opponent's ground included. Cut their trail before they get home. Most ground at the buzzer wins.
   - Rules: a crash ends the round or sends the rider home, and an option to cross your own trail. Rounds of 1, 2 or 3 minutes.
   - Seven optional powerups: Dash, Frost, Mud, Fence, Tangle, Gust and Sod.
 - **Tag:** the playground classic. One rider is It: catch the other to make them It, then run.

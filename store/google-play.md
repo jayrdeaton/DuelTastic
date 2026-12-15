@@ -42,9 +42,9 @@ Every later version: `jrd ship build production`, `eas submit -p android --profi
 ```
 Four arcade duel games in one app: Trap, Turf, Tag and Snake. Play your friends on one device, or the CPU. No ads, no accounts.
 
-• Trap: the classic light-trail duel. Every rider leaves a solid trail, so box the other rider in and be the last one riding. Five arenas and six optional powerups
-• Turf: loop out from your ground to claim more of the board, and cut the other rider's trail before they get home. Most ground at the buzzer wins
-• Tag: the playground classic. Catch the other rider, then run before they catch you back
+• Trap: the classic light-trail duel. Every rider leaves a solid trail, so box your opponent in and be the last one riding. Five arenas and six optional powerups
+• Turf: loop out from your ground to claim more of the board, and cut your opponent's trail before they get home. Most ground at the buzzer wins
+• Tag: the playground classic. Catch your opponent, then run before they catch you back
 • Snake: the arcade classic. Eat, grow, and keep off the walls. Play alone for a high score, or against up to three more snakes
 • Two Player face to face on one device, up to four people on a tablet, or One Player against up to three CPUs at three difficulties
 • Set each game's speed, grid size, rules and optional powerups
@@ -76,6 +76,8 @@ Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
   Snake is left out for now: on the emulator, which was thrashing for memory at the time, its heads were drawn apart from their bodies or not at all. That was the slow JS thread fixed since (CLAUDE.md, "Android performance on the LG Stylo 6"), and Jay played 1.2.0 on his Stylo on 2026-12-03 and found it worked well, so Snake can join the Android set at the next reshoot (Play takes eight). Home was recaptured on 2026-11-12 with `@tastic/shell` 0.8.1, which lets its blurbs wrap to three lines (two cut them off on this 411dp phone).
 
 **Recaptured 2026-12-03 for 1.2.0:** Home and the stats screen again (Home lost its player button and both took the Orbitron titles in late November), and the new Up to Four Riders (06-party: Turf, Maya against three CPUs, from the seed's `party` scene, a still from a burst of `screencap`s about 25 seconds in). The other four are the 2026-11-11 captures. Jay's LG Stylo was plugged in at the time, so every adb command named the emulator (`ANDROID_SERIAL=emulator-5554`; `reseed-android.sh` goes through it too). The emulator showed a notification icon by the clock in demo mode until each notification was snoozed (`adb shell dumpsys notification --noredact`, then `cmd notification snooze --for 86400000 '<key>'` for each key).
+
+**Recaptured 2026-12-15 for 1.3.0:** Home and the five gameplay shots, so all seven but the stats screen are new (Home's blurbs say "your opponent", the corner pills carry the scores). Frames from `adb shell screenrecord`, not `screencap` bursts, which the loaded emulator gave about one a second. The time zone was set first (`adb shell service call alarm 3 s16 America/Chicago`), and the demo status bar shows Wi-Fi and the battery only (`network -e mobile hide`), as the earlier set did. Snake still isn't in the set: two recordings of it failed, so it waits for Jay's call and another try.
 
 How the screenshots were made (2026-11-11): the shared `Pixel_9` emulator (Android 16, dark, demo mode at 9:41), a local release build made `debuggable` (in the generated `android/`) so `store/seed/reseed-android.sh` could write the seed into AsyncStorage, built with the autopilot (`store/seed/autopilot.patch`, `EXPO_PUBLIC_STORE_AUTOPILOT=1`, reverted after). Taps went in as `adb shell input swipe x y x y 150` (a bare tap often didn't register on the loaded emulator), and the rounds were caught as bursts of `adb exec-out screencap` stills (`screenrecord` failed about half the time). Composed with the app-store-prep skill's `compose.mjs`, Orbitron Bold, the same captions as the iPhone.
 
