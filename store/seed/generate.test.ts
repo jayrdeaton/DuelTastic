@@ -175,15 +175,18 @@ function generate(now: number) {
     tagSettings: { [maya.id]: { arena: 'pillars', cpuDifficulty: cpuLevel, powerups: TAG_POWERUPS } },
     snakeSettings: { [maya.id]: { arenaVariant: 'pillars', cpuDifficulty: cpuLevel, enabledPowerups: SNAKE_POWERUP_ALL_TYPES } }
   })
+  // A person in seat 2 isn't kept across a launch (@tastic/shell 0.29: the app opens on the CPU), so the scenes with
+  // people in it save the CPU there, with the people's profiles and count kept, and the capture picks People 2 or 4
+  // from the loadout's Players button, which seats them again.
   const scenes = {
-    // 01-duel: Trap face to face, Maya against Leo
-    twoPlayer: { opponent: { seatTwo: 'person' }, ...settings('normal', 'pillars') },
+    // 01-duel: Trap face to face, Maya against Leo (People 2 from the Players button)
+    twoPlayer: { opponent: { seatTwo: 'cpu' }, ...settings('normal', 'pillars') },
     // Turf, Tag and Snake against the CPU; Trap against Mainframe on Portals; Home and the stats screen
     vsCpu: { opponent: { seatTwo: 'cpu' }, ...settings('hard', 'portals') },
     // The party shot on a phone: Maya against three CPUs
     party: { opponent: { seatTwo: 'cpu' }, party: { players: 2, cpusAlone: 3, cpusTogether: 0 }, ...settings('normal', 'pillars') },
-    // The party shot on the iPad: Maya, Leo, Priya and a guest
-    partyFour: { opponent: { seatTwo: 'person' }, party: { players: 4, cpusAlone: 1, cpusTogether: 0 }, profileSelection: { 1: maya.id, 2: leo.id, 3: priya.id, 4: null }, ...settings('normal', 'pillars') }
+    // The party shot on the iPad: Maya, Leo, Priya and a guest (People 4 from the Players button)
+    partyFour: { opponent: { seatTwo: 'cpu' }, party: { players: 4, cpusAlone: 1, cpusTogether: 0 }, profileSelection: { 1: maya.id, 2: leo.id, 3: priya.id, 4: null }, ...settings('normal', 'pillars') }
   }
   return { root, scenes, results: { ...results, party: partyResult } }
 }
