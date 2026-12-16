@@ -147,7 +147,7 @@
       "name": "08-stats",
       "title": "Over 120 Achievements",
       "sub": "Stats for every player",
-      "alt": "The stats screen: a player's record, rankings and unlocked achievements"
+      "alt": "The Achievements tab: the party achievements, four unlocked and one partway, above each game's list"
     }
   ],
   "_note": "Android leaves out Snake (on the thrashing emulator its heads came apart from the bodies in 2026-11; fixed since, but not recaptured). 06-party is Turf: one player against three CPUs on the phones, four people on the iPad. alt is Play's alt text (140 at most)."

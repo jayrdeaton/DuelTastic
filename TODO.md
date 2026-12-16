@@ -8,6 +8,8 @@ Nothing open: the 2026-10-15 live checks passed and keep-awake is in (see CLAUDE
 
 ## Before 1.3.0 goes to the stores (2026-12-14)
 
+**Submitted 2026-12-15** on the App Store and Google Play, from builds made after the pill fix (62f5acd). On Play the build, the description and the phone screenshots went into one review together.
+
 Jay's, from the 1.3.0 review (CLAUDE.md, "Review for 1.3.0"):
 
 1. **Try this round on a phone** before a production build or the listings change (Jay, 2026-12-09). Nothing from the 2026-12-13 packages has run on a device or the simulator yet.
