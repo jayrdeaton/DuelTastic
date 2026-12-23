@@ -113,7 +113,7 @@ The tests have drifted too: PuckTastic's `settingsSlice.test.ts` covers the shel
    - **OTA:** no source of either app's iOS or Android fingerprint (`npx expo-updates fingerprint:generate`) reads anything this touched (the package has no native code), so it can ship as an OTA update.
    - **Not checked:** a device, 2 Player, a profile in a seat, the Profiles and Stats screens, the other six games, a round played to its result card.
    - **Left in the package:** its `.claude/CLAUDE.md` still says neither app uses it yet and that the shell is three copies (this step didn't touch the package).
-5. **Later:** `SeatToasters.tsx`, `useUnlockToasts.ts`, `useGameSound.ts` and `lazySkia.tsx` (identical, but with no tie to the shell) as a second entry point or in another package. CardTastic starts on the package rather than a third copy, and Solitaire's own Home, resume, `StatsFilters` and `PlayCalendar` give way to the package's.
+5. **Later:** `SeatToasters.tsx`, `useUnlockToasts.ts` (in the shell since 2026-12-23, see the end of this file), `useGameSound.ts` and `lazySkia.tsx` (identical, but with no tie to the shell) as a second entry point or in another package. CardTastic starts on the package rather than a third copy, and Solitaire's own Home, resume, `StatsFilters` and `PlayCalendar` give way to the package's.
 
 Open for Jay: whether PuckTastic should start dark and set Paper's text in `MONO_FONT` too. If yes, `appearance` and `fontFamily` become plain defaults instead of options.
 
@@ -182,3 +182,7 @@ Achievements on desktop are full width, but on solitaire its capped to a certain
 ## Guest stats, upstream in every game (planned 2026-12-13)
 
 Jay, 2026-12-13: "abstract that upstream and do it in every game", of the Stats screen's Guest entry, which only CardTastic has. The plan is in `../React-Native-Game-Shell/.claude/CLAUDE.md`, "Guest stats in every game": the shell keeps a guest's stats for every game and `guestStats` goes. Here: `createDuelStats` and `partyStats` write a guest's bucket the way they write a profile's, so Stats gets a Guest entry here too. Not in the 2026-12 release round. Jay's call when it's built: one Guest entry for every guest at a table, or one per seat.
+
+## Use the shell's `useUnlockToasts` (decided 2026-12-23)
+
+Jay, in DragonHoard: "Yes, move it". The hook is in `@tastic/shell` (its README, "Achievement toasts"), unreleased as of 2026-12-23. When this app moves up from shell 0.32 to the release that has it: import `useUnlockToasts` and `SEAT_TOAST_STACKS` from `@tastic/shell`, delete `src/shared/useUnlockToasts.ts`, and cut `src/shared/__tests__/useUnlockToasts.test.tsx` to its last test ("list no unlocks", which reads this app's source); the rest is in the shell. `SeatToasters` stays here.
