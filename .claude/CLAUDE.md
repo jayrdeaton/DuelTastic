@@ -1019,3 +1019,12 @@ A review of everything since `v1.2.0` (81 files: the shared `Readout`, `BoardFra
 - **Quieter button sounds** (shell 0.32.6), except where the pack brings its own.
 - **Native:** both fingerprints moved (iOS `4c3057bd` to `fa5c8b8c`, Android `9002506d` to `20a000d7`), so phones need the next build of both, and no over-the-air update from here reaches an older one. The shell needs profile 0.36, which is native on iOS, so Expo's patches came with it.
 - **Checked:** lint, types and tests pass (2,062), no app code changed. On the web at 1200x740: Home, Trap's setup page and Snake's board with How to Play. Not on a phone.
+
+## Shell 0.46.0 (2026-12-27)
+
+@tastic/shell 0.46.0 and @tastic/profile 0.37.0, nothing else to move (the lockfile written with npm 10). What it brings here:
+
+- **A deleted profile takes its stats and unlocks with it,** deleted here or in another game (Jay, 2026-12-27). One only missing from the shared roster keeps them. Android has no shared roster, so a deletion there stays in its own app. No app code changed for it. `useUnlockToasts` comes from the shell since the commit before.
+- **The splash goes after 10 s whatever happens,** with a warning naming what it was waiting for.
+- **Native:** the iOS fingerprint moved (`fa5c8b8c` to `0715c9f6`), Android's didn't (`20a000d7`). No build had the old one, so the next build of both is still the one to make.
+- **Checked:** lint, types and tests pass (2,052). On the web: Snake's setup page. Not on a device.
