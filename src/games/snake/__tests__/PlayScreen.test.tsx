@@ -44,10 +44,12 @@ jest.mock('@tastic/shell', () => ({
   ...jest.requireActual('@tastic/shell'),
   liveplayActions: { setActivelyPlaying: (value: boolean) => ({ type: 'liveplay', payload: value }) },
   MatchChips: (props: Record<string, unknown>) => mockCapture('chips')(props),
+  SEAT_TOAST_STACKS: {},
   SettingsDialog: () => null,
   safeBack: jest.fn(),
   useActiveRound: () => mockRound,
   useAtComputer: () => mockAtComputer,
+  useUnlockToasts: () => mockToasts,
   useBackBlock: (held: boolean) => {
     mockHeld = held
     return jest.fn()
@@ -81,7 +83,17 @@ jest.mock('@tastic/hud', () => ({
 jest.mock('react-redux', () => ({ ...jest.requireActual('react-redux'), useDispatch: () => jest.fn() }))
 jest.mock('@/games/snake/stats', () => ({ snakeStats: { useSnakeStats: () => ({ recordRoundOutcome: mockRecordRound, stats: mockDefaultStats }) } }))
 jest.mock('@/shared/partyStats', () => ({ useFinishPartyRound: () => mockFinishParty }))
-jest.mock('@/shared/useUnlockToasts', () => ({ SEAT_TOAST_STACKS: {}, useUnlockToasts: () => mockToasts }))
+// The real score pills, with what they're handed kept.
+jest.mock('@/shared/match/Readout', () => {
+  const actual = jest.requireActual('@/shared/match/Readout')
+  return {
+    ...actual,
+    Readouts: (props: Record<string, unknown>) => {
+      mockCapture('readouts')(props)
+      return <actual.Readouts {...props} />
+    }
+  }
+})
 jest.mock('@/shared/useGameSound', () => ({ useGameSound: (source: unknown) => () => mockSound(source) }))
 jest.mock('@/shared/SeatToasters', () => ({ SeatToasters: (props: Record<string, unknown>) => mockCapture('toasters')(props) }))
 jest.mock('@/shared/HeldPowerup', () => ({ HeldPowerup: () => null }))
@@ -165,6 +177,20 @@ describe('a party', () => {
     expect(mockProps.board.colors).toEqual(COLORS)
     expect(mockProps.chips).toMatchObject({ faceToFace: true, playing: true })
     for (const seat of [1, 2, 3, 4]) expect(screen.getByTestId(`readout-${seat}`)).toBeTruthy()
+  })
+
+  // A pill fades under a rider's head, and a snake's head is the last cell of its body.
+  it("fades the score pills by each living snake's head, not its tail", async () => {
+    const next = await start(PARTY, newGame(4))
+    const body = [
+      { x: 3, y: 5 },
+      { x: 4, y: 5 },
+      { x: 5, y: 5 }
+    ]
+    const game = withSnakes(mockGame, [2, 3, 4])
+    await next({ ...game, snakes: game.snakes.map((s) => (s.id === 1 ? { ...s, body } : s)) })
+    const cellPx = (mockProps.readouts.fit as { cellPx: number }).cellPx
+    expect(mockProps.readouts.heads).toEqual([{ x: 5.5 * cellPx, y: 5.5 * cellPx }])
   })
 
   it('fills the window, but for the chips’ band down each side at a computer', async () => {

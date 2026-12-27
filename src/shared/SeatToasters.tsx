@@ -1,11 +1,11 @@
 import { Toaster } from '@rific/toaster'
+import { SEAT_TOAST_STACKS } from '@tastic/shell'
 import { type ReactNode, useCallback } from 'react'
 import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { type EdgeInsets, SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { type Zone, ZONE_RECTS } from '@/shared/match/playerZones'
 import type { Player, PlayerMap } from '@/shared/match/types'
-import { SEAT_TOAST_STACKS } from '@/shared/useUnlockToasts'
 
 /** Where one person's toasts go: the zone of the window that's theirs (a half for two, a quarter for four), and the angle they read it
  * at (180 on the far side face to face, 0 otherwise). */

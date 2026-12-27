@@ -1,7 +1,7 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
 import { broadcastDeviceUnlocks } from '@tastic/achievements'
 import { computeContentBounds } from '@tastic/core'
-import { useActiveRound, useAtComputer, usePartySeatColors, useProfiles } from '@tastic/shell'
+import { SEAT_TOAST_STACKS, useActiveRound, useAtComputer, usePartySeatColors, useProfiles, useUnlockToasts } from '@tastic/shell'
 import { type ComponentType, useCallback, useMemo, useRef, useState } from 'react'
 import { LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -13,7 +13,6 @@ import { DESKTOP_CHIP_BAND, MAX_BOARD_CONTENT_WIDTH } from '@/shared/match/const
 import { GameMotion } from '@/shared/match/GameMotion'
 import { type CpuDifficulty, cpuSeatsFor, type GameMode, type OrientationMode, type Player, type PlayerMap, type RoundOutcome, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
-import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
 // A stable, referentially-constant all-zero insets object - see safeAreaInsetsPx's own comment
 // below for why the board passes this instead of the device's real insets whenever it isn't

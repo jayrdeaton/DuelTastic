@@ -185,11 +185,11 @@ Jay, 2026-12-13: "abstract that upstream and do it in every game", of the Stats 
 
 ## Code review (2026-12-24)
 
-From the 2026-12-24 review of all eleven released apps. Everything here was found by reading the code, and none of it was reproduced on a device or a simulator. "Reported" marks an item from a reviewer pass that wasn't re-read line by line. `tsc`, ESLint and Jest pass locally (107 suites, 2058 tests). Two things this file already records aren't repeated: the `useUnlockToasts` decision (2026-12-23) and the plan to move the shell into `@tastic/shell`.
+From the 2026-12-24 review of all eleven released apps. Everything here was found by reading the code, and none of it was reproduced on a device or a simulator. "Reported" marks an item from a reviewer pass that wasn't re-read line by line. `tsc`, ESLint and Jest pass locally (107 suites, 2058 tests). Not repeated here: the plan to move the shell into `@tastic/shell`.
 
 ### Bugs, worst first
 
-- **Snake score pills fade under the tail, not the head (medium).** `src/games/snake/PlayScreen.tsx:644` passes `headAt(body[0], cellPx)`, but Snake's `types.ts:124-125` says `body[body.length - 1]` is the head. The Trap (`:89`), Turf (`:112`) and Tag (`:109`) play screens pass the real head. Fix: `body[body.length - 1]`.
+- **Snake score pills fade under the tail, not the head.** Fixed 2026-12-27, not released: they're handed the last cell of each body, Snake's head.
 - **Snake: one food piece can be scored twice in one tick (low, plausible).** `landsOn` (`snakeEngine.ts:396`) uses `food.findIndex` without skipping pieces already `eaten` at `:441-446`. It takes two sub-steps in one tick to happen.
 
 ### Copies of shared code
@@ -203,8 +203,8 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **Match pause plumbing.** `useMatchControls` (`src/shared/match/useMatchFlow.ts:46-78`) is the copy to lift.
 - **Pack routes and SEO.** The routes are identical to AtlasTastic's and PuckTastic's once comments are stripped, and `src/seo.tsx` differs from PuckTastic's in two description constants. Both belong in `@tastic/shell`.
 - **`plugins/withOptionalFeatures.js`.** Identical in five apps. One config-plugin package would hold it.
-- **`SeatToasters`.** Also in PuckTastic. "Use the shell's `useUnlockToasts` (decided 2026-12-23)" in this file records that it stays here.
-- **`useUnlockToasts`.** Already decided on 2026-12-23. See that section of this file.
+- **`SeatToasters`.** Also in PuckTastic. It stays here (decided 2026-12-23).
+- **`useUnlockToasts`.** Done 2026-12-27, not released: it comes from `@tastic/shell`.
 - **Versus stats engine.** About 900 lines across this pack and PuckTastic. It belongs in `@tastic/achievements` as `createVersusRecord`, with `statsEngine.ts:104-123` here as the correct shape for Everyone's losses (PuckTastic's is wrong).
 
 ### Drift from the fleet
@@ -225,7 +225,3 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **Feedback-press lint rule: on for every app, through `@infinitetoken/eslint-config`.** It is on in AtlasTastic and Lumber only today.
 - **Play Again waits for both players in every 2 Player game.** Done 2026-12-27, not released: 2 Player Snake waits, as a party does. Checked in a browser, side by side; not on a phone or face to face.
 - **Snake's dying tail still blocks.** Done 2026-12-27, not released: a snake that dies this step, however it dies, blocks with its tail, and that can take the snake following it too (`src/games/snake/utils/snakeEngine.ts`).
-
-## Use the shell's `useUnlockToasts` (decided 2026-12-23)
-
-Jay, in DragonHoard: "Yes, move it". The hook is in `@tastic/shell` (its README, "Achievement toasts") since 0.43.0. When this app moves up from shell 0.32: import `useUnlockToasts` and `SEAT_TOAST_STACKS` from `@tastic/shell`, delete `src/shared/useUnlockToasts.ts`, and cut `src/shared/__tests__/useUnlockToasts.test.tsx` to its last test ("list no unlocks", which reads this app's source); the rest is in the shell. `SeatToasters` stays here.

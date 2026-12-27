@@ -1,13 +1,12 @@
 import { broadcastDeviceUnlocks, getAchievementCatalogRows } from '@tastic/achievements'
 import { AchievementCatalogSection, StatRow, StatSection } from '@tastic/hud'
-import { createGameStats, type PackStatsSectionsProps, useProfiles } from '@tastic/shell'
+import { createGameStats, type PackStatsSectionsProps, SEAT_TOAST_STACKS, useProfiles, useUnlockToasts } from '@tastic/shell'
 import { useCallback } from 'react'
 import type { Action, Reducer } from 'redux'
 
 import type { Player } from '@/shared/match/types'
 import { PARTY_ACHIEVEMENTS } from '@/shared/partyAchievements'
 import { applyPartyRound, DEFAULT_PARTY_STATS, isValidPartyStats, NO_TALLY, type PartyBucket, type PartyRound, type PartyStats, type PartyTallies, type PartyTally, profileView, withoutGame } from '@/shared/partyStatsEngine'
-import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
 // Party rounds' stats and achievements, for the whole pack: their store slice and context, what a finished
 // round does to them, and their sections on the stats screen. Under a key of their own rather than in the

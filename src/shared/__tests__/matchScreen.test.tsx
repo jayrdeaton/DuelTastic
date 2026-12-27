@@ -13,15 +13,16 @@ let mockRoom = false
 const mockColors = { primary: '#2196f3', secondary: '#f44336', tertiary: '#5cf32c', onSurface: '#ffffff' }
 jest.mock('@rific/auto-paper', () => ({ ...jest.requireActual('@rific/auto-paper'), useAutoPaperTheme: () => ({ dark: true, colors: mockColors }) }))
 jest.mock('@tastic/shell', () => ({
+  SEAT_TOAST_STACKS: {},
   useActiveRound: (_game: string, settings: object) => ({ ...mockRound, settings }),
   useAtComputer: () => false,
   usePartySeatColors: () => ({ colors: { 1: '#2196f3', 2: '#f44336' } }),
   useProfiles: () => ({ profiles: [], lastSelected: {} }),
-  useRoomForParty: () => mockRoom
+  useRoomForParty: () => mockRoom,
+  useUnlockToasts: () => jest.fn()
 }))
 jest.mock('react-native-safe-area-context', () => ({ ...jest.requireActual('react-native-safe-area-context'), useSafeAreaInsets: () => ({ top: 9, right: 0, bottom: 20, left: 0 }) }))
 jest.mock('../partyStats', () => ({ useFinishPartyRound: () => jest.fn() }))
-jest.mock('../useUnlockToasts', () => ({ SEAT_TOAST_STACKS: {}, useUnlockToasts: () => jest.fn() }))
 
 let mounts = 0
 let begin: () => void

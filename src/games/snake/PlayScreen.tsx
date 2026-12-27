@@ -6,7 +6,7 @@ import { broadcastDeviceUnlocks, resultFor } from '@tastic/achievements'
 import { computeContentBounds, useBackgroundPause, useSettledWindowDimensions } from '@tastic/core'
 import { computeGridSize } from '@tastic/grid'
 import { ConfirmDialog, useQuitConfirmation } from '@tastic/hud'
-import { liveplayActions, MatchChips, safeBack, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useGuideCovering, usePartySeatColors, useProfiles } from '@tastic/shell'
+import { liveplayActions, MatchChips, safeBack, SEAT_TOAST_STACKS, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useGuideCovering, usePartySeatColors, useProfiles, useUnlockToasts } from '@tastic/shell'
 import { needsSharedNeutralZone } from '@tastic/split-screen'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -26,7 +26,6 @@ import { cpuSeatsFor, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
 import { SeatToasters } from '@/shared/SeatToasters'
 import { useGameSound } from '@/shared/useGameSound'
-import { SEAT_TOAST_STACKS, useUnlockToasts } from '@/shared/useUnlockToasts'
 
 import { GameOverDialog, type GameOverOutcome, type GameOverSeatResult, type PartySeatResult } from './components/GameOverDialog'
 import KeyboardInputLayer from './components/KeyboardInputLayer'
@@ -641,7 +640,7 @@ export default function PlayScreen() {
         <Readouts
           shown={phase !== 'onboarding'}
           fit={fit}
-          heads={state.snakes.filter(({ alive }) => alive).map(({ body }) => headAt(body[0], cellPx))}
+          heads={state.snakes.filter(({ alive }) => alive).map(({ body }) => headAt(body.at(-1)!, cellPx))}
           seats={seats}
           humanPlayers={humanPlayers}
           orientationMode={orientationMode}
