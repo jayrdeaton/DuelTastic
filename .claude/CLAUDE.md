@@ -1008,3 +1008,14 @@ A review of everything since `v1.2.0` (81 files: the shared `Readout`, `BoardFra
 - **Color stats leave the CPU out.** `applyRoundOutcome` (`src/shared/duelStats/statsEngine.ts`) records only people's colors, so the CPU's wins earn no color achievement.
 - **Play Again waits for both players** in every 2 Player game, Snake included (`GameOverDialog`'s `retryFor`). The single card (Solo, Vs CPU) still acts at once.
 - **A snake that dies never vacates its tail,** however it dies (`snakeEngine.ts`). The check repeats until nobody else dies, since one death can cause another.
+
+## Shell 0.45.1 (2026-12-27)
+
+@tastic/shell 0.45.1 (from 0.32.2), hud 0.53.0 (from 0.45.0), profile 0.36.0, @rific/auto-paper 0.19.1 (from 0.15.2), feedback-press 0.15.1, splash-gate 0.3.0, Expo's packages at what SDK 58 now expects (expo 58.1.5, expo-router 58.1.2, worklets 0.13.3) and the other dependencies, the lockfile written with npm 10. Jay, 2026-12-27, after AlphaTastic: "The other games need this update too". What the shell added in between is mostly opt-in; what shows here:
+
+- **Home's rules buttons are gone** (shell 0.35, Jay's default for every pack): a game's rules open from Settings.
+- **Toasts sit at the top, below the header** (shell 0.32.7 and 0.34), where they came up from the bottom.
+- **Against a CPU or alone,** seat 2's color moves clear of seat 1's when the two are close (shell 0.36), never saved.
+- **Quieter button sounds** (shell 0.32.6), except where the pack brings its own.
+- **Native:** both fingerprints moved (iOS `4c3057bd` to `fa5c8b8c`, Android `9002506d` to `20a000d7`), so phones need the next build of both, and no over-the-air update from here reaches an older one. The shell needs profile 0.36, which is native on iOS, so Expo's patches came with it.
+- **Checked:** lint, types and tests pass (2,062), no app code changed. On the web at 1200x740: Home, Trap's setup page and Snake's board with How to Play. Not on a phone.
