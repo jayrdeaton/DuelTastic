@@ -58,10 +58,11 @@ describe('GameOverDialog 2 Player cards', () => {
     expect(screen.getAllByText('6')).toHaveLength(2)
   })
 
-  it('gives each seat its own Quit and Play Again, side by side, acting at once', async () => {
+  it('gives each seat its own Quit and Play Again, side by side, asking for its own seat', async () => {
     const onRetry = jest.fn()
+    const onRequestRetry = jest.fn()
     const onHome = jest.fn()
-    await render(<GameOverDialog score={0} highScore={0} isNewHighScore={false} onRetry={onRetry} onHome={onHome} seatResults={SEATS} />)
+    await render(<GameOverDialog score={0} highScore={0} isNewHighScore={false} onRetry={onRetry} onHome={onHome} seatResults={SEATS} retryReady={{}} onRequestRetry={onRequestRetry} />)
 
     const retries = screen.getAllByText('Play Again')
     // Each card's two buttons share hud's action row, Quit on the left.
@@ -73,9 +74,19 @@ describe('GameOverDialog 2 Player cards', () => {
     expect(retries).toHaveLength(2)
     expect(screen.getAllByText('Quit')).toHaveLength(2)
     await fireEvent.press(retries[1])
-    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(onRequestRetry.mock.calls).toEqual([[2]])
+    expect(onRetry).not.toHaveBeenCalled()
     await fireEvent.press(screen.getAllByText('Quit')[0])
     expect(onHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Waiting… on the card of a player who has asked, until the other does', async () => {
+    const onRequestRetry = jest.fn()
+    await render(<GameOverDialog score={0} highScore={0} isNewHighScore={false} onRetry={jest.fn()} onHome={jest.fn()} seatResults={SEATS} retryReady={{ 1: true }} onRequestRetry={onRequestRetry} />)
+    await fireEvent.press(screen.getByText('Waiting…'))
+    expect(onRequestRetry).not.toHaveBeenCalled()
+    await fireEvent.press(screen.getByText('Play Again'))
+    expect(onRequestRetry.mock.calls).toEqual([[2]])
   })
 
   it("puts each card in its seat's toast spot, turned the same way", async () => {

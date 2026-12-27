@@ -79,10 +79,10 @@ export function applyRoundOutcome(prev: StatsState, outcome: RoundOutcome, conte
   const vsCpu = context.gameMode === 'vsCpu' ? bumpVsCpu(prev.vsCpu, seatResult(outcome, 1), context.cpuDifficulty) : prev.vsCpu
   const twoPlayer = context.gameMode === 'vsCpu' ? prev.twoPlayer : bumpTwoPlayer(prev.twoPlayer, outcome.type === 'win' && outcome.winner === 1, outcome.type === 'win' && outcome.winner === 2, outcome.type === 'draw')
 
-  // Both seats' colors are tracked unconditionally, regardless of gameMode - color choice is the
-  // one thing tracked uniformly across vsCpu and twoPlayer (see types/index.ts's StatsState).
+  // Every person's color counts, in either mode. The CPU's (always seat 2's in vsCpu) doesn't: its wins
+  // would earn the color achievements for whoever it beat (Jay, 2026-12-27).
   let colors = prev.colors
-  for (const seat of [1, 2] as const) {
+  for (const seat of context.gameMode === 'vsCpu' ? ([1] as const) : ([1, 2] as const)) {
     colors = applyResultToBucket(colors, context.colors[seat].toLowerCase(), seatResult(outcome, seat))
   }
 

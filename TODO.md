@@ -183,6 +183,49 @@ Achievements on desktop are full width, but on solitaire its capped to a certain
 
 Jay, 2026-12-13: "abstract that upstream and do it in every game", of the Stats screen's Guest entry, which only CardTastic has. The plan is in `../React-Native-Game-Shell/.claude/CLAUDE.md`, "Guest stats in every game": the shell keeps a guest's stats for every game and `guestStats` goes. Here: `createDuelStats` and `partyStats` write a guest's bucket the way they write a profile's, so Stats gets a Guest entry here too. Not in the 2026-12 release round. Jay's call when it's built: one Guest entry for every guest at a table, or one per seat.
 
+## Code review (2026-12-24)
+
+From the 2026-12-24 review of all eleven released apps. Everything here was found by reading the code, and none of it was reproduced on a device or a simulator. "Reported" marks an item from a reviewer pass that wasn't re-read line by line. `tsc`, ESLint and Jest pass locally (107 suites, 2058 tests). Two things this file already records aren't repeated: the `useUnlockToasts` decision (2026-12-23) and the plan to move the shell into `@tastic/shell`.
+
+### Bugs, worst first
+
+- **Snake score pills fade under the tail, not the head (medium).** `src/games/snake/PlayScreen.tsx:644` passes `headAt(body[0], cellPx)`, but Snake's `types.ts:124-125` says `body[body.length - 1]` is the head. The Trap (`:89`), Turf (`:112`) and Tag (`:109`) play screens pass the real head. Fix: `body[body.length - 1]`.
+- **Snake: one food piece can be scored twice in one tick (low, plausible).** `landsOn` (`snakeEngine.ts:396`) uses `food.findIndex` without skipping pieces already `eaten` at `:441-446`. It takes two sub-steps in one tick to happen.
+
+### Copies of shared code
+
+- **Achievements.** The standard achievement ids are shared with PuckTastic, and `beatCpuFamily` is defined five times. Both belong in `@tastic/achievements`.
+- **Control scheme helpers, guide slice boilerplate, stats validation primitives and player rankings.** Each is shared with PuckTastic.
+- **Gradle init script.** `gradle/eas.init.gradle` is carried per app (four apps have it). It should come from a package.
+- **Jest mocks and test files.** Shared test files and Jest mocks are carried per pack. The mocks belong in `@infinitetoken/jest-config`.
+- **`lazySkia`.** `src/shared/lazySkia.tsx` is byte-identical to PuckTastic's and already exported by `@tastic/hud/skia` in the installed hud 0.45.0, so it can be deleted today. The shell-move plan in this file lists it under "Later".
+- **Live play effect.** Written 11 times. One `useLivePlay` would replace them.
+- **Match pause plumbing.** `useMatchControls` (`src/shared/match/useMatchFlow.ts:46-78`) is the copy to lift.
+- **Pack routes and SEO.** The routes are identical to AtlasTastic's and PuckTastic's once comments are stripped, and `src/seo.tsx` differs from PuckTastic's in two description constants. Both belong in `@tastic/shell`.
+- **`plugins/withOptionalFeatures.js`.** Identical in five apps. One config-plugin package would hold it.
+- **`SeatToasters`.** Also in PuckTastic. "Use the shell's `useUnlockToasts` (decided 2026-12-23)" in this file records that it stays here.
+- **`useUnlockToasts`.** Already decided on 2026-12-23. See that section of this file.
+- **Versus stats engine.** About 900 lines across this pack and PuckTastic. It belongs in `@tastic/achievements` as `createVersusRecord`, with `statsEngine.ts:104-123` here as the correct shape for Everyone's losses (PuckTastic's is wrong).
+
+### Drift from the fleet
+
+- **CPU difficulty ids.** The two packs name the middle difficulty differently (`normal` and `medium`) (reported). See the decision below.
+- **Deploy workflow.** `deploy.yml` comes in two variants across the seven apps that have one, runs the tests twice per deploy, and runs on Node 22 while Vercel builds on a newer Node (there is no `engines` field or `.nvmrc`). One reusable workflow would cover all seven.
+- **`.gitignore`.** One of eleven variants across the fleet. It is a fingerprint input, so align it only alongside a native build.
+- **Lint rules.** The feedback-press rule is off here. See the decision below.
+- **Packages behind.** `@rific/auto-paper` 0.15.2 (latest 0.19.1), `@rific/feedback-press` 0.15.0 (0.15.1), `@tastic/hud` 0.45.0 (0.53.0), `@tastic/profile` 0.35.1 (0.36.0), `@tastic/shell` 0.32.2 (0.45.0), expo `~58.1.3` (58.1.5 elsewhere).
+- **Path alias.** `@/*` maps to `./src/*` here and in AtlasTastic and PuckTastic. The other eight apps map it to the repo root.
+- **`react-test-renderer`.** Still a dependency here (reported).
+- **Reduce Motion.** The two packs' policies differ (reported).
+
+### Decided by Jay (2026-12-27)
+
+- **Color achievements count only human wins.** Done 2026-12-27, not released: the CPU's color isn't recorded at all, so it's out of Favorite Color and Best Color too. Wins already saved on a device can't be told apart, so those stay.
+- **CPU difficulty ids stay as they are.** A shared stats engine takes them as a parameter, so no saved stats are migrated.
+- **Feedback-press lint rule: on for every app, through `@infinitetoken/eslint-config`.** It is on in AtlasTastic and Lumber only today.
+- **Play Again waits for both players in every 2 Player game.** Done 2026-12-27, not released: 2 Player Snake waits, as a party does. Checked in a browser, side by side; not on a phone or face to face.
+- **Snake's dying tail still blocks.** Done 2026-12-27, not released: a snake that dies this step, however it dies, blocks with its tail, and that can take the snake following it too (`src/games/snake/utils/snakeEngine.ts`).
+
 ## Use the shell's `useUnlockToasts` (decided 2026-12-23)
 
 Jay, in DragonHoard: "Yes, move it". The hook is in `@tastic/shell` (its README, "Achievement toasts") since 0.43.0. When this app moves up from shell 0.32: import `useUnlockToasts` and `SEAT_TOAST_STACKS` from `@tastic/shell`, delete `src/shared/useUnlockToasts.ts`, and cut `src/shared/__tests__/useUnlockToasts.test.tsx` to its last test ("list no unlocks", which reads this app's source); the rest is in the shell. `SeatToasters` stays here.

@@ -90,11 +90,18 @@ describe('applyRoundOutcome - twoPlayer mode', () => {
   })
 })
 
-describe('applyRoundOutcome - color tracking (both seats, both modes)', () => {
-  it('attributes win/loss to each seat color on a vsCpu round', () => {
-    const next = vsCpu(WIN_P1)
-    expect(next.colors[P1_COLOR]).toEqual({ played: 1, wins: 1, losses: 0, draws: 0 })
-    expect(next.colors[P2_COLOR]).toEqual({ played: 1, wins: 0, losses: 1, draws: 0 })
+describe('applyRoundOutcome - color tracking', () => {
+  it('attributes win/loss to each seat color on a twoPlayer round', () => {
+    const next = twoPlayer(WIN_P2)
+    expect(next.colors[P1_COLOR]).toEqual({ played: 1, wins: 0, losses: 1, draws: 0 })
+    expect(next.colors[P2_COLOR]).toEqual({ played: 1, wins: 1, losses: 0, draws: 0 })
+  })
+
+  it("leaves the CPU's color out, so its wins earn no color achievement", () => {
+    const next = vsCpu(WIN_P2)
+    expect(next.colors).toEqual({ [P1_COLOR]: { played: 1, wins: 0, losses: 1, draws: 0 } })
+    expect(getMaxSingleColorWins(next)).toBe(0)
+    expect(getColorsWithAtLeastOneWin(next)).toBe(0)
   })
 
   it('attributes both seats as draws', () => {

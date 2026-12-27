@@ -446,9 +446,14 @@ describe('a round for two', () => {
     expect(mockFinishParty).not.toHaveBeenCalled()
     await showResult()
     expect(mockProps.over).toMatchObject({ partyResults: undefined, seatResults: { 1: { outcome: 'win', score: 3, opponentScore: 1, color: COLORS[1] }, 2: { outcome: 'loss', score: 1, opponentScore: 3, color: COLORS[2] } } })
-    // Either seat's press acts at once.
-    expect(mockProps.over.onRetry).toBeDefined()
     expect(mockProps.toasters).toBeDefined()
+    // Play Again waits for both.
+    const ask = (seat: SnakeId) => act(async () => (mockProps.over.onRequestRetry as (seat: SnakeId) => void)(seat))
+    await ask(1)
+    expect(mockProps.over.retryReady).toEqual({ 1: true })
+    expect(mockRetry).not.toHaveBeenCalled()
+    await ask(2)
+    expect(mockRetry).toHaveBeenCalledTimes(1)
   })
 
   it('keeps its width cap, and its halves by the window’s shape', async () => {

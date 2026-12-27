@@ -455,7 +455,7 @@ export default function PlayScreen() {
   // (not just the first) is what makes a simultaneous double-death in 2P/Vs CPU wait for whichever
   // fade takes longer, rather than revealing the dialog over a still-fading loser.
   const [showGameOverDialog, setShowGameOverDialog] = useState(false)
-  // Who has pressed Play Again on a party's cards, which start the next game once every person has. Reset
+  // Who has pressed Play Again on 2 Player's or a party's cards, which start the next game once every person has. Reset
   // with the dialog, so the next one never opens already "ready".
   const [retryReady, setRetryReady] = useState<Partial<Record<SnakeId, boolean>>>({})
   // (The ref is the same, for two people pressing theirs in one batch.)

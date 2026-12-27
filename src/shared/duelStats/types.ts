@@ -55,8 +55,8 @@ export interface ProfileStats extends DayStreakState {
 export interface StatsState extends DayStreakState {
   vsCpu: VsCpuStats
   twoPlayer: TwoPlayerStats
-  // Keyed by lowercase hex - every seat's color counts here regardless of gameMode, since color
-  // choice is the one thing tracked uniformly across both modes (see statsEngine.ts).
+  // Keyed by lowercase hex - every person's color counts here, in either mode, and never the CPU's
+  // (see statsEngine.ts).
   colors: Record<string, ColorStats>
   // Keyed by Profile.id - only populated for a seat that had a saved profile selected when its
   // round outcome was recorded (see MatchScreen's profileIds). Full-parity per-profile achievement

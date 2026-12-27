@@ -866,6 +866,34 @@ describe('tickSnake', () => {
         ])
         expect(next.outcome).toEqual({ type: 'win', winner: 2 })
       })
+
+      // Whichever of the two is looked at first.
+      it.each([1, 2] as const)('is fatal when that snake (seat %i) crashes into itself this tick, since it never moves', (crasher) => {
+        // Its tail at (5,5), its head at (6,6) turning up into its own body at (6,5).
+        const crashing = {
+          body: [
+            { x: 5, y: 5 },
+            { x: 6, y: 5 },
+            { x: 7, y: 5 },
+            { x: 7, y: 6 },
+            { x: 6, y: 6 }
+          ],
+          direction: 'up' as const
+        }
+        const following = {
+          body: [
+            { x: 2, y: 5 },
+            { x: 3, y: 5 },
+            { x: 4, y: 5 }
+          ],
+          direction: 'right' as const
+        }
+        const state = twoSnakeState({ snakes: [snake({ id: 1, ...(crasher === 1 ? crashing : following) }), snake({ id: 2, ...(crasher === 2 ? crashing : following) })], food: [{ x: 0, y: 0 }] })
+        const next = tickSnake(state, fixedRandom(0))
+        expect(next.snakes.map((each) => each.alive)).toEqual([false, false])
+        expect(next.snakes[crasher === 1 ? 1 : 0].crashCell).toEqual({ x: 5, y: 5 })
+        expect(next.outcome).toEqual({ type: 'draw' })
+      })
     })
   })
 

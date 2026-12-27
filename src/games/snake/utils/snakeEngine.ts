@@ -395,9 +395,6 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
     // Which piece of food each lands on, or -1.
     const landsOn = nextCell.map((cell, i) => (stepping[i] && !wallDeath[i] ? food.findIndex((piece) => piece.x === cell!.x && piece.y === cell!.y) : -1))
 
-    // The tails of snakes stepping, surviving and not growing this sub-step: cells about to be empty.
-    const vacating = bodies.filter((_, i) => stepping[i] && !wallDeath[i] && landsOn[i] === -1).map((body) => body[0])
-
     const shieldActive = snakes.map((s) => s.effects.shield !== null && tick <= s.effects.shield.expiresAtTick)
     const headOn = snakes.map(() => false)
     const brokeThrough = snakes.map(() => false)
@@ -415,13 +412,24 @@ export function tickSnake(state: SnakeGameState, random: () => number = Math.ran
       }
     }
 
-    for (let i = 0; i < count; i++) {
-      if (stepDead[i] || !stepping[i] || headOn[i]) continue
-      const cell = nextCell[i]!
-      if (tunnelCellSet.size > 0 && tunnelCellSet.has(cellKey(cell))) continue
-      if (isAmong(cell, obstacles) || (bodies.some((body, k) => !gone[k] && isAmong(cell, body)) && !isAmong(cell, vacating))) {
-        if (shieldActive[i]) brokeThrough[i] = true
-        else stepDead[i] = true
+    // The tails of snakes stepping, surviving and not growing this sub-step are cells about to be empty.
+    // A snake that dies never moves, however it dies, so its tail still blocks (Jay, 2026-12-27). One
+    // death can so cause another (a snake following the tail of one that just crashed), so this goes
+    // round until nobody else dies.
+    for (let settled = false; !settled;) {
+      settled = true
+      const vacating = bodies.filter((_, i) => stepping[i] && !stepDead[i] && landsOn[i] === -1).map((body) => body[0])
+      for (let i = 0; i < count; i++) {
+        if (stepDead[i] || !stepping[i] || headOn[i] || brokeThrough[i]) continue
+        const cell = nextCell[i]!
+        if (tunnelCellSet.size > 0 && tunnelCellSet.has(cellKey(cell))) continue
+        if (isAmong(cell, obstacles) || (bodies.some((body, k) => !gone[k] && isAmong(cell, body)) && !isAmong(cell, vacating))) {
+          if (shieldActive[i]) brokeThrough[i] = true
+          else {
+            stepDead[i] = true
+            settled = false
+          }
+        }
       }
     }
 

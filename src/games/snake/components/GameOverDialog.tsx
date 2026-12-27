@@ -51,10 +51,11 @@ export interface GameOverDialogProps {
   // seat's own zone and facing that seat (see the split branch below). score/highScore/
   // isNewHighScore/outcome/opponentScore above then go unused.
   seatResults?: Record<1 | 2, GameOverSeatResult>
-  // A party's: the same, a card per person. Its Play Again waits for everyone (`retryReady` is who has
-  // pressed theirs, `onRequestRetry` one of them doing so) rather than acting at once like every other
-  // card's. One person among CPUs has the single card, upright in the middle, as against the CPU.
+  // A party's: the same, a card per person. One person among CPUs has the single card, upright in the
+  // middle, as against the CPU.
   partyResults?: PlayerMap<PartySeatResult>
+  // Where each person has a card, Play Again waits for everyone: `retryReady` is who has pressed theirs,
+  // `onRequestRetry` one of them doing so. `onRetry` is the single card's, which acts at once.
   retryReady?: Partial<Record<SnakeId, boolean>>
   onRequestRetry?: (seat: SnakeId) => void
   // 2 Player and a party: each seat's zone and reading angle, the same spots its unlock toasts use
@@ -72,9 +73,9 @@ const seatsOf = (results: object) => Object.keys(results).map(Number) as SnakeId
 // single centered card (icon + text + buttons). 2 Player is simultaneous split-screen, both players
 // at the device at once, often face to face, so it gets the per-seat split instead: one card per
 // seat in that seat's own zone, each telling its own player whether they won, with their own
-// score and best, and its own Quit/Play Again (either seat's press acts at once, as the single
-// card's does; there is no Trap-style Rematch handshake). A party's three or four get the same split, each
-// told the place they came and their score, and there Play Again does wait for everyone. A CPU has no card.
+// score and best, and its own Quit/Play Again. A party's three or four get the same split, each told
+// the place they came and their score. With a card each, Play Again waits for everyone, as in every
+// 2 Player game (Jay, 2026-12-27). A CPU has no card.
 export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHome, outcome, opponentScore, seatResults, partyResults, retryReady, onRequestRetry, seatSpots }: GameOverDialogProps) {
   const { colors } = useAutoPaperTheme()
   // Read unconditionally (hooks can't sit behind the branches below); only the split
@@ -124,6 +125,12 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
     )
   }
 
+  // One person's Play Again: spent once pressed, until the others press theirs.
+  const retryFor = (seat: SnakeId) => {
+    const ready = retryReady?.[seat] ?? false
+    return { label: ready ? 'Waiting…' : 'Play Again', disabled: ready, onPress: () => onRequestRetry?.(seat) }
+  }
+
   const scoreColumn = (label: string, value: number) => (
     <View style={styles.scoreColumn}>
       <Text variant='labelSmall' style={{ color: fgMuted }}>
@@ -165,8 +172,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
       <OverlayBackdrop>
         {seats.map((seat) => {
           const result = partyResults[seat]!
-          const ready = retryReady?.[seat] ?? false
-          return renderCard(seat, partyResult(result), result.color, { label: ready ? 'Waiting…' : 'Play Again', disabled: ready, onPress: () => onRequestRetry?.(seat) }, scoreColumn('SCORE', result.score))
+          return renderCard(seat, partyResult(result), result.color, retryFor(seat), scoreColumn('SCORE', result.score))
         })}
       </OverlayBackdrop>
     )
@@ -182,7 +188,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
             seat,
             { text, icon, color },
             result.color,
-            { label: 'Play Again', onPress: onRetry },
+            retryFor(seat),
             <>
               <View style={styles.scoreRow}>
                 {scoreColumn('YOU', result.score)}
