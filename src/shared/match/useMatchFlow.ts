@@ -1,4 +1,3 @@
-import { useKeepAwake } from '@rific/core'
 import { useVibration } from '@rific/feedback-press'
 import { useToast } from '@rific/toaster'
 import { useBackgroundPause } from '@tastic/core'
@@ -71,10 +70,6 @@ export function useMatchControls(roundHistory: RoundOutcome[]): MatchControls {
   // @tastic/core's useBackgroundPause). Skipped once the round is over, or while a dialog already
   // holds the pause.
   const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'roundOver' && !settingsOpen && !confirmVisible && !guideCovering)
-  // Keeps the screen awake while a match is up, unless Keep Awake is off in Settings (@rific/core's,
-  // from Providers.tsx's KeepAwakeBridge). The OS auto-lock only counts touches, so keyboard
-  // steering or watching the CPU could otherwise let a release build lock mid-match.
-  useKeepAwake('game')
   return { settingsOpen, setSettingsOpen, openSettings, closeSettings, matchOver, setMatchOver, confirmVisible, requestBack, cancelBack, backgroundPaused, resume, quit, guideCovering, paused: settingsOpen || confirmVisible || backgroundPaused || guideCovering, trackPhase }
 }
 

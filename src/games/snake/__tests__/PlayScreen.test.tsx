@@ -63,7 +63,6 @@ jest.mock('@tastic/shell', () => ({
   useProfiles: () => ({ lastSelected: { 1: 'maya', 2: null, 3: 'leo', 4: null }, profiles: [{ id: 'maya', name: 'Maya' }] })
 }))
 jest.mock('@rific/auto-paper', () => ({ ...jest.requireActual('@rific/auto-paper'), useAutoPaperTheme: () => ({ dark: true, colors: { primary: '#2196f3', secondary: '#f44336' } }) }))
-jest.mock('@rific/core', () => ({ ...jest.requireActual('@rific/core'), useKeepAwake: () => undefined }))
 jest.mock('@rific/feedback-press', () => ({ ...jest.requireActual('@rific/feedback-press'), useVibration: () => ({ notification: mockBuzz, selection: jest.fn() }) }))
 jest.mock('@rific/toaster', () => ({ ...jest.requireActual('@rific/toaster'), useToast: () => ({ clear: jest.fn() }) }))
 jest.mock('@tastic/core', () => ({

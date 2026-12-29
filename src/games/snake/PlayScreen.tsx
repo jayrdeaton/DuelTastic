@@ -1,5 +1,4 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
-import { useKeepAwake } from '@rific/core'
 import { useVibration } from '@rific/feedback-press'
 import { useToast } from '@rific/toaster'
 import { broadcastDeviceUnlocks, resultFor } from '@tastic/achievements'
@@ -181,12 +180,6 @@ export default function PlayScreen() {
   // only the Paused dialog's Resume clears - see @tastic/core's useBackgroundPause. Skipped once the
   // match is over, or while a dialog already holds the pause by itself.
   const { backgroundPaused, resume } = useBackgroundPause(() => phase !== 'gameOver' && !settingsOpen && !confirmVisible && !guideCovering)
-  // Keeps the screen from dimming and locking while a match is up, unless Keep Awake is off in
-  // Settings (read live, so the toggle applies mid-match). Expo only does this by itself in
-  // development builds, and the OS auto-lock only counts screen touches, so tilt or keyboard
-  // steering, or watching the CPU, could let a release build lock mid-match. The setting and the
-  // expo-keep-awake module are @rific/core's, from @tastic/shell's Providers.tsx KeepAwakeBridge.
-  useKeepAwake('game')
   const paused = settingsOpen || confirmVisible || backgroundPaused || guideCovering
 
   const { state, turn, activate, beginPlaying, retry, tickIntervalMs } = useSnakeState(grid, mode, roundSettings, cpuDifficulty, colors, cellPx, safeAreaInsetsPx, paused, seats.length as SnakeCount, cpuSeats)
