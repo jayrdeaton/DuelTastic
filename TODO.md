@@ -201,7 +201,7 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **`lazySkia`.** `src/shared/lazySkia.tsx` is byte-identical to PuckTastic's and already exported by `@tastic/hud/skia` in the installed hud 0.45.0, so it can be deleted today. The shell-move plan in this file lists it under "Later".
 - **Live play effect.** Written 11 times. One `useLivePlay` would replace them.
 - **Match pause plumbing.** `useMatchControls` (`src/shared/match/useMatchFlow.ts:46-78`) is the copy to lift.
-- **Pack routes and SEO.** The routes are identical to AtlasTastic's and PuckTastic's once comments are stripped, and `src/seo.tsx` differs from PuckTastic's in two description constants. Both belong in `@tastic/shell`.
+- **Pack routes.** The routes are identical to AtlasTastic's and PuckTastic's once comments are stripped, so they belong in `@tastic/shell`. (The web page titles moved there in 0.47.0.)
 - **`plugins/withOptionalFeatures.js`.** Identical in five apps. One config-plugin package would hold it.
 - **`SeatToasters`.** Also in PuckTastic. It stays here (decided 2026-12-23).
 - **`useUnlockToasts`.** Done 2026-12-27, not released: it comes from `@tastic/shell`.

@@ -48,6 +48,12 @@ export const pack: PackDefinition = {
   Provider: PartyStatsProvider,
   StatsSections: PartyStatsSection,
   AchievementSections: PartyAchievementSection,
+  // Its web pages in search results and link previews.
+  seo: {
+    description: 'Four arcade duel games in one: Trap, a light-cycle duel, plus Turf, Tag and Snake. Play the CPU or a friend on one screen, free in your browser with no ads.',
+    gameDescription: 'One of four duel games in DuelTastic: play the CPU or a friend, free in your browser with no ads.',
+    appStoreId: '6834025841'
+  },
   otaVersion: release.otaVersion
 }
 
