@@ -212,7 +212,7 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **CPU difficulty ids.** The two packs name the middle difficulty differently (`normal` and `medium`) (reported). See the decision below.
 - **Deploy workflow.** `deploy.yml` comes in two variants across the seven apps that have one, runs the tests twice per deploy, and runs on Node 22 while Vercel builds on a newer Node (there is no `engines` field or `.nvmrc`). One reusable workflow would cover all seven.
 - **`.gitignore`.** One of eleven variants across the fleet. It is a fingerprint input, so align it only alongside a native build.
-- **Lint rules.** The feedback-press rule is off here. See the decision below.
+- **Lint rules.** The feedback-press rule is on here since 2026-12-30, from `@infinitetoken/eslint-config` 0.3.0's `/expo` preset.
 - **Packages behind.** Done 2026-12-27, with @tastic/shell 0.45.1 (`.claude/CLAUDE.md`, "Shell 0.45.1"). Both fingerprints moved, so phones need a new build.
 - **Path alias.** `@/*` maps to `./src/*` here and in AtlasTastic and PuckTastic. The other eight apps map it to the repo root.
 - **`react-test-renderer`.** Still a dependency here (reported).
@@ -222,6 +222,6 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 
 - **Color achievements count only human wins.** Done 2026-12-27, not released: the CPU's color isn't recorded at all, so it's out of Favorite Color and Best Color too. Wins already saved on a device can't be told apart, so those stay.
 - **CPU difficulty ids stay as they are.** A shared stats engine takes them as a parameter, so no saved stats are migrated.
-- **Feedback-press lint rule: on for every app, through `@infinitetoken/eslint-config`.** It is on in AtlasTastic and Lumber only today.
+- **Feedback-press lint rule: on for every app, through `@infinitetoken/eslint-config`.** On here since 2026-12-30. It had no raw pressables.
 - **Play Again waits for both players in every 2 Player game.** Done 2026-12-27, not released: 2 Player Snake waits, as a party does. Checked in a browser, side by side; not on a phone or face to face.
 - **Snake's dying tail still blocks.** Done 2026-12-27, not released: a snake that dies this step, however it dies, blocks with its tail, and that can take the snake following it too (`src/games/snake/utils/snakeEngine.ts`).
