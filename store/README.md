@@ -104,7 +104,7 @@ The Device ID is the random client ID expo-updates makes at install and sends wi
 
 **Content Rights:** the app contains third-party content, and the rights are covered: the Orbitron font (SIL Open Font License) and Material Design Icons (Apache 2.0, via @expo/vector-icons). The sound effects in `assets/sounds/` are Jay's own: he generated them himself (confirmed 2026-10-21). Snake's in `src/games/snake/sounds/` are his too: the six files are byte-identical to the retro set in `~/Developer/Sounds/soft/`, the set he generated for the Tastic games (checked 2026-11-12).
 
-**Pricing and Availability:** Free, all territories except China mainland (needs a government game approval number) and Vietnam (needs a game license from a local company), the same as SolitaireTastic. Apple Silicon Mac and Apple Vision Pro availability unticked: the app has never been run on either.
+**Pricing and Availability:** Free, all territories except China mainland (needs a government game approval number) and Vietnam (needs a game license from a local company), the same as SolitaireTastic. Apple Silicon Mac unticked for now: not yet run on a Mac. Mac goes on once Jay has run the app on his own Mac (decided 2026-12-30: app by app, starting with How Big?): same build, same version number, only the tick changes. Apple Vision Pro stays unticked: never run on it.
 
 **Export compliance:** already answered by `ITSAppUsesNonExemptEncryption: false` in `app.json`, so App Store Connect doesn't ask.
 
