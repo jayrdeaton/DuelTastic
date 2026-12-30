@@ -146,7 +146,7 @@ afterEach(() => jest.useRealTimers())
 
 describe('a party', () => {
   it('fills the screen on a tablet unless its Full Screen is off, and no round for two does', async () => {
-    const turns = () => (StyleSheet.flatten((screen.getByTestId('board-area').children[0] as unknown as { props: { style: ViewStyle } }).props.style).transform as object[]).map((turn) => Object.keys(turn)[0])
+    const turns = () => (StyleSheet.flatten((screen.getByTestId('board-area').children[0] as unknown as { props: { style: ViewStyle } }).props.style)?.transform as object[]).map((turn) => Object.keys(turn)[0])
     // A game on the grid the window gives.
     const cell = SNAKE_CELL_PX[DEFAULT_SETTINGS.gridSizeTier]
     const onWindow = { ...newGame(4), grid: { cols: Math.floor(mockWindow.width / cell), rows: Math.floor(mockWindow.height / cell) } }
