@@ -41,7 +41,7 @@ On the shared `Pixel_9` emulator (Android 16), under heavy load; none checked on
 Deferred to ship SDK 58 the same day:
 
 - **Check it on a device.** Verify, typecheck and an iOS prebuild pass, but nothing ran on hardware: launch (SDK 58's scene life cycle), swiping a toast away (`@rific/toaster` 0.8.1 only had its gesture-handler 3 peer range raised, and its tests mock gesture-handler), the trails, walls and Home title trails (moved to Skia 2.14's `PathBuilder`), and the edge-gesture guard.
-- **React Native 0.88 strict types.** This app's own code passes them since 2026-12-29 (check by type-checking with `customConditions: ["react-native"]` only). The errors still showing are in package source, fixed the same day and waiting on those packages' releases. What's left for the fleet is in TSConfig's TODO.md.
+- **React Native 0.88 strict types.** This app's own code passes them since 2026-12-29 (check by type-checking with `customConditions: ["react-native"]` only). So does every package it uses, since the 2026-12-30 releases. What's left for the fleet is in TSConfig's TODO.md.
 - ✅ **Web tab title in the static HTML.** Done 2026-11-11 (CLAUDE.md, "Search and link previews"): every route exports `generateMetadata()`, so each exported page has its title, description, canonical link and link preview, and draws its own title for after hydration. Left: `@tastic/shell`'s `Fonts.tsx` still renders `<Head>` with the app's name, which each page's own title overrides; drop it in the shell once every pack draws its own.
 
 ## ✅ Store ignores back to the root .gitignore (2026-10-19)
