@@ -6,6 +6,7 @@ import { Text } from 'react-native-paper'
 
 import RoundHistoryPips from '@/shared/match/RoundHistoryPips'
 import { GameMode, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
+import { useGoodMoment } from '@/shared/reviewPrompt'
 
 export interface MatchOverDialogProps {
   // Oldest first - same array MatchScreen already tracks across rematches. Whatever
@@ -40,6 +41,8 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
   const most = Math.max(...seats.map(winsOf))
   const leaders = seats.filter((seat) => winsOf(seat) === most)
   const matchWinner: Player | null = leaders.length === 1 ? leaders[0] : null
+  // The match, not each round: a rating prompt between rounds would be in the middle of one.
+  useGoodMoment(matchWinner !== null && !cpuSeats.includes(matchWinner))
 
   // profileNames only ever has an entry for a seat with an actual saved profile selected - falls
   // back to the existing P1/P2/YOU/CPU copy otherwise, so the common no-profile case is unchanged.

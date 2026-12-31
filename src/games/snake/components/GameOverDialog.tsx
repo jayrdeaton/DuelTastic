@@ -9,6 +9,7 @@ import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
 import { PlayerMap, SnakeId } from '@/games/snake/types'
 import { ordinal } from '@/shared/match/places'
 import { isFarZone, zoneFor, zoneStyles } from '@/shared/match/playerZones'
+import { useGoodMoment } from '@/shared/reviewPrompt'
 import type { SeatToastSpot } from '@/shared/SeatToasters'
 
 // A two-rival round's result from one seat's own perspective: the single Vs CPU card's (seat 1,
@@ -82,6 +83,8 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   // ones use it.
   const { orientationMode, p1OnRight } = useSeatSplit()
   const { fg, fgMuted } = useOverlayCardColors()
+  // A person's win counts toward asking for a rating (only people have a card), and playing alone a new high score.
+  useGoodMoment(partyResults ? Object.values(partyResults).some((result) => result?.place === 1 && !result.shared) : seatResults ? Object.values(seatResults).some((result) => result.outcome === 'win') : outcome ? outcome === 'win' : isNewHighScore)
   // Quit is outlined, the fleet's secondary action (ConfirmDialog's Cancel), so Play Again is the one
   // filled button and the easier reach (see button ordering below, same as Trap's
   // RoundOverDialog Quit/Play Again pair). It used to be a fixed gray fill, which stopped matching once

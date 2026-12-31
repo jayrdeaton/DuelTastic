@@ -198,6 +198,16 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 - Google Play builds are ARM only (`eas.json`), and `gradle/eas.init.gradle` keeps Skia's compile within EAS's memory.
 - The age rating is answered by hand in App Store Connect, since EAS can't send it yet.
 
+## Asking for a rating
+
+`@rific/review-prompt` asks for a store rating after three good moments, three days after the first launch, once a version and 120 days apart. Not released yet, and not seen in a build of this app.
+
+- **What counts here:** a match a person won (`MatchOverDialog`, so never between rounds), and in Snake a win, or a new high score playing alone (`GameOverDialog`).
+- **`useGoodMoment` (`src/shared/reviewPrompt.ts`) waits a beat first,** and leaving or playing again before then drops it, so the prompt can't come up over the next game.
+- **Never from a button, and never a question first** ("Do you like this game?"): Google Play doesn't allow the question, and the system may show nothing.
+- **The root layout imports `src/shared/reviewPrompt.ts`,** since creating the prompt is what notes the day the app was first opened. On the web it does nothing.
+- **`expo-store-review` is native,** so this needs a new build: an over-the-air update made after it doesn't reach the builds before it.
+
 ## Index of the notes
 
 Every section title this file had before 2026-12-29, by the file in `.claude/notes/` that has it now.
