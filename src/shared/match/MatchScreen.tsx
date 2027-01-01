@@ -116,20 +116,22 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
 
   const insets = useSafeAreaInsets()
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
-  // A party round's board fills the window: four people need every bit of it.
-  const gutterWidth = party ? 0 : computeContentBounds(windowWidth, MAX_BOARD_CONTENT_WIDTH).gutterWidth
+  // A party round's board fills the window: four people need every bit of it. So does any board at a computer
+  // (the shell's useAtComputer), but for the chips' band below (Jay, 2026-12-30: "I also don't get why the play
+  // area is not the full screen?", on his Mac).
+  const atComputer = useAtComputer()
+  const gutterWidth = party || atComputer ? 0 : computeContentBounds(windowWidth, MAX_BOARD_CONTENT_WIDTH).gutterWidth
   // Settled at mount: a window that loses the room mid-match scales the board it has.
   const bigScreenNow = useBigScreenParty(gameMode)
   const [bigScreenParty] = useState(bigScreenNow)
   const fills = bigScreenParty && settings.partyFullScreen === true
   const fullBleed = bigScreenParty ? fills : settings.extendIntoSafeArea === true
-  // At a computer (the shell's useAtComputer) the back and settings chips stay up through play, in boardArea's top corners
-  // (MatchOverlays), so there boardArea spans the whole safe area (the chips land in the page's own
-  // corners, where the loadout's are) and is padded in to the board, which keeps at least a
-  // DESKTOP_CHIP_BAND clear down each side for them, taken out of the gutter when the window has one.
+  // At a computer the back and settings chips stay up through play, in boardArea's top corners
+  // (MatchOverlays), so there boardArea spans the whole safe area (the chips land in the window's own
+  // corners, where the loadout's are) and is padded in to the board, which keeps a DESKTOP_CHIP_BAND
+  // clear down each side for them.
   // boardSideInset is how far the board sits from the safe area's side edges (the window's, full
   // bleed); boardPadding is how much of that is boardArea's padding rather than its position.
-  const atComputer = useAtComputer()
   const chipBand = atComputer ? DESKTOP_CHIP_BAND : 0
   const boardSideInset = fullBleed ? chipBand : Math.max(gutterWidth, chipBand)
   const boardPadding = atComputer ? boardSideInset : 0
@@ -193,9 +195,8 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   )
 
   // The board area's edge IS the wall. Bounded to exactly the safe area by default plus a
-  // @tastic/core gutter (gutterWidth above) on anything wider than MAX_BOARD_CONTENT_WIDTH, so the
-  // wall always sits somewhere a player can see and reach AND the arena never stretches into an
-  // unplayably wide, short rectangle on a maximized desktop-web window; Full Screen (fullBleed)
+  // @tastic/core gutter (gutterWidth above) on a tablet wider than MAX_BOARD_CONTENT_WIDTH, so the
+  // wall always sits somewhere a player can see and reach; Full Screen (fullBleed)
   // opts into bleeding the board all the way to the physical screen edge instead. This container's
   // own bounds track the window on every render; designSize below is the frozen ONE-TIME
   // measurement the round's grid is built from, while liveWidth/liveHeight (further below) are what

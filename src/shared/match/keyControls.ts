@@ -14,10 +14,10 @@ function isActivateKey(event: KeyEvent, scheme: KeyboardScheme): boolean {
   return event.key.toLowerCase() === ACTIVATE_KEYS[scheme]
 }
 
-// What a keydown does on desktop web: the human seat whose scheme owns the key, and whether it uses
-// the powerup (ACTIVATE_KEYS) or steers (@tastic/input's resolveSchemeDirection). A 'mouse' seat
-// owns no keys, so its player never comes back from here. Activate keys are checked first; none of
-// them is a direction key in any scheme.
+// What a keydown does, on the web and in the native app (useKeyControls): the human seat whose
+// scheme owns the key, and whether it uses the powerup (ACTIVATE_KEYS) or steers (@tastic/input's
+// resolveSchemeDirection). A 'mouse' seat owns no keys, so its player never comes back from here.
+// Activate keys are checked first; none of them is a direction key in any scheme.
 export function resolveKeyAction(event: KeyEvent, keyScheme: PlayerMap<KeyScheme>, humanPlayers: readonly Player[]): KeyAction | null {
   for (const player of humanPlayers) {
     const scheme = keyScheme[player]

@@ -1,11 +1,10 @@
 import type { GridSizeTier, KeyboardScheme } from '@/shared/match/types'
 
-// The key that uses a held powerup, per scheme (desktop web), matched against KeyboardEvent.key.
+// The key that uses a held powerup, per scheme, in all four games, matched against KeyboardEvent.key.
 // @tastic/input's KEY_SCHEMES only covers movement, so this 4th binding lives here: next to each
 // scheme's own cluster (Q by WASD, Space for the arrows, U by IJKL) and distinct across all of them,
 // so two players sharing one keyboard never collide. Numpad's is NumpadEnter, matched by code in
 // keyControls.ts (a numpad key's .key flips with NumLock). The loadout's picker names each one.
-// The same keys as Snake's keyboardControls.ts.
 export const ACTIVATE_KEYS: Record<Exclude<KeyboardScheme, 'numpad'>, string> = { wasd: 'q', arrows: ' ', ijkl: 'u' }
 
 // Grid cell edge length in px per tier - cols/rows are derived from the safe area at this
@@ -23,17 +22,14 @@ export const GRID_CELL_PX: Record<GridSizeTier, number> = {
 
 export const DEFAULT_GRID_SIZE_TIER: GridSizeTier = 'medium'
 
-// Caps the board's own width via @tastic/core's computeContentBounds (see MatchScreen.tsx) whenever
-// extendIntoSafeArea is off - real phones/tablets in portrait (the match's permanently-locked
-// orientation, see MatchScreen's own comment) stay well under this and see gutterWidth === 0; it
-// only actually kicks in on a maximized desktop-web window, where nothing else stops the board
-// from stretching into an unplayably wide, short rectangle.
+// Caps the board's own width via @tastic/core's computeContentBounds whenever Full Screen is off, on a
+// tablet wider than this. Not at a computer (the shell's useAtComputer), where the board fills the window
+// but for DESKTOP_CHIP_BAND down each side (Jay, 2026-12-30), nor in a party. Snake's too.
 export const MAX_BOARD_CONTENT_WIDTH = 1000
 
-// How much of each side of the board MatchScreen keeps clear on desktop web, for the back and settings
-// chips: they sit 8px in from the page's top corners (MatchOverlays) and are 38px across. Taken out of
-// the gutter when the window has one (MAX_BOARD_CONTENT_WIDTH), so a wide window's board doesn't
-// shrink for it.
+// How much of each side of the board MatchScreen and Snake keep clear at a computer (the web, or the iOS app on a Mac), for the back and settings
+// chips: they sit 8px in from the page's top corners (MatchOverlays) and are 38px across. The board
+// has the rest of the window.
 export const DESKTOP_CHIP_BAND = 56
 
 // Rescales a ms value tuned at GRID_CELL_PX.medium to the active cell size, preserving on-screen

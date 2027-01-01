@@ -3,7 +3,7 @@ import { type MenuOption, OptionActions, OptionGroup, type PopoverHost, Sectione
 import { assignSeatScheme } from '@tastic/input'
 import type { SeatControlLook } from '@tastic/shell'
 import { type ReactNode, useCallback } from 'react'
-import { Platform, StyleSheet, View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 
 import type { CpuDifficulty, GridSizeTier, KeyScheme, Player, PlayerMap, SpeedTier } from '@/shared/match/types'
 
@@ -93,14 +93,14 @@ export function LoadoutOptionsRow({ ids, host, onRandomize, onReset, dark, compa
   )
 }
 
-// A person's controls picker on desktop web (the mouse or a key cluster), for GameLoadout's
+// A person's controls picker at a computer (the mouse or a key cluster), in a browser or in the iOS app on a Mac, for GameLoadout's
 // seatControl (and partySeatControl): nothing on a touch-first device, where swiping is the only control.
 // Picking another seat's scheme hands it this seat's old one (@tastic/input's assignSeatScheme), and every
 // other person's own is shown taken. `humanSeats` is the people in the round (GameDefinition.useLoadout's):
 // no other seat's scheme counts.
 export function useKeySchemeControl(controlScheme: PlayerMap<KeyScheme>, setControlScheme: (next: PlayerMap<KeyScheme>) => void, humanSeats: readonly Player[]) {
   const isTouchPrimary = useIsTouchPrimaryDevice()
-  const show = Platform.OS === 'web' && !isTouchPrimary
+  const show = !isTouchPrimary
   return useCallback(
     (seat: Player, host: PopoverHost, { seatColor, mutedColor, dark }: SeatControlLook) => {
       if (!show) return undefined

@@ -481,7 +481,15 @@ describe('a round for two', () => {
     expect(mockRetry).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps its width cap, and its halves by the window’s shape', async () => {
+  it('fills the window at a computer too, but for the chips’ band down each side', async () => {
+    mockWindow = { width: 1800, height: 1000 }
+    mockAtComputer = true
+    await start(TWO, newGame(2))
+    expect(mockBoardSize.mock.calls[0][0].grid.cols).toBe(Math.floor((1800 - 112) / 18))
+    expect(mockProps.readouts.chipsBeside).toBe(true)
+  })
+
+  it('keeps its width cap on a tablet, and its halves by the window’s shape', async () => {
     mockWindow = { width: 1800, height: 1000 }
     await start(TWO, newGame(2))
     expect(mockBoardSize.mock.calls[0][0].grid.cols).toBe(Math.floor(1000 / 18))

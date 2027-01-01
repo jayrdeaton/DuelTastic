@@ -10,12 +10,18 @@ import { type MatchRoundProps, MatchScreen } from '../match/MatchScreen'
 
 let mockRound: { mode: string; seats?: readonly number[] } = { mode: 'twoPlayer' }
 let mockRoom = false
+let mockAtComputer = false
+let mockWindow: { width: number; height: number } | undefined
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => {
+  const actual = jest.requireActual('react-native/Libraries/Utilities/useWindowDimensions')
+  return { __esModule: true, default: () => mockWindow ?? actual.default() }
+})
 const mockColors = { primary: '#2196f3', secondary: '#f44336', tertiary: '#5cf32c', onSurface: '#ffffff' }
 jest.mock('@rific/auto-paper', () => ({ ...jest.requireActual('@rific/auto-paper'), useAutoPaperTheme: () => ({ dark: true, colors: mockColors }) }))
 jest.mock('@tastic/shell', () => ({
   SEAT_TOAST_STACKS: {},
   useActiveRound: (_game: string, settings: object) => ({ ...mockRound, settings }),
-  useAtComputer: () => false,
+  useAtComputer: () => mockAtComputer,
   usePartySeatColors: () => ({ colors: { 1: '#2196f3', 2: '#f44336' } }),
   useProfiles: () => ({ profiles: [], lastSelected: {} }),
   useRoomForParty: () => mockRoom,
@@ -127,4 +133,18 @@ describe('Full Screen', () => {
     // Under the safe area, its cells as they are: only a party's are stretched to the very edge.
     expect(handed).toMatchObject({ fills: false, safeAreaInsetsPx: { top: 9, bottom: 20 } })
   })
+})
+
+// Jay, 2026-12-30, on his Mac: "I also don't get why the play area is not the full screen?" A tablet keeps the cap.
+it.each([
+  ['a computer', true, 56],
+  ['a tablet', false, 188]
+])('keeps the right room beside the board on %s', async (_where, atComputer, side) => {
+  mockWindow = { width: 1376, height: 1000 }
+  mockAtComputer = atComputer
+  await render(<MatchScreen gameId='trap' defaults={{ cpuDifficulty: 'normal' }} Round={Round} recordRoundOutcome={() => ({ device: [], profiles: {} })} />)
+  await layout(1000, 971)
+  expect(handed.liveWidth).toBe(1376 - 2 * side)
+  mockAtComputer = false
+  mockWindow = undefined
 })

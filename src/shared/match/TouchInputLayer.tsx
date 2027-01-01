@@ -10,6 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { zoneFor, zoneStyles } from '@/shared/match/playerZones'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/shared/match/turnIntent'
 import { Direction, KeyScheme, OrientationMode, Places, Player, PlayerMap } from '@/shared/match/types'
+import { useKeyControls } from '@/shared/match/useKeyControls'
 import { useGameSound } from '@/shared/useGameSound'
 
 export interface TouchInputLayerProps {
@@ -28,8 +29,7 @@ export interface TouchInputLayerProps {
   // JS-thread chokepoint every recognized turn already flows through (handleTurn), not inside the
   // UI-thread gesture worklet itself.
   controlInverted: PlayerMap<boolean>
-  // Web-only (see TouchInputLayer.web.tsx) - kept on the shared prop shape but unused here, same as
-  // this file's own asymmetric use of humanPlayers relative to the web version.
+  // Whose keys are whose, for a Mac's keyboard or one attached to an iPad (useKeyControls).
   keyScheme: PlayerMap<KeyScheme>
   // Each player's current heading, straight from game state - used to gate turn feedback
   // (sound/haptic) on isEffectiveTurn, so continuing straight or reversing 180° (both of which
@@ -65,7 +65,7 @@ function useDrag(): Drag {
 // recognizer claimed which pointer, and lost one or both turns entirely. Separate native
 // views/recognizers have nothing left to race: each one only ever sees the pointer that landed on
 // it. The canvas underneath still stays one undivided render - only touch handling is zoned.
-function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, onTurn, onActivate, controlInverted, currentDirections, out }: TouchInputLayerProps) {
+function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, onTurn, onActivate, controlInverted, keyScheme, currentDirections, out }: TouchInputLayerProps) {
   const solo = humanPlayers.length === 1
 
   const playTurn = useGameSound(require('../../../assets/sounds/turn.wav'), { poolSize: 8 })
@@ -108,6 +108,8 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
     playActivate()
     selection()
   }, [])
+
+  useKeyControls({ enabled, humanPlayers, keyScheme, onTurn: handleTurn, onActivate: handleActivate })
 
   // The gesture worklets call these through callWorkletCallback + a key, never scheduleOnRN(handleTurn) directly: react-native-worklets
   // holds a scheduleOnRN target from native code for as long as the worklet's cached copy lives, and a component callback there

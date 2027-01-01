@@ -2,10 +2,10 @@ import { useVibration } from '@rific/feedback-press'
 import { applyControlInversion, isEffectiveTurn, isTap } from '@tastic/input'
 import { memo, useEffect, useRef } from 'react'
 
-import { resolveKeyAction } from '@/shared/match/keyControls'
 import { seatAt } from '@/shared/match/playerZones'
 import { resolveTurnIntent, TAP_MAX_DISTANCE } from '@/shared/match/turnIntent'
 import { Direction, KeyScheme, OrientationMode, Places, Player, PlayerMap } from '@/shared/match/types'
+import { useKeyControls } from '@/shared/match/useKeyControls'
 import { useGameSound } from '@/shared/useGameSound'
 
 export interface TouchInputLayerProps {
@@ -16,7 +16,7 @@ export interface TouchInputLayerProps {
   humanPlayers: readonly Player[]
   enabled: boolean
   onTurn: (player: Player, direction: Direction) => void
-  // Fires the player's held powerup - see handlePointerUp/handleKeyDown below for how a tap/the
+  // Fires the player's held powerup - see handlePointerUp/handleKeyActivate below for how a tap/the
   // activate key is told apart from a drag-to-steer/directional key.
   onActivate: (player: Player) => void
   controlInverted: PlayerMap<boolean>
@@ -64,37 +64,27 @@ function TouchInputLayer({ orientationMode, p1OnRight, humanPlayers, enabled, on
     latestRef.current = { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection }
   })
 
-  useEffect(() => {
-    if (!enabled) return
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const action = resolveKeyAction(e, keyScheme, humanPlayers)
-      if (!action) return
-      e.preventDefault()
-      const { onTurn, onActivate, controlInverted, currentDirections, out, playTurn, playActivate, selection } = latestRef.current
-      if (out?.[action.player]) return
-      if (action.kind === 'activate') {
-        onActivate(action.player)
-        playActivate()
-        selection()
-        return
-      }
-      const invertedDirection = applyControlInversion(action.direction, controlInverted[action.player]!)
-      onTurn(action.player, invertedDirection)
-      if (isEffectiveTurn(invertedDirection, currentDirections[action.player]!)) {
-        playTurn()
-        selection()
-      }
+  const handleKeyTurn = (player: Player, direction: Direction) => {
+    if (out?.[player]) return
+    const invertedDirection = applyControlInversion(direction, controlInverted[player]!)
+    onTurn(player, invertedDirection)
+    if (isEffectiveTurn(invertedDirection, currentDirections[player]!)) {
+      playTurn()
+      selection()
     }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [enabled, humanPlayers, keyScheme])
+  }
+  const handleKeyActivate = (player: Player) => {
+    if (out?.[player]) return
+    onActivate(player)
+    playActivate()
+    selection()
+  }
+  useKeyControls({ enabled, humanPlayers, keyScheme, onTurn: handleKeyTurn, onActivate: handleKeyActivate })
 
   // Swipe input, mirroring TouchInputLayer.tsx's Pan gestures but via raw window pointer events -
   // react-native-gesture-handler has no bearing here (RNGH ships no web target this app pulls in),
   // and this component has no view tree of its own to hang a GestureDetector off (same reason the
-  // keyboard listener above binds to the window object rather than an element). Each pointer is
+  // keyboard listener (useKeyControls) binds to the window object rather than an element). Each pointer is
   // tracked independently by id from down to up so simultaneous touches - one per player's zone -
   // resolve to independent turns, the same "classify by start coordinate, not
   // continuous tracking" rule the native file applies via hitSlop zones. Solo (vs-CPU) skips the

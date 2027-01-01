@@ -71,6 +71,7 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - Player 1 picks who else plays. A person in seat 2 lasts until the app closes, so a launch opens on the CPU. Snake can be played alone, saved as `'nobody'`.
 - CPU levels are Drone, Bot and Mainframe. Snake's are Garter, Rattler and King Cobra.
 - **At a computer two players always sit side by side in setup** (the shell's `useAtComputer`), whatever the window's shape. Snake also does on a wide tablet.
+- **A Mac running the iOS app is a computer like any other** (`useAtComputer`), with the web's keys, controls picker, key hints and chips.
 - Five controls: Mouse, WASD, Arrows, IJKL and Numpad, each with its own key to use a powerup. Removing one is a regression (Jay). The mouse always steers, whichever is picked.
 - A dial whose label shows its setting gives its menu a fixed title. `loadoutMenuTitles.test.ts` checks.
 
@@ -81,7 +82,7 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - Play Again waits for every person, not just one (Jay). It builds the next round on the window's size; a board never changes its grid mid-round, only its scale.
 - Cards are the shared `OverlayCard` and `OverlayBackdrop`, never hand-made, with no literal colors. On a result card Quit is on the left, outlined, and Play Again on the right, filled.
 - **Dialogs are never rotated.** Result cards, countdowns and toasts turn to face their seat, by 0 or 180 degrees only.
-- The back and settings chips are the shell's `MatchChips`. At a computer they stay up all match, in `DESKTOP_CHIP_BAND` beside the board. Elsewhere they show only before and after a round.
+- The back and settings chips are the shell's `MatchChips`. At a computer they stay up all match, in `DESKTOP_CHIP_BAND` beside the board, which fills the rest of the window (Jay). Only a tablet's board has the 1000pt cap. Elsewhere they show only before and after a round.
 - **Every unlock is a toast**, in every mode, and no result card lists them. With more than one person, each seat's go to its own `SeatToasters`. Keep the result cards in the screen's own tree: a Modal or Portal would cover the toasts.
 - **One score pill for all four games** (`Readout.tsx`): each seat's own score, in its own corner. It fades while a head is under it, and the top ones make way for the chips.
 - Powerup and How to Play copy says "opponent", never "the other rider" (Jay).
@@ -102,6 +103,8 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - **Never hand a component's callback straight to `scheduleOnRN`.** That kept whole screens in memory. Use `useWorkletCallback` and `callWorkletCallback`, as `TouchInputLayer.tsx` does.
 - A turn goes into a two-slot queue (`turnQueue.ts`), so two quick swipes both count. Tag has its own rule. A CPU clears its queue first.
 - Swipes go to a ref and the next step reads them, so a swipe never renders anything.
+
+- **Keys go through `useKeyControls`, in all four games and on every platform.** `keyControls.ts` is the one key map. `@tastic/input/keys` brings the keys: the browser's, or its own native module's in the iOS app.
 
 ## Riders and boards (`notes/riders-and-glide.md`, `notes/boards-and-arenas.md`)
 
@@ -218,7 +221,7 @@ Every section title this file had before 2026-12-29, by the file in `.claude/not
 - **`fleet-audits.md`:** Drift audit and shared-package extraction; Fleet-wide drift audit round 2; Fleet-wide drift audit round 3; Fleet package extraction round 2; Audit fixes; Mainframe label and achievement toasts; Audit fixes and `@tastic/profile` 0.12; Rules decided in the fleet review
 - **`how-to-play.md`:** How-to-play guide; How to Play over the board
 - **`icons-and-stores.md`:** Icons and splash; Release prep; Portrait screen optional on Google Play
-- **`input.md`:** Gesture worklets leaked the screen through runOnJS; Swipes that land
+- **`input.md`:** Gesture worklets leaked the screen through runOnJS; Swipes that land; Keys in the iOS app on a Mac
 - **`match-screen.md`:** Overlay cards and Blur; In-game back/settings on desktop web; Unlock toasts; Result card buttons side by side; In-match chips: the shell's MatchChips; The back block moved to the shell
 - **`pack-structure.md`:** Overview as it stood; Pack structure; Snake in the pack; Architecture; LightCycles is Trap; Home (in Pack structure); Identity (in Pack structure); Saved data (in Pack structure); Seat 2 (in Pack structure); The name stays DuelTastic (in Pack structure)
 - **`parties.md`:** Parties: three and four players; Four riders on the LG Stylo 6

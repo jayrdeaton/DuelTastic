@@ -19,7 +19,8 @@ describe("KeyboardInputLayer's four seats", () => {
   beforeEach(() => {
     Platform.OS = 'web'
     mockPlayTurn.mockClear()
-    globals.window.addEventListener = (_type: string, listener: (event: object) => void) => {
+    globals.window.addEventListener = (type: string, listener: (event: object) => void) => {
+      if (type !== 'keydown') return
       press = (event) => {
         let prevented = false
         listener({ ...event, preventDefault: () => (prevented = true) })

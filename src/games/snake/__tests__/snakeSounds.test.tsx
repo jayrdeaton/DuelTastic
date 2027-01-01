@@ -40,7 +40,7 @@ describe("Snake's sounds", () => {
     expect(mockOpened).toEqual([{ source: SNAKE_SOUNDS.turn, enabled: true }])
   })
 
-  it('makes no player for the keyboard on a phone, where it plays nothing', async () => {
+  it('makes no player for the keyboard where no key can arrive', async () => {
     Platform.OS = 'android'
     await render(keyboard)
     expect(mockOpened).toEqual([{ source: SNAKE_SOUNDS.turn, enabled: false }])

@@ -97,11 +97,11 @@ export default function PlayScreen() {
   // whole match, so there's always a way out or into Settings; either dialog pauses play (see `paused`
   // below). On a phone or tablet they only show before and after a round.
   const atComputer = useAtComputer()
-  // A party's board fills the window: four people need every bit of it. But for a band down each side of
-  // it at a computer, where the chips and everyone's readouts are (Readout.tsx) - boardArea's padding, as in
+  // A party's board fills the window: four people need every bit of it. So does every board at a computer
+  // (Jay, 2026-12-30, on his Mac), but for a band down each side of it there, where the chips and everyone's readouts are (Readout.tsx) - boardArea's padding, as in
   // the shared MatchScreen, so the readouts sit in the page's own corners.
-  const gutterWidth = party ? 0 : computeContentBounds(width, MAX_BOARD_CONTENT_WIDTH).gutterWidth
-  const chipBand = party && atComputer ? DESKTOP_CHIP_BAND : 0
+  const gutterWidth = party || atComputer ? 0 : computeContentBounds(width, MAX_BOARD_CONTENT_WIDTH).gutterWidth
+  const chipBand = atComputer ? DESKTOP_CHIP_BAND : 0
   // The AVAILABLE width/height computeGridSize sizes the grid from - not just a visual crop applied
   // after the fact, so a wide desktop-web window genuinely gets a narrower board (fewer columns) and
   // a device's notch/status bar/home indicator genuinely gets a shorter one (fewer rows), instead of
@@ -558,9 +558,9 @@ export default function PlayScreen() {
   const designHeight = state.grid.rows * cellPx
   const fit = { size: { width: designWidth, height: designHeight }, room: { width: availableWidth, height: availableHeight }, grid: state.grid, cellPx, fills }
   const drawn = drawnSize(fit)
-  // The back and settings chips sit in the window's top corners: beside the board at a computer where there's a
-  // band or a gutter as wide as them down each side, so a top readout needn't drop below them.
-  const chipsBeside = atComputer && (chipBand > 0 || (!fullScreen && gutterWidth >= DESKTOP_CHIP_BAND))
+  // The back and settings chips sit in the window's top corners: beside the board at a computer, in the
+  // band down each side of it, so a top readout needn't drop below them.
+  const chipsBeside = atComputer
 
   const playing = phase === 'playing'
   // The chips and the dialogs, rendered only when something in them changes: the screen renders on
