@@ -120,6 +120,6 @@ Every `@rific` and `@tastic` package at its newest (`@tastic/shell` 0.52.0, `@ta
 - **`react-test-renderer` is gone.** Nothing used it: `@testing-library/react-native` 14 runs on `test-renderer`.
 - **Two fingers don't zoom the page over a board** on a phone's browser (shell 0.51.2).
 - **Page Not Found** is the shell's `NotFoundScreen` (0.52.0), by `src/app/+not-found.tsx`. Without that file a wrong address shows Expo Router's own plain page.
-- **Stats and Profiles are a centered 640 point column on an upright iPad** too (profile 0.40.0, dialogs 0.3.0), as on its side. Jay said yes on 2027-01-01. These three came out after the device checks, so here they've been seen on the web only.
+- **Stats and Profiles are a centered 640 point column on an upright iPad** too (profile 0.40.0, dialogs 0.3.0), as on its side. Jay said yes on 2027-01-01. These three came out after the device checks: here they've been seen on the web and an upright iPad, not on a phone or Android.
 - **Player colors:** `setup-and-controls.md`, "A pale color reads as text".
 - **Play didn't change.** The same 468 computer matches (426,926 steps: all four games, two to four riders, every level and arena, both layouts) were played by the code and packages before and after, and every step's state was the same.
