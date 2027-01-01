@@ -1,6 +1,6 @@
 {
   "name": "dueltastic",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "Four arcade duel games in one app: Trap, Turf, Tag and Snake, against the CPU or a friend on one device.",
   "type": "commonjs",
