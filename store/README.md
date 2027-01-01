@@ -22,7 +22,7 @@ Limits: title 30, subtitle 30, promotional text 170 (editable any time without r
 
 `releaseNotes` (What's New) is left out for the first version, which has none. Add it to `info.en-US` for every later version.
 
-**What's New for 1.5.0** (in `store.config.json`, 362 characters). It covers everything since 1.3.0, the version live in the stores on 2026-12-31 (1.4.0 never went there). The keyboard on a Mac or an iPad isn't in it, since nobody has tried it on either yet:
+**What's New for 1.5.1** (in `store.config.json`, 362 characters). It covers everything since 1.3.0, the version live in the stores on 2026-12-31 (1.4.0 and 1.5.0 never went there). The keyboard on a Mac or an iPad isn't in it, since nobody has tried it on either yet:
 
 > • Settings has its own full page
 > • Pale player colors, like yellow, are easy to read in light mode
