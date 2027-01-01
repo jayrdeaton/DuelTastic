@@ -121,5 +121,10 @@ Every `@rific` and `@tastic` package at its newest (`@tastic/shell` 0.52.0, `@ta
 - **Two fingers don't zoom the page over a board** on a phone's browser (shell 0.51.2).
 - **Page Not Found** is the shell's `NotFoundScreen` (0.52.0), by `src/app/+not-found.tsx`. Without that file a wrong address shows Expo Router's own plain page.
 - **Stats and Profiles are a centered 640 point column on an upright iPad** too (profile 0.40.0, dialogs 0.3.0), as on its side. Jay said yes on 2027-01-01. These three came out after the device checks: here they've been seen on the web and an upright iPad, not on a phone or Android.
+- **The fixes after 1.5.1, same day** (profile 0.40.1, dialogs 0.3.1, shell 0.52.1, feedback-press 0.16.4), on `main` with no web release, since the web looks the same:
+  - The Players menu's "3 or 4 need a bigger screen" shrinks to fit. It was cut off on an Android phone.
+  - Android's Back closes an open menu on Home and Stats before it leaves the page. The setup pages already did that. Nothing was needed here: every menu in this app opens on one of the shell's hosts.
+  - Profiles and Edit Profile go by their own width in a narrow column, which this app doesn't have.
+  - Checked against 1.5.1's own export with the store seed's save: Home, Snake's setup, its Players menu, Stats, Profiles and Edit Profile at 402x874 and 1440x900, and Stats' Player menu at 1440x900. Every element has the same place, size, colors and text. The note and Back haven't been seen on Android.
 - **Player colors:** `setup-and-controls.md`, "A pale color reads as text".
 - **Play didn't change.** The same 468 computer matches (426,926 steps: all four games, two to four riders, every level and arena, both layouts) were played by the code and packages before and after, and every step's state was the same.
