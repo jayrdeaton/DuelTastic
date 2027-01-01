@@ -6,10 +6,10 @@ import type { Player, PlayerMap } from '@/shared/match/types'
 jest.mock('@rific/auto-paper', () => {
   const { View: MockView } = require('react-native')
   return {
-    // @tastic/hud's OverlayCard draws on auto-paper's BlurView (style forwarded, so a card's rotation can be read) and reads Blur with useBlur.
+    ...jest.requireActual('@rific/auto-paper'),
+    // @rific/dialogs' OverlayCard draws on auto-paper's BlurView (style forwarded, so a card's rotation can be read) and reads Blur with useBlur.
     BlurView: ({ children, style }: { children?: React.ReactNode; style?: unknown }) => <MockView style={style}>{children}</MockView>,
-    getContrastColor: () => '#000000',
-    useAutoPaperTheme: () => ({ dark: false, colors: { onPrimary: '#FFFFFF', onSecondary: '#FFFFFF' } }),
+    useAutoPaperTheme: () => ({ dark: false, colors: { surface: '#FFFFFF' } }),
     useBlur: () => false
   }
 })
@@ -37,7 +37,7 @@ const renderCards = async (props: Partial<Parameters<typeof RoundOverDialog>[0]>
 }
 
 const flatStyle = (style: unknown) => Object.assign({}, ...[style].flat(Infinity).filter(Boolean))
-// The nearest view laying its children out in a row: hud's action row, for a card's buttons.
+// The nearest view laying its children out in a row: @rific/dialogs' action row, for a card's buttons.
 const rowOf = (el: { parent: unknown }) => {
   let node = el.parent as { parent: unknown; props?: { style?: unknown } } | null
   while (node && flatStyle(node.props?.style).flexDirection !== 'row') node = node.parent as typeof node
@@ -47,7 +47,7 @@ const zoneStyle = (player: Player) => flatStyle(screen.getByTestId(`round-over-$
 const cardRotation = (player: Player) => flatStyle((screen.getByTestId(`round-over-${player}`).children[0] as unknown as { props: { style: unknown } }).props.style).transform?.[0]?.rotate ?? '0deg'
 
 describe('RoundOverDialog 2 Player cards', () => {
-  it("puts each player's Quit and Play Again side by side on hud's action row, Quit first", async () => {
+  it("puts each player's Quit and Play Again side by side on @rific/dialogs' action row, Quit first", async () => {
     await renderCards()
     for (const player of [1, 2] as const) {
       const card = within(screen.getByTestId(`round-over-${player}`))

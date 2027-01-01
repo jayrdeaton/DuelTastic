@@ -1,3 +1,4 @@
+import { getThirdColor, readableTone } from '@rific/auto-paper'
 import { MONO_FONT } from '@tastic/hud'
 import { createPackStore, type GameDefinition, type PackDefinition } from '@tastic/shell'
 
@@ -8,8 +9,9 @@ import { trap } from '@/games/trap'
 import { turf } from '@/games/turf'
 import { HERO_FONTS, titleType } from '@/hero/fonts'
 import { HeroTitle } from '@/hero/HeroTitle'
+import { PackProviders } from '@/providers'
 import { PARTY_SEAT_COLORS } from '@/shared/match/constants'
-import { PartyAchievementSection, PartyStatsProvider, partyStatsReducers, PartyStatsSection } from '@/shared/partyStats'
+import { PartyAchievementSection, partyStatsReducers, PartyStatsSection } from '@/shared/partyStats'
 
 // Trap's blue (player 1) and red (player 2), which match @rific/auto-paper's ColorPicker swatches
 // exactly ('Blue' / 'Red'), so a fresh seat shows as picked on the swatch page.
@@ -29,6 +31,13 @@ export const pack: PackDefinition = {
   homePlayerPicker: false,
   seatColors: SEAT_COLORS,
   partySeatColors: PARTY_SEAT_COLORS,
+  // The theme's colors are its text and icons too, so a pale one (a yellow player) comes darker in light mode, and a deep one
+  // lighter in dark mode. What's filled with a player's color is drawn as they picked it: src/shared/playerColors.ts, and
+  // PackProviders for the dialogs' buttons.
+  paletteTone: readableTone,
+  // The shell's usual theme from the seats' colors, said here so it reads the seats' colors from where they're saved. Without
+  // it they'd come back from the theme, and a player's yellow would be saved as the theme's brown.
+  seatTheme: ({ 1: primary, 2: secondary }) => ({ color: { primary, secondary, tertiary: getThirdColor(primary, secondary) }, harmony: 'split-complementary' }),
   // A new profile starts on seat 1's blue, as DuelTastic's Profiles screen did before the shell,
   // rather than auto-paper's first swatch (red, seat 2's): picked for seat 1, a red profile took
   // the CPU's color and swapped it to blue.
@@ -45,7 +54,7 @@ export const pack: PackDefinition = {
   titleStyle: titleType,
   // Party rounds' stats and achievements, of the pack's own (shared/partyStats.tsx).
   reducers: partyStatsReducers(games),
-  Provider: PartyStatsProvider,
+  Provider: PackProviders,
   StatsSections: PartyStatsSection,
   AchievementSections: PartyAchievementSection,
   // Its web pages in search results and link previews.

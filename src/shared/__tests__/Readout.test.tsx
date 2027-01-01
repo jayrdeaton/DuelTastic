@@ -1,3 +1,4 @@
+import { getContrastRatio } from '@rific/auto-paper'
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native'
 
 import type { BoardFit } from '@/shared/match/boardFit'
@@ -228,4 +229,10 @@ describe('a readout under a head', () => {
     await view.rerender(<Readouts {...props} heads={[headAt({ x: 25, y: 50 }, 8)]} />)
     expect([opacity(1), opacity(2)]).toEqual([1, 1])
   })
+})
+
+// "IT" is written on the player's own color, which a yellow one's near-white text vanished on (1.3:1, 2026-12-31).
+it("writes Tag's IT in a color that reads on the player's own", async () => {
+  await render(<Readouts shown fit={FIT} heads={[]} seats={[1, 4]} humanPlayers={[1, 4]} orientationMode='faceToFace' p1OnRight chipsUp={false} insets={NO_INSETS} colors={COLORS} out={{}} powerupsOn={false} heldIcon={() => null} content={() => ({ status: 'IT', statusFilled: true })} />)
+  for (const seat of [1, 4] as const) expect(getContrastRatio(flat(within(screen.getByTestId(`readout-${seat}`)).getByText('IT').props.style).color, COLORS[seat])).toBeGreaterThanOrEqual(2.5)
 })

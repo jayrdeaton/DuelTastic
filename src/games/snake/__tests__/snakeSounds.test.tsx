@@ -20,7 +20,7 @@ jest.mock('@/shared/useGameSound', () => ({
 }))
 jest.mock('@rific/feedback-press', () => ({ useVibration: () => ({ selection: jest.fn() }) }))
 jest.mock('@rific/auto-paper', () => ({ useAutoPaperTheme: () => ({ dark: true, colors: {}, fonts: { displayLarge: { fontFamily: 'mono' } } }) }))
-jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'faceToFace', p1OnRight: false, upsideDown: false }), useIsTouchPrimaryDevice: () => true }))
+jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'faceToFace', p1OnRight: false, upsideDown: false }) }))
 
 const input = { enabled: true, onTurn: jest.fn(), onActivate: jest.fn(), controlInverted: { 1: false, 2: false }, currentDirections: { 1: 'up', 2: 'up' } } as const
 // Paused, so it adds no key listener (there is no window here) but still opens what it opens in play.

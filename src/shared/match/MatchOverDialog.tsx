@@ -1,11 +1,11 @@
-import { useAutoPaperTheme } from '@rific/auto-paper'
+import { DialogHeader, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@rific/dialogs'
 import { Button } from '@rific/feedback-press'
-import { DialogHeader, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import { StyleSheet, View } from 'react-native'
 import { Text } from 'react-native-paper'
 
 import RoundHistoryPips from '@/shared/match/RoundHistoryPips'
 import { GameMode, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
+import { useColorShades, usePickedColors } from '@/shared/playerColors'
 import { useGoodMoment } from '@/shared/reviewPrompt'
 
 export interface MatchOverDialogProps {
@@ -33,7 +33,8 @@ export interface MatchOverDialogProps {
 // per-player split - there's no decision left for either player to make here, just a result to
 // read before backing out to the menu.
 export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors, profileNames = {}, gameMode, onExit }: MatchOverDialogProps) {
-  const { colors: themeColors } = useAutoPaperTheme()
+  const { primary } = usePickedColors()
+  const { header, onFill, text } = useColorShades()
   const { fg } = useOverlayCardColors()
 
   const winsOf = (seat: Player) => roundHistory.filter((r) => r.type === 'win' && r.winner === seat).length
@@ -54,12 +55,12 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
   // the same case as the rest of the sentence.
   const title = (matchWinner === null ? 'MATCH TIED' : `${labelOf(matchWinner)} ${gameMode === 'vsCpu' && matchWinner === 1 && !profileNames[1] ? 'WIN' : 'WINS'} THE MATCH!`).toUpperCase()
   const icon = matchWinner === null ? 'handshake-outline' : cpuSeats.includes(matchWinner) ? 'robot' : 'trophy'
-  const titleColor = matchWinner === null ? fg : colors[matchWinner]
+  const look = matchWinner === null ? { color: fg } : header(colors[matchWinner]!)
 
   const score = (seat: Player) => (
     <View key={seat} style={styles.scoreSide}>
-      <Text style={[styles.scoreLabel, { color: colors[seat] }]}>{labelOf(seat)}</Text>
-      <Text style={[styles.scoreValue, { color: colors[seat] }]}>{winsOf(seat)}</Text>
+      <Text style={[styles.scoreLabel, { color: text(colors[seat]!) }]}>{labelOf(seat)}</Text>
+      <Text style={[styles.scoreValue, { color: text(colors[seat]!) }]}>{winsOf(seat)}</Text>
     </View>
   )
   // Draws sit between two seats' scores, and after three's or four's.
@@ -69,7 +70,7 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
   return (
     <OverlayBackdrop>
       <OverlayCard>
-        <DialogHeader icon={icon} title={title} color={titleColor} />
+        <DialogHeader icon={icon} title={title} {...look} />
         <View style={styles.scoreRow}>
           {beforeDraws.map(score)}
           {draws > 0 && (
@@ -81,7 +82,7 @@ export default function MatchOverDialog({ roundHistory, seats, cpuSeats, colors,
           {afterDraws.map(score)}
         </View>
         <RoundHistoryPips roundHistory={roundHistory} colors={colors} />
-        <Button mode='contained' onPress={onExit} style={styles.overlayButton} buttonColor={themeColors.primary} textColor={themeColors.onPrimary}>
+        <Button mode='contained' onPress={onExit} style={styles.overlayButton} buttonColor={primary} textColor={onFill(primary)}>
           Quit
         </Button>
       </OverlayCard>

@@ -22,3 +22,24 @@ The lobby's 2 Player panels ignore the tilt and stay face-to-face (P1 in the bot
 ## Control schemes match Snake's (2026-10-20)
 
 Jay: the lobby's control picker (desktop web) offers the same five schemes as Snake, each naming its powerup key: Mouse+Click, WASD+Q, Arrows+Space, IJKL+U, Numpad+Enter. Every game gets every scheme; removing one players already use is a regression (Jay). `KeyScheme` is `'mouse' | 'wasd' | 'arrows' | 'ijkl' | 'numpad'` (`KeyboardScheme` excludes `'mouse'`); `ACTIVATE_KEYS` is in `constants/game.ts`, and Numpad's NumpadEnter is matched by code, like its direction keys (a numpad key's `.key` flips with NumLock). The mouse drags and clicks on every seat whatever its scheme (`TouchInputLayer.web.tsx`'s pointer listeners are always on, and in 2 Player each seat's drags only count in its own half), so picking Mouse only turns that seat's keys off. `utils/keyControls.ts`'s `resolveKeyAction` is the keydown lookup (which human seat owns a key, and whether it steers or uses the powerup; a Mouse seat owns none), tested in `keyControls.test.ts`. Checked live on web (the 2 Player lobby at 1280x800: the picker's labels, and picking Mouse saves it); a match with a Mouse or Numpad seat was not played.
+
+## Captions stay on one line (2026-12-31)
+
+With one person the settings are a list, and the row shows the picked option's `description` under its name, beside the value. At 375 wide seven of them took two lines, so every row under them moved, and Turf's Rules caption was cut to "The first ...". Every option of every game was picked at 375 and 360 wide, on the web, and measured:
+
+- **Shorter now:** the arenas ("Scattered blocks", "Walls with gaps", "Safe crossing", "Over or under", "Linked warps") and Tag's rules ("Last It loses", "Last It is out" in a party, "Least wins").
+- **Gone:** the captions of Turf's Crash Ends Round and Crash Sends Home. Their names fill the row and say it already.
+- **Round lengths are "1 Min", "1½ Min" and "30 Sec",** not Minutes and Seconds: at 360 the value left no room for the row's own title, "Round length".
+- **Still cut by a letter at 360:** "Trail speed" beside "Slow (Off)" (Trap). The wording is Jay's. "Control scheme" is cut beside the longer schemes in a narrow window at a computer, the only place that row shows.
+
+## A pale color reads as text (2026-12-31)
+
+With a yellow player 1 in light mode, READY?, a card's score and title and Tag's "IT" were close to white on white (about 1.3 to 1). Wired the way PuckTastic and Tastic-Starter are:
+
+- **`paletteTone: readableTone`** (`@rific/auto-paper`) in `src/pack.ts`: the theme's colors, which are its text, come out dark enough to read.
+- **`seatTheme` beside it,** or the shell takes the seats' colors from the theme and saves the darker shade as the player's pick.
+- **`src/shared/playerColors.ts`** has the colors as picked for everything that's filled, and the shades that go on and around them. The boards, icons, guide pictures, cards and pills read from it, so a trail stays the yellow that was picked.
+- **`src/providers.tsx`:** `DialogAccentProvider` with player 1's color as picked, for the dialogs' main buttons.
+- **"IT" in Tag's pill** takes the color that reads on the player's own, dark on yellow.
+- **Stats still record the color as picked,** and Colors names it as the picker does (`colorName` in `playerColors.ts`). It used to show the code, like #2196F3. A color that isn't on the picker still shows its code.
+- **Checked** on the web in light and dark with a yellow player 1: every page, each game's cards, countdown, board, results and match card with one, two and four people.

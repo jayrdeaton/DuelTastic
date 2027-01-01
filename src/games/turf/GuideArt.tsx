@@ -2,22 +2,24 @@ import { useAutoPaperTheme } from '@rific/auto-paper'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
+import { usePickedColors } from '@/shared/playerColors'
+
 import { TURF_TRAIL_OPACITY } from './constants'
 
 // Turf's picture for its How to Play cards: player 1's ground (a filled square), the trail looping
 // out from it and back, and the rider's head on its way home. Drawn as the board draws them: solid
 // ground and a lighter trail (TURF_TRAIL_OPACITY), its pieces meeting edge to edge so no corner is
 // drawn twice. Plain Views, like Trap's own GuideArt, so it costs nothing to mount over Home.
-// Colored from the live theme (primary = P1).
+// In player 1's color as picked.
 export function GuideTurfClaim() {
-  const { colors } = useAutoPaperTheme()
+  const { primary } = usePickedColors()
   return (
     <View accessible accessibilityLabel='A trail looping out from a square of ground and back' style={styles.stage}>
-      <View style={[styles.ground, { backgroundColor: colors.primary }]} />
-      <View style={[styles.trailUp, { backgroundColor: colors.primary }]} />
-      <View style={[styles.trailAcross, { backgroundColor: colors.primary }]} />
-      <View style={[styles.trailDown, { backgroundColor: colors.primary }]} />
-      <View style={[styles.head, { backgroundColor: colors.primary }]} />
+      <View style={[styles.ground, { backgroundColor: primary }]} />
+      <View style={[styles.trailUp, { backgroundColor: primary }]} />
+      <View style={[styles.trailAcross, { backgroundColor: primary }]} />
+      <View style={[styles.trailDown, { backgroundColor: primary }]} />
+      <View style={[styles.head, { backgroundColor: primary }]} />
     </View>
   )
 }
@@ -25,12 +27,13 @@ export function GuideTurfClaim() {
 // Player 1 riding into player 2's trail while player 2 is out on it: the cut.
 export function GuideTurfCut() {
   const { colors } = useAutoPaperTheme()
+  const { primary, secondary } = usePickedColors()
   return (
     <View accessible accessibilityLabel="A rider cutting an opponent's trail" style={styles.stage}>
-      <View style={[styles.cutGround, { backgroundColor: colors.secondary }]} />
-      <View style={[styles.cutTrail, { backgroundColor: colors.secondary }]} />
-      <View style={[styles.cutHead, { backgroundColor: colors.secondary }]} />
-      <View style={[styles.cutterTrail, { backgroundColor: colors.primary }]} />
+      <View style={[styles.cutGround, { backgroundColor: secondary }]} />
+      <View style={[styles.cutTrail, { backgroundColor: secondary }]} />
+      <View style={[styles.cutHead, { backgroundColor: secondary }]} />
+      <View style={[styles.cutterTrail, { backgroundColor: primary }]} />
       <View style={styles.cut}>
         <Icon source='close-thick' size={30} color={colors.error} />
       </View>

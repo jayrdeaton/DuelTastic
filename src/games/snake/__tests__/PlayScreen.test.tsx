@@ -62,18 +62,22 @@ jest.mock('@tastic/shell', () => ({
   useRoomForParty: () => mockRoom,
   useProfiles: () => ({ lastSelected: { 1: 'maya', 2: null, 3: 'leo', 4: null }, profiles: [{ id: 'maya', name: 'Maya' }] })
 }))
-jest.mock('@rific/auto-paper', () => ({ ...jest.requireActual('@rific/auto-paper'), useAutoPaperTheme: () => ({ dark: true, colors: { primary: '#2196f3', secondary: '#f44336' } }) }))
+jest.mock('@rific/auto-paper', () => ({
+  ...jest.requireActual('@rific/auto-paper'),
+  useAutoPaperTheme: () => ({ dark: true, colors: { primary: '#2196f3', secondary: '#f44336', surface: '#1c1b1f' } }),
+  useThemeSettings: () => ({ settings: { color: { primary: '#2196f3', secondary: '#f44336', tertiary: '#9c27b0' } } })
+}))
+jest.mock('@rific/core', () => ({ ...jest.requireActual('@rific/core'), useSettledWindowDimensions: () => mockWindow }))
+jest.mock('@rific/dialogs', () => ({ ...jest.requireActual('@rific/dialogs'), ConfirmDialog: () => null }))
 jest.mock('@rific/feedback-press', () => ({ ...jest.requireActual('@rific/feedback-press'), useVibration: () => ({ notification: mockBuzz, selection: jest.fn() }) }))
 jest.mock('@rific/toaster', () => ({ ...jest.requireActual('@rific/toaster'), useToast: () => ({ clear: jest.fn() }) }))
 jest.mock('@tastic/core', () => ({
   ...jest.requireActual('@tastic/core'),
   useBackgroundPause: () => ({ backgroundPaused: false, resume: jest.fn() }),
-  useOrientationState: () => ({ orientationMode: mockWindow.width > mockWindow.height ? 'sideBySide' : 'faceToFace', p1OnRight: false }),
-  useSettledWindowDimensions: () => mockWindow
+  useOrientationState: () => ({ orientationMode: mockWindow.width > mockWindow.height ? 'sideBySide' : 'faceToFace', p1OnRight: false })
 }))
 jest.mock('@tastic/hud', () => ({
   ...jest.requireActual('@tastic/hud'),
-  ConfirmDialog: () => null,
   useQuitConfirmation: (asks: () => boolean) => {
     mockAsksBeforeLeaving = asks
     return { confirmVisible: false, requestBack: jest.fn(), cancelBack: jest.fn() }

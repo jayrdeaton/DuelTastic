@@ -9,19 +9,21 @@ import type { TagArena, TagPowerup, TagRule } from './types'
 // short, no em dashes.
 
 export const TAG_RULE_OPTIONS: MenuOption<TagRule>[] = [
-  { value: 'hotPotato', label: 'Hot Potato', description: "Whoever's It at the end loses", icon: 'fire' },
-  { value: 'leastIt', label: 'Least Time It', description: 'Less time as It wins', icon: 'timer-sand' }
+  { value: 'hotPotato', label: 'Hot Potato', description: 'Last It loses', icon: 'fire' },
+  { value: 'leastIt', label: 'Least Time It', description: 'Least wins', icon: 'timer-sand' }
 ]
 
 // With three or four riders, when Hot Potato is played in heats.
 export const TAG_PARTY_RULE_OPTIONS: MenuOption<TagRule>[] = [
-  { value: 'hotPotato', label: 'Hot Potato', description: "Whoever's It as each heat ends is out", icon: 'fire' },
-  { value: 'leastIt', label: 'Least Time It', description: 'Least time as It wins', icon: 'timer-sand' }
+  { value: 'hotPotato', label: 'Hot Potato', description: 'Last It is out', icon: 'fire' },
+  { value: 'leastIt', label: 'Least Time It', description: 'Least wins', icon: 'timer-sand' }
 ]
 
 export const TAG_ARENA_OPTIONS: MenuOption<TagArena>[] = sharedArenaOptions<TagArena>('tag')
 
-export const TAG_ROUND_OPTIONS: MenuOption<number>[] = TAG_ROUND_SECONDS.map((seconds) => ({ value: seconds, label: seconds === 60 ? '1 Minute' : seconds === 90 ? '1½ Minutes' : `${seconds} Seconds`, icon: 'timer-outline' }))
+// Min and Sec, not Minutes and Seconds: "1½ Minutes" left no room for the row's own title on a phone
+// 360 wide.
+export const TAG_ROUND_OPTIONS: MenuOption<number>[] = TAG_ROUND_SECONDS.map((seconds) => ({ value: seconds, label: seconds === 60 ? '1 Min' : seconds === 90 ? '1½ Min' : `${seconds} Sec`, icon: 'timer-outline' }))
 
 // `other` is who the ones aimed at someone else hit.
 function powerupOptions(other: string): MenuOption<TagPowerup>[] {

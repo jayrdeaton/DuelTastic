@@ -1,6 +1,5 @@
-import { getContrastColor, useAutoPaperTheme } from '@rific/auto-paper'
+import { DialogHeader, type DialogHeaderProps, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@rific/dialogs'
 import { Button } from '@rific/feedback-press'
-import { DialogHeader, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import type { ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Icon, Text } from 'react-native-paper'
@@ -9,6 +8,7 @@ import { useSeatSplit } from '@/games/snake/hooks/useSeatSplit'
 import { PlayerMap, SnakeId } from '@/games/snake/types'
 import { ordinal } from '@/shared/match/places'
 import { isFarZone, zoneFor, zoneStyles } from '@/shared/match/playerZones'
+import { useColorShades, usePickedColors } from '@/shared/playerColors'
 import { useGoodMoment } from '@/shared/reviewPrompt'
 import type { SeatToastSpot } from '@/shared/SeatToasters'
 
@@ -78,11 +78,14 @@ const seatsOf = (results: object) => Object.keys(results).map(Number) as SnakeId
 // the place they came and their score. With a card each, Play Again waits for everyone, as in every
 // 2 Player game (Jay, 2026-12-27). A CPU has no card.
 export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHome, outcome, opponentScore, seatResults, partyResults, retryReady, onRequestRetry, seatSpots }: GameOverDialogProps) {
-  const { colors } = useAutoPaperTheme()
+  const { primary, secondary } = usePickedColors()
+  const { header, onFill, text: textOf } = useColorShades()
   // Read unconditionally (hooks can't sit behind the branches below); only the split
   // ones use it.
   const { orientationMode, p1OnRight } = useSeatSplit()
   const { fg, fgMuted } = useOverlayCardColors()
+  // A header that's nobody's win.
+  const muted = { color: fgMuted }
   // A person's win counts toward asking for a rating (only people have a card), and playing alone a new high score.
   useGoodMoment(partyResults ? Object.values(partyResults).some((result) => result?.place === 1 && !result.shared) : seatResults ? Object.values(seatResults).some((result) => result.outcome === 'win') : outcome ? outcome === 'win' : isNewHighScore)
   // Quit is outlined, the fleet's secondary action (ConfirmDialog's Cancel), so Play Again is the one
@@ -91,9 +94,6 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   // the card took the theme's tinted surface. Its label is the card's own text color, not Paper's
   // default (the theme's primary), so neither seat's card shows a color that isn't its own (Jay,
   // 2026-10-20).
-
-  // Seats 1's and 2's colors are the theme's; a party's 3 and 4 are their own, with black or white on them.
-  const onColorFor = (seat: SnakeId, color: string) => (seat === 1 ? colors.onPrimary : seat === 2 ? colors.onSecondary : getContrastColor(color))
 
   // OnboardingOverlay's split and rotations exactly (both via zoneFor and seatSpots), so each card lands
   // where that seat's countdown and touch zone were, facing the same way.
@@ -104,14 +104,14 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   }
 
   // One seat's card in its own zone: what happened to it, `children` saying how it did, and its buttons.
-  const renderCard = (seat: SnakeId, { text, icon, color }: { text: string; icon: string; color: string }, seatColor: string, retry: { label: string; disabled?: boolean; onPress: () => void }, children: ReactNode) => {
+  const renderCard = (seat: SnakeId, { text, icon, look }: { text: string; icon: string; look: Partial<DialogHeaderProps> }, seatColor: string, retry: { label: string; disabled?: boolean; onPress: () => void }, children: ReactNode) => {
     const { rotation, zone } = spotFor(seat)
     return (
       <View key={seat} style={[styles.zone, zoneStyles[zone], { borderColor: seatColor, backgroundColor: `${seatColor}22` }]} testID={`seat-result-${seat}`}>
         <OverlayCard style={[styles.zoneCard, rotation === 180 && styles.turned]}>
-          <DialogHeader icon={icon} title={text} color={color} />
+          <DialogHeader icon={icon} title={text} {...look} />
           {children}
-          {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
+          {/* @rific/dialogs' action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
           the seat's color) on the right, side by side, wrapping to a stack only on a card too narrow
           for both. Side by side keeps the card short, leaving room in the half for that seat's unlock
           toasts (Jay, 2026-10-20). */}
@@ -119,7 +119,7 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
             <Button mode='outlined' onPress={onHome} style={overlayActionStyles.actionButton} textColor={fg}>
               Quit
             </Button>
-            <Button mode='contained' disabled={retry.disabled} onPress={retry.onPress} style={overlayActionStyles.actionButton} buttonColor={seatColor} textColor={onColorFor(seat, seatColor)}>
+            <Button mode='contained' disabled={retry.disabled} onPress={retry.onPress} style={overlayActionStyles.actionButton} buttonColor={seatColor} textColor={onFill(seatColor)}>
               {retry.label}
             </Button>
           </View>
@@ -146,24 +146,24 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   )
 
   // How one seat did in a party: its place, or YOU WIN! or DRAW for first.
-  const partyResult = ({ place, shared, color }: PartySeatResult) => (place > 1 ? { color: fgMuted, icon: PLACE_ICONS[place] ?? 'skull-outline', text: ordinal(place) } : shared ? { color: fgMuted, icon: 'handshake-outline', text: 'DRAW' } : { color, icon: 'trophy', text: 'YOU WIN!' })
+  const partyResult = ({ place, shared, color }: PartySeatResult) => (place > 1 ? { icon: PLACE_ICONS[place] ?? 'skull-outline', look: muted, text: ordinal(place) } : shared ? { icon: 'handshake-outline', look: muted, text: 'DRAW' } : { icon: 'trophy', look: header(color), text: 'YOU WIN!' })
 
   if (partyResults) {
     const seats = seatsOf(partyResults)
     if (seats.length === 1) {
       const [seat] = seats
       const result = partyResults[seat]!
-      const { text, icon, color } = partyResult(result)
+      const { text, icon, look } = partyResult(result)
       return (
         <OverlayBackdrop style={styles.backdrop}>
           <OverlayCard style={styles.card}>
-            <DialogHeader icon={icon} title={text} color={color} />
+            <DialogHeader icon={icon} title={text} {...look} />
             {scoreColumn('SCORE', result.score)}
             <View style={overlayActionStyles.actions}>
               <Button mode='outlined' onPress={onHome} style={overlayActionStyles.actionButton} textColor={fg}>
                 Quit
               </Button>
-              <Button mode='contained' onPress={() => onRequestRetry?.(seat)} style={overlayActionStyles.actionButton} buttonColor={result.color} textColor={onColorFor(seat, result.color)}>
+              <Button mode='contained' onPress={() => onRequestRetry?.(seat)} style={overlayActionStyles.actionButton} buttonColor={result.color} textColor={onFill(result.color)}>
                 Play Again
               </Button>
             </View>
@@ -186,10 +186,10 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
       <OverlayBackdrop>
         {([1, 2] as const).map((seat) => {
           const result = seatResults[seat]
-          const { text, icon, color } = result.outcome === 'win' ? { color: result.color, icon: 'trophy', text: 'YOU WIN!' } : result.outcome === 'draw' ? { color: fgMuted, icon: 'handshake-outline', text: 'DRAW' } : { color: fgMuted, icon: 'skull-outline', text: 'YOU LOSE!' }
+          const { text, icon, look } = result.outcome === 'win' ? { icon: 'trophy', look: header(result.color), text: 'YOU WIN!' } : result.outcome === 'draw' ? { icon: 'handshake-outline', look: muted, text: 'DRAW' } : { icon: 'skull-outline', look: muted, text: 'YOU LOSE!' }
           return renderCard(
             seat,
-            { text, icon, color },
+            { text, icon, look },
             result.color,
             retryFor(seat),
             <>
@@ -199,8 +199,8 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
               </View>
               {result.isNewHighScore ? (
                 <View style={styles.zoneHighScoreBadge}>
-                  <Icon source='trophy-award' size={16} color={result.color} />
-                  <Text variant='labelSmall' style={{ color: result.color }}>
+                  <Icon source='trophy-award' size={16} color={textOf(result.color)} />
+                  <Text variant='labelSmall' style={{ color: textOf(result.color) }}>
                     New High Score!
                   </Text>
                 </View>
@@ -217,12 +217,12 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
   }
 
   const solo = outcome === null || outcome === undefined
-  const { text, icon, color } = solo ? { color: fgMuted, icon: 'skull-outline', text: 'GAME OVER' } : outcome === 'win' ? { color: colors.primary, icon: 'trophy', text: 'YOU WIN!' } : outcome === 'draw' ? { color: fgMuted, icon: 'handshake-outline', text: 'DRAW' } : { color: fgMuted, icon: 'skull-outline', text: 'YOU LOSE!' }
+  const { text, icon, look } = solo ? { icon: 'skull-outline', look: muted, text: 'GAME OVER' } : outcome === 'win' ? { icon: 'trophy', look: header(primary), text: 'YOU WIN!' } : outcome === 'draw' ? { icon: 'handshake-outline', look: muted, text: 'DRAW' } : { icon: 'skull-outline', look: muted, text: 'YOU LOSE!' }
 
   return (
     <OverlayBackdrop style={styles.backdrop}>
       <OverlayCard style={styles.card}>
-        <DialogHeader icon={icon} title={text} color={color} />
+        <DialogHeader icon={icon} title={text} {...look} />
 
         {solo ? (
           <Text variant='displaySmall' style={[styles.soloScore, { color: fg }]}>
@@ -251,8 +251,8 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
 
         {isNewHighScore ? (
           <View style={styles.highScoreBadge}>
-            <Icon source='trophy-award' size={16} color={colors.secondary} />
-            <Text variant='labelSmall' style={{ color: colors.secondary }}>
+            <Icon source='trophy-award' size={16} color={textOf(secondary)} />
+            <Text variant='labelSmall' style={{ color: textOf(secondary) }}>
               New High Score!
             </Text>
           </View>
@@ -262,13 +262,13 @@ export function GameOverDialog({ score, highScore, isNewHighScore, onRetry, onHo
           </Text>
         )}
 
-        {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left, Play Again (filled) on the
+        {/* @rific/dialogs' action row, as in ConfirmDialog: Quit (outlined) on the left, Play Again (filled) on the
         right, side by side, as on the 2 Player seat cards above (Jay, 2026-10-20). */}
         <View style={overlayActionStyles.actions}>
           <Button mode='outlined' onPress={onHome} style={overlayActionStyles.actionButton} textColor={fg}>
             Quit
           </Button>
-          <Button mode='contained' onPress={onRetry} style={overlayActionStyles.actionButton} buttonColor={colors.primary} textColor={colors.onPrimary}>
+          <Button mode='contained' onPress={onRetry} style={overlayActionStyles.actionButton} buttonColor={primary} textColor={onFill(primary)}>
             Play Again
           </Button>
         </View>

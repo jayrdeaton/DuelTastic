@@ -2,20 +2,23 @@ import { useAutoPaperTheme } from '@rific/auto-paper'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
+import { usePickedColors } from '@/shared/playerColors'
+
 // Tag's picture for its How to Play cards: It (player 1, a little bigger, in the glow the board draws
 // out to its reach, here a flat disc) closing in on the other rider beside a pillar. Plain Views, like Trap's
-// own GuideArt, so it costs nothing to mount over Home. Colored from the live theme (primary = P1).
+// own GuideArt, so it costs nothing to mount over Home. In the players' colors as picked.
 export function GuideTagChase() {
   const { colors } = useAutoPaperTheme()
+  const { primary, secondary } = usePickedColors()
   return (
     <View accessible accessibilityLabel='It chasing an opponent around a pillar' style={styles.stage}>
       <View style={[styles.pillar, { backgroundColor: colors.outline }]} />
-      <View style={[styles.itGlow, { backgroundColor: colors.primary }]} />
-      <View style={[styles.it, { backgroundColor: colors.primary }]} />
+      <View style={[styles.itGlow, { backgroundColor: primary }]} />
+      <View style={[styles.it, { backgroundColor: primary }]} />
       <View style={styles.arrow}>
-        <Icon source='arrow-right-thick' size={26} color={colors.primary} />
+        <Icon source='arrow-right-thick' size={26} color={primary} />
       </View>
-      <View style={[styles.runner, { backgroundColor: colors.secondary }]} />
+      <View style={[styles.runner, { backgroundColor: secondary }]} />
     </View>
   )
 }

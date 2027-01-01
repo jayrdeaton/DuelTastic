@@ -11,6 +11,7 @@ import { applyRoundOutcome, getBestPerformingColor, getFavoriteColor, getOverall
 import { DEFAULT_PROFILE_STATS, DEFAULT_STATS, isValidStats } from '@/shared/duelStats/statsValidation'
 import type { ColorStats, ProfileStats, StatsState } from '@/shared/duelStats/types'
 import type { RoundOutcome } from '@/shared/match/types'
+import { colorName } from '@/shared/playerColors'
 
 // Under Everyone's OVERALL totals once a 2 Player round has a winner.
 export const TWO_PLAYER_TOTALS_NOTE = 'A 2 Player round is a win for one player and a loss for the other.'
@@ -144,7 +145,7 @@ function ColorStatRow({ hex, colorStats, isFavorite, isBest, fg, fgMuted }: Colo
       <View style={styles.rowValue}>
         <View style={[styles.swatch, { backgroundColor: hex }]} />
         <Text variant='bodyMedium' style={[styles.boldText, { color: fg, fontFamily: MONO_FONT }]}>
-          {hex.toUpperCase()}
+          {colorName(hex)}
         </Text>
         {isFavorite && <Icon source='star' size={14} color='#FFD54F' />}
         {isBest && <Icon source='trophy' size={14} color='#FFD54F' />}

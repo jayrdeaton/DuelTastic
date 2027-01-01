@@ -6,7 +6,7 @@ import { zoneStyles } from '@/shared/match/playerZones'
 jest.mock('@/shared/useGameSound', () => ({ useGameSound: () => jest.fn() }))
 jest.mock('@rific/auto-paper', () => ({ useAutoPaperTheme: () => ({ dark: true, colors: {}, fonts: { displayLarge: { fontFamily: 'mono' } } }) }))
 // A touch screen: the far side reads turned 180.
-jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'sideBySide', p1OnRight: true, upsideDown: false }), useIsTouchPrimaryDevice: () => true }))
+jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'sideBySide', p1OnRight: true, upsideDown: false }) }))
 
 const COLORS = { 1: '#2196f3', 2: '#f44336', 3: '#4caf50', 4: '#fdd835' }
 const SPOTS = { 1: { rotation: 0, zone: 'bottomLeft' }, 2: { rotation: 180, zone: 'topRight' }, 3: { rotation: 0, zone: 'bottomRight' }, 4: { rotation: 180, zone: 'topLeft' } } as const

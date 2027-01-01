@@ -28,7 +28,7 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 - **Who's playing, kept across games:** each loadout's Players button picks how many people, how many CPUs and their level (three per game: Drone, Bot and Mainframe, or Snake's Garter, Rattler and King Cobra; Snake can be played alone). It's kept for the whole pack, so the same people stay set up from one game to the next; a person in seat 2 goes back to the CPU when the app is next opened. Each person has their own seat button, for their profile or Guest (a guest reads P1, P2 and so on) and their color, and Remove in its menu takes that seat out. CPUs take colors that stand apart from everyone's. In 2 Player on a phone, players sit face to face, each steering in their own half of the screen.
 - **Three and four riders:** on an iPad, a 10-inch Android tablet or at a computer, every game's Players button goes up to 3 and 4 people, and on any device CPUs can fill the seats left: one person against two or three of them, or two people beside one or two. Everyone steers in their own area (or on their own keys): the whole screen for one, a half for two, a quarter for four. A round goes on until one is left: last one riding in Trap, most ground in Turf, heats of Hot Potato in Tag, last snake alive in Snake. Each player reads their own countdown, place and Play Again the right way up.
 - **A readout for every player:** each player's own pill sits in their corner of the board with their score (rounds won, ground taken, It or running, the clock) and the powerup they hold, and fades while a rider passes under it.
-- **Controls:** swipe to steer on touch devices. On desktop web each player picks the mouse, WASD, the arrow keys, IJKL or the numpad, each with its own powerup key.
+- **Controls:** swipe to steer on touch devices. At a computer (a browser, or the iOS app on a Mac) each player picks the mouse, WASD, the arrow keys, IJKL or the numpad, each with its own powerup key.
 - **Player profiles:** saved names, colors and tags, each edited on its own Edit Profile screen (from Profiles, or Settings' Profile row for whoever is in seat 1). A profile made from seat 1's Manage is picked for seat 1. On iOS the roster is shared with my other games through an App Group, and on games.infinitetoken.com through the browser's storage. A profile's color pick for a seat is kept for this pack only.
 - **Stats and achievements:** each game keeps its own stats and its own achievements (123 in all: Trap, Turf and Tag 30 each, Snake 33), and five more are for rounds of three and four. One stats screen, opening on player 1's profile, filters by player and by game, with per-profile and device-wide records, player rankings and day streaks. Unlocks show as toasts; in 2 Player each player's toasts face them in their own half.
 - **Settings:** your profile (or Profiles for a guest), sound, haptics, appearance, blur, Keep Awake, Edge Guard (an iOS option that makes system edge gestures need a second swipe during play), and Check for Updates. A match pauses when the app goes to the background and stays Paused until a player taps Resume.
@@ -42,7 +42,7 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 - **Split-screen input.** In 2 Player each player gets their own gesture zone (`@tastic/split-screen`), and popovers stay in their own player's half. On web, pointer and keyboard input replace the gesture zones.
 - **Redux Toolkit + redux-persist.** One store, saved under `dueltastic:root`. Each game keeps its own keys (its settings per player, controls, achievements and How to Play progress), and the pack keeps seat 2, profiles, seat colors and app settings. Per-match state is never persisted.
 - **App lifecycle.** Leaving the app mid-match pauses it. The splash screen is held until the theme, fonts and profiles are ready (`@rific/splash-gate`). Over-the-air updates ship through `@rific/updater`, with failures shown as a toast.
-- **Tests.** 2056 Jest tests across 107 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
+- **Tests.** 2073 Jest tests across 111 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
 
 ## Built on
 
@@ -50,21 +50,25 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 | --- | --- |
 | [`@tastic/core`](https://github.com/jayrdeaton/React-Native-Game-Core) | Seat mode from the window's shape, background pause, content bounds, themed root background |
 | [`@tastic/grid`](https://www.npmjs.com/package/@tastic/grid) | Grid coordinate math, stepping, edge wrap |
-| [`@tastic/input`](https://www.npmjs.com/package/@tastic/input) | Swipe/key direction resolution, key schemes, control inversion, conflict-free seat scheme assignment |
+| [`@tastic/input`](https://www.npmjs.com/package/@tastic/input) | Swipe/key direction resolution, key schemes, the keyboard in a browser and in the iOS app, control inversion, conflict-free seat scheme assignment |
 | [`@tastic/split-screen`](https://www.npmjs.com/package/@tastic/split-screen) | Two-player zone layout and seat placement |
-| [`@tastic/hud`](https://www.npmjs.com/package/@tastic/hud) | Player setup panels, dropdowns, settings, overlay cards, confirm and update dialogs, stats screen sections, How to Play guide, the pack's title lettering, Skia web loader |
+| [`@tastic/hud`](https://www.npmjs.com/package/@tastic/hud) | Player setup panels, dropdowns, settings, stats screen sections, How to Play guide, the pack's title lettering |
 | [`@tastic/sprites`](https://www.npmjs.com/package/@tastic/sprites) | Skia board shapes (obstacles, the mystery powerup box) |
 | [`@tastic/shell`](https://www.npmjs.com/package/@tastic/shell) | Home, the loadouts, the stats, Profiles and Edit Profile screens, Settings, the store and every root provider |
 | [`@tastic/profile`](https://www.npmjs.com/package/@tastic/profile) | Player profiles, the seat button, roster and Edit Profile screens, per-profile seat colors, shared App Group sync |
 | [`@tastic/achievements`](https://www.npmjs.com/package/@tastic/achievements) | Tiered achievement catalog, streak tracking, Redux-backed persistence |
 | [`@tastic/edge-guard`](https://www.npmjs.com/package/@tastic/edge-guard) | Optional guard against iOS edge system gestures during play |
-| [`@rific/core`](https://www.npmjs.com/package/@rific/core) | Redux settings slice factory, safe back navigation, Keep Awake |
-| [`@rific/auto-paper`](https://www.npmjs.com/package/@rific/auto-paper) | React Native Paper theming from seed colors, light/dark appearance |
+| [`@rific/core`](https://www.npmjs.com/package/@rific/core) | Redux settings slice factory, safe back navigation, Keep Awake, settled window sizing for the web canvas, whether the device is a touch screen or a computer |
+| [`@rific/auto-paper`](https://www.npmjs.com/package/@rific/auto-paper) | React Native Paper theming from seed colors, light/dark appearance, and a shade of each player's color that reads as text |
+| [`@rific/dialogs`](https://www.npmjs.com/package/@rific/dialogs) | The quit and pause dialogs, and the card, header and buttons the result cards are built from |
+| [`@rific/skia`](https://www.npmjs.com/package/@rific/skia) | Loads CanvasKit on the web before a board draws |
 | [`@rific/feedback-press`](https://www.npmjs.com/package/@rific/feedback-press) | Buttons with haptic and sound feedback, vibration, game sounds |
 | [`@rific/toaster`](https://www.npmjs.com/package/@rific/toaster) | Toast notifications (achievement unlocks, update errors) |
 | [`@rific/splash-gate`](https://www.npmjs.com/package/@rific/splash-gate) | Keeps the splash screen up until the theme, fonts, and profiles are ready |
 | [`@rific/updater`](https://www.npmjs.com/package/@rific/updater) | OTA update checks |
+| [`@rific/review-prompt`](https://www.npmjs.com/package/@rific/review-prompt) | Asks for a store rating after a few wins |
 | [`@rific/focus-chain`](https://www.npmjs.com/package/@rific/focus-chain) | Peer dependency of `@tastic/profile` for form focus |
+| [`@rific/scroll-view`](https://www.npmjs.com/package/@rific/scroll-view) | Peer dependency of `@rific/dialogs` and the `@tastic` screens, for their scrolling pages |
 
 ## Getting started
 

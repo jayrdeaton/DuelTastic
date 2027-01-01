@@ -1,11 +1,11 @@
-import { getContrastColor, useAutoPaperTheme } from '@rific/auto-paper'
+import { DialogHeader, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@rific/dialogs'
 import { Button } from '@rific/feedback-press'
-import { DialogHeader, overlayActionStyles, OverlayBackdrop, OverlayCard, useOverlayCardColors } from '@tastic/hud'
 import { StyleSheet, View } from 'react-native'
 
 import { ordinal } from '@/shared/match/places'
 import { isFarZone, zoneFor, zoneStyles } from '@/shared/match/playerZones'
 import { GameMode, OrientationMode, Player, PlayerMap, RoundOutcome } from '@/shared/match/types'
+import { useColorShades } from '@/shared/playerColors'
 import type { SeatToastSpot } from '@/shared/SeatToasters'
 
 export interface RoundOverDialogProps {
@@ -41,46 +41,44 @@ const PLACE_ICONS: Record<number, string> = { 2: 'podium-silver', 3: 'podium-bro
 // so "YOU WIN!"/"YOU LOSE!" and each player's own Rematch/Quit always face the player they're for. A party
 // round gives each of its people a card in their own area, the same way.
 export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots, humanPlayers, gameMode, outcome, colors, rematchReady, onRequestRematch, onQuit }: RoundOverDialogProps) {
-  const { colors: themeColors } = useAutoPaperTheme()
   // Quit's outlined label is fg, the card's own text color, not Paper's default (the theme's
   // primary), so neither seat's card shows another seat's color (Jay, 2026-10-20).
   const { fg, fgMuted } = useOverlayCardColors()
-  // Seats 1's and 2's colors are the theme's; a party's 3 and 4 are their own, with black or white on them.
-  const onColorFor = (player: Player) => (player === 1 ? themeColors.onPrimary : player === 2 ? themeColors.onSecondary : getContrastColor(colors[player]!))
+  const { header, onFill } = useColorShades()
   // Quit is outlined, the fleet's secondary action (ConfirmDialog's Cancel), so it never reads as a
   // second filled button beside Play Again, which fills with colors[player]: two filled buttons in one
   // color on player 2's card read as "too much of one color" (Jay). It used to be a fixed gray fill,
   // which stopped matching once the card took the theme's tinted surface.
 
-  // Text/icon/color as seen from `player`'s own perspective - the only one of the three (win/lose/
+  // Text, icon and the header's colors as seen from `player`'s own perspective - the only one of the three (win/lose/
   // draw) that's symmetric between the two players is the draw case.
   const perspective = (player: Player) => {
     // A party's card gives everyone but the winner (or the seats a draw is between) their place.
     const place = outcome.places?.[player]
-    if (place !== undefined && place > 1) return { text: ordinal(place), icon: PLACE_ICONS[place] ?? 'emoticon-sad-outline', color: fgMuted }
-    if (outcome.type === 'draw') return { text: 'DRAW', icon: 'handshake-outline', color: fgMuted }
-    if (outcome.winner === player) return { text: 'YOU WIN!', icon: 'trophy', color: colors[player] }
+    if (place !== undefined && place > 1) return { text: ordinal(place), icon: PLACE_ICONS[place] ?? 'emoticon-sad-outline', look: { color: fgMuted } }
+    if (outcome.type === 'draw') return { text: 'DRAW', icon: 'handshake-outline', look: { color: fgMuted } }
+    if (outcome.winner === player) return { text: 'YOU WIN!', icon: 'trophy', look: header(colors[player]!) }
     // This player lost - vsCpu keeps its existing "CPU WINS!" copy (matching the CPU's own robot
     // icon elsewhere) rather than a generic "YOU LOSE!", which would misname who actually won.
-    if (gameMode === 'vsCpu') return { text: 'CPU WINS!', icon: 'robot', color: fgMuted }
-    return { text: 'YOU LOSE!', icon: 'emoticon-sad-outline', color: fgMuted }
+    if (gameMode === 'vsCpu') return { text: 'CPU WINS!', icon: 'robot', look: { color: fgMuted } }
+    return { text: 'YOU LOSE!', icon: 'emoticon-sad-outline', look: { color: fgMuted } }
   }
 
   if (humanPlayers.length === 1) {
     const player = humanPlayers[0]
-    const { text, icon, color } = perspective(player)
+    const { text, icon, look } = perspective(player)
     const ready = rematchReady[player] ?? false
     return (
       <OverlayBackdrop style={styles.backdrop}>
         <OverlayCard style={styles.singleCard}>
-          <DialogHeader icon={icon} title={text} color={color} />
-          {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left, Play Again (filled) on the
+          <DialogHeader icon={icon} title={text} {...look} />
+          {/* @rific/dialogs' action row, as in ConfirmDialog: Quit (outlined) on the left, Play Again (filled) on the
           right, side by side, as on the 2 Player cards below (Jay, 2026-10-20). */}
           <View style={overlayActionStyles.actions}>
             <Button mode='outlined' onPress={onQuit} style={overlayActionStyles.actionButton} textColor={fg}>
               Quit
             </Button>
-            <Button mode='contained' disabled={ready} onPress={() => onRequestRematch(player)} style={overlayActionStyles.actionButton} buttonColor={colors[player]} textColor={onColorFor(player)}>
+            <Button mode='contained' disabled={ready} onPress={() => onRequestRematch(player)} style={overlayActionStyles.actionButton} buttonColor={colors[player]} textColor={onFill(colors[player]!)}>
               {ready ? 'Waiting…' : 'Play Again'}
             </Button>
           </View>
@@ -98,7 +96,7 @@ export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots,
   }
 
   const renderCard = (player: Player) => {
-    const { text, icon, color } = perspective(player)
+    const { text, icon, look } = perspective(player)
     const ready = rematchReady[player] ?? false
     const cardRotation = spotFor(player).rotation
     // The same card as the solo dialog above, so each seat's card is as big and as easy to hit as
@@ -106,8 +104,8 @@ export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots,
     // 2026-10-16). Unlocks are toasts in each seat's half (SeatToasters).
     return (
       <OverlayCard style={[styles.seatCard, cardRotation % 360 !== 0 && { transform: [{ rotate: `${cardRotation}deg` }] }]}>
-        <DialogHeader icon={icon} title={text} color={color} />
-        {/* hud's action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
+        <DialogHeader icon={icon} title={text} {...look} />
+        {/* @rific/dialogs' action row, as in ConfirmDialog: Quit (outlined) on the left and Play Again (filled in
         this player's color) on the right, side by side, wrapping to a stack only on a card too narrow
         for both. Side by side keeps the card short, leaving room in the half for this player's unlock
         toasts (Jay, 2026-10-20). Play Again still waits for both players (Waiting… until the other
@@ -116,7 +114,7 @@ export default function RoundOverDialog({ orientationMode, p1OnRight, seatSpots,
           <Button mode='outlined' onPress={onQuit} style={overlayActionStyles.actionButton} textColor={fg}>
             Quit
           </Button>
-          <Button mode='contained' disabled={ready} onPress={() => onRequestRematch(player)} style={overlayActionStyles.actionButton} buttonColor={colors[player]} textColor={onColorFor(player)}>
+          <Button mode='contained' disabled={ready} onPress={() => onRequestRematch(player)} style={overlayActionStyles.actionButton} buttonColor={colors[player]} textColor={onFill(colors[player]!)}>
             {ready ? 'Waiting…' : 'Play Again'}
           </Button>
         </View>

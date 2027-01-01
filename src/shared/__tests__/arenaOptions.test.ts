@@ -13,7 +13,7 @@ describe('the arena pickers', () => {
   // One name for the linked gates in every game (Jay, 2026-12-09): they're the same vortex everywhere.
   // Snake and Tag called them Holes and Turf Gates until then.
   it.each(['trap', 'snake', 'turf', 'tag'] as const)('call the linked gates Portals in %s', (mode) => {
-    expect(sharedArenaOptions(mode).find((o) => o.value === 'portals')).toMatchObject({ label: 'Portals', description: 'Linked warp points', icon: 'orbit-variant' })
+    expect(sharedArenaOptions(mode).find((o) => o.value === 'portals')).toMatchObject({ label: 'Portals', description: 'Linked warps', icon: 'orbit-variant' })
   })
 
   it.each(['trap', 'snake'] as const)('offer it in %s', (mode) => {

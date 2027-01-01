@@ -41,6 +41,7 @@ npm run fingerprint:compare  # does this still match the installed builds?
 ## Layout (`notes/pack-structure.md`)
 
 - `src/app/`: thin routes, each drawing one of the shell's screens. **A game's id comes second in a route, never first** (`loadout/trap`): expo-router strips the web's base path off the front of a link.
+- **Keep `src/app/+not-found.tsx`**: without it a wrong address shows Expo Router's own plain page.
 - `src/pack.ts`: the pack itself (name, colors, the games in Home's order) and its one store.
 - `src/games/<id>/`: `trap`, `turf`, `tag`, `snake`. Each exports one `GameDefinition` from its `index.ts`.
 - `src/shared/`: code two or more games use. `match/` is the play screen Trap, Turf and Tag run in, and `duelStats/` their stats. Snake has its own play screen (`games/snake/PlayScreen.tsx`) and its own engine and stats.
@@ -74,13 +75,20 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - **A Mac running the iOS app is a computer like any other** (`useAtComputer`), with the web's keys, controls picker, key hints and chips.
 - Five controls: Mouse, WASD, Arrows, IJKL and Numpad, each with its own key to use a powerup. Removing one is a regression (Jay). The mouse always steers, whichever is picked.
 - A dial whose label shows its setting gives its menu a fixed title. `loadoutMenuTitles.test.ts` checks.
+- **A setting's value and caption share one line of a phone.** On the one-person list the picked option's `description` is the row's caption, beside its value, so a long one wraps or is cut. At 360 wide there's room for about 25 letters between the two, and none for a caption beside a value as long as Crash Ends Round. Nothing checks this, so pick the option on a phone 360 wide and look.
+
+## Player colors (`notes/setup-and-controls.md`)
+
+- **What's filled with a player's color takes it as picked; words take the theme's shade.** `usePickedColors` and `useRoundColors` (`src/shared/playerColors.ts`) are the fills: a rider, a trail, ground, a pill's dot, a button. `useColorShades` gives the rest: `text` for words, `onFill` for what's written on a fill, `header` for a card's title. Jay turned down a "mustard" yellow, so never fill anything with `text` or the theme's `colors.primary`.
+- **Keep `seatTheme` beside `paletteTone` in `src/pack.ts`.** Without it the shell reads the seats' colors back from the theme and saves the darker shade as the player's pick. `playerColors.test.tsx` checks both.
+- `PackProviders` (`src/providers.tsx`) gives every dialog's main button player 1's color as picked.
 
 ## The match screen (`notes/match-screen.md`)
 
 - **One pause.** `paused` in `useMatchFlow.ts` covers Settings, Quit Match?, leaving the app and the How to Play cards. Coming back to the app doesn't unpause; only Resume does. Add any new reason to stop play there, and in Snake.
 - **Quit goes through the shell's `useBackBlock`.** Never call `safeBack` from a screen it's holding: it opens the question again. Back asks only when there's a score to lose, and never on a result card.
 - Play Again waits for every person, not just one (Jay). It builds the next round on the window's size; a board never changes its grid mid-round, only its scale.
-- Cards are the shared `OverlayCard` and `OverlayBackdrop`, never hand-made, with no literal colors. On a result card Quit is on the left, outlined, and Play Again on the right, filled.
+- Cards are `@rific/dialogs`' `OverlayCard` and `OverlayBackdrop`, never hand-made, with no literal colors. On a result card Quit is on the left, outlined, and Play Again on the right, filled.
 - **Dialogs are never rotated.** Result cards, countdowns and toasts turn to face their seat, by 0 or 180 degrees only.
 - The back and settings chips are the shell's `MatchChips`. At a computer they stay up all match, in `DESKTOP_CHIP_BAND` beside the board, which fills the rest of the window (Jay). Only a tablet's board has the 1000pt cap. Elsewhere they show only before and after a round.
 - **Every unlock is a toast**, in every mode, and no result card lists them. With more than one person, each seat's go to its own `SeatToasters`. Keep the result cards in the screen's own tree: a Modal or Portal would cover the toasts.
@@ -105,6 +113,7 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - Swipes go to a ref and the next step reads them, so a swipe never renders anything.
 
 - **Keys go through `useKeyControls`, in all four games and on every platform.** `keyControls.ts` is the one key map. `@tastic/input/keys` brings the keys: the browser's, or its own native module's in the iOS app.
+- **`@tastic/input/keys` has to load as the app starts,** since loading it is what makes an iOS app on a Mac read as a computer. It does because each game's `index.ts` brings in its play screen. `macAtLaunch.test.ts` checks.
 
 ## Riders and boards (`notes/riders-and-glide.md`, `notes/boards-and-arenas.md`)
 
@@ -176,7 +185,7 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 ## Web (`notes/web.md`)
 
 - `build:web` sets `WEB_BASE_URL`, and only then does `app.config.ts` set a base URL. Never put it in `app.json`, where it would reach native builds and updates.
-- **Import a board's Host, never the board.** On the web Skia breaks if it loads before CanvasKit, so each `.web.tsx` host goes through `lazySkia`.
+- **Import a board's Host, never the board.** On the web Skia breaks if it loads before CanvasKit, so each `.web.tsx` host goes through `@rific/skia`'s `lazySkia`.
 - **Every route exports `generateMetadata`**, made with `homeMetadata`, `gameMetadata` or `screenMetadata` from `@tastic/shell`. The copy is `seo` in `src/pack.ts`. Stats, Profiles and Edit Profile stay out of search results.
 - Expo's `Head` is for the web only. On iOS it put up a system alert.
 - Every page carries Safari's App Store banner. `APP_STORE_ID` is this app's own.
@@ -203,7 +212,7 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 
 ## Asking for a rating
 
-`@rific/review-prompt` asks for a store rating after three good moments, three days after the first launch, once a version and 120 days apart. Not released yet, and not seen in a build of this app.
+`@rific/review-prompt` asks for a store rating after three good moments, three days after the first launch, once a version and 120 days apart. Not in a store build yet. It was in the simulator and emulator builds of 2027-01-01, which opened and played, but the prompt itself has never been seen here: it waits three days.
 
 - **What counts here:** a match a person won (`MatchOverDialog`, so never between rounds), and in Snake a win, or a new high score playing alone (`GameOverDialog`).
 - **`useGoodMoment` (`src/shared/reviewPrompt.ts`) waits a beat first,** and leaving or playing again before then drops it, so the prompt can't come up over the next game.
@@ -217,7 +226,7 @@ Every section title this file had before 2026-12-29, by the file in `.claude/not
 
 - **`android-performance.md`:** Android performance on the LG Stylo 6; Findings 1 to 9 (in Android performance on the LG Stylo 6)
 - **`boards-and-arenas.md`:** Arenas you can see, in every game; Shared board pieces; Quit, Tunnels and Turf's CPU; Copilot's 2026-10-26 changes; The Overpass; Gates are portals
-- **`dependencies.md`:** Expo SDK 58; `@tastic/profile` 0.14 and the scroll fade; The 2026-11-17 `@tastic` releases; The 2026-11-25 `@tastic` releases; The rest brought current; Shell 0.29 and hud 0.44; Shell 0.30 and the 2026-12-09 updates; Shell 0.31; On the 2026-12-13 package releases; Shell 0.45.1; Shell 0.46.0
+- **`dependencies.md`:** Expo SDK 58; `@tastic/profile` 0.14 and the scroll fade; The 2026-11-17 `@tastic` releases; The 2026-11-25 `@tastic` releases; The rest brought current; Shell 0.29 and hud 0.44; Shell 0.30 and the 2026-12-09 updates; Shell 0.31; On the 2026-12-13 package releases; Shell 0.45.1; Shell 0.46.0; The 2026-12-31 package round
 - **`fleet-audits.md`:** Drift audit and shared-package extraction; Fleet-wide drift audit round 2; Fleet-wide drift audit round 3; Fleet package extraction round 2; Audit fixes; Mainframe label and achievement toasts; Audit fixes and `@tastic/profile` 0.12; Rules decided in the fleet review
 - **`how-to-play.md`:** How-to-play guide; How to Play over the board
 - **`icons-and-stores.md`:** Icons and splash; Release prep; Portrait screen optional on Google Play
@@ -229,7 +238,7 @@ Every section title this file had before 2026-12-29, by the file in `.claude/not
 - **`release-1-3-0.md`:** Decided for 1.3.0; Review for 1.3.0
 - **`riders-and-glide.md`:** Smooth riders in Turf and Tag; Rider heads: white ring, thin black line, over the trail; Crash daze; LightCycles' head on the shared glide; Glides on the frame clock; Late steps on slower phones; Timed Shield
 - **`screen-and-device.md`:** Settings and Lock Orientation; The OS turns tablets; OS portrait lock; Keep Awake; Status bar: per-screen options; Full Screen in Turf and Tag
-- **`setup-and-controls.md`:** The seat button; 2 Player seats keep their half; Control schemes match Snake's
+- **`setup-and-controls.md`:** The seat button; 2 Player seats keep their half; Control schemes match Snake's; Captions stay on one line; A pale color reads as text
 - **`tag.md`:** Tag
 - **`turf.md`:** Turf; Crash Sends Home flies the rider home
 - **`web.md`:** Web on games.infinitetoken.com; Skia on web; `@tastic/profile` 0.16 and the web release check; Search and link previews

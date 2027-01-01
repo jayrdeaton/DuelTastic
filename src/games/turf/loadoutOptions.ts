@@ -8,9 +8,10 @@ import type { TurfArena, TurfCrashRule, TurfPowerup } from './types'
 // Turf's own rows in the loadout's shared controls. Labels follow the fleet's copy rules: Title Case,
 // short, no em dashes.
 
+// No descriptions: the names say it, and there's no room beside them for a caption in the setup list on a phone ("The first ...").
 export const TURF_CRASH_OPTIONS: MenuOption<TurfCrashRule>[] = [
-  { value: 'out', label: 'Crash Ends Round', description: 'The first crash loses', icon: 'flag-checkered' },
-  { value: 'home', label: 'Crash Sends Home', description: 'Lose your trail, keep playing', icon: 'home-outline' }
+  { value: 'out', label: 'Crash Ends Round', icon: 'flag-checkered' },
+  { value: 'home', label: 'Crash Sends Home', icon: 'home-outline' }
 ]
 
 export const TURF_ARENA_OPTIONS: MenuOption<TurfArena>[] = sharedArenaOptions<TurfArena>('turf')
@@ -19,7 +20,8 @@ export const TURF_ARENA_OPTIONS: MenuOption<TurfArena>[] = sharedArenaOptions<Tu
 // uses for its board toggles).
 export const TURF_OWN_TRAIL_SAFE_OPTION: MenuOption<'ownTrailSafe'> = { value: 'ownTrailSafe', label: 'Cross Your Own Trail', description: 'Your trail never crashes you', icon: 'vector-polyline' }
 
-export const TURF_ROUND_OPTIONS: MenuOption<number>[] = TURF_ROUND_SECONDS.map((seconds) => ({ value: seconds, label: seconds === 60 ? '1 Minute' : `${seconds / 60} Minutes`, icon: 'timer-outline' }))
+// Min, not Minutes: "2 Minutes" left no room for the row's own title on a phone 360 wide.
+export const TURF_ROUND_OPTIONS: MenuOption<number>[] = TURF_ROUND_SECONDS.map((seconds) => ({ value: seconds, label: `${seconds / 60} Min`, icon: 'timer-outline' }))
 
 // `other` is who the ones aimed at someone else hit.
 function powerupOptions(other: string): MenuOption<TurfPowerup>[] {

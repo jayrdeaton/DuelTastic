@@ -2,17 +2,19 @@ import { useAutoPaperTheme } from '@rific/auto-paper'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
+import { usePickedColors } from '@/shared/playerColors'
+
 // Snake-specific illustrations for the how-to-play cards (see constants/guideSteps.tsx). The generic
 // ones (SwipeHint, including its pointer='mouse' drag, DirectionKeysHint, SeatDiagram and
 // SeatDevicesHint) live in @tastic/hud/guide; this only makes sense for this game. Plain Views and
-// react-native-paper Icons: no Skia, so it costs nothing to mount over the Home screen. Its color
-// comes from the live theme (primary = P1), so it always matches the color player 1 has picked.
+// react-native-paper Icons: no Skia, so it costs nothing to mount over the Home screen. It's in
+// player 1's color as picked.
 
 // A snake doubling back into its own body: "snakes, even your own, are deadly" in one picture, and
 // the one crash every mode can have (Solo has no second snake to hit).
 export function GuideSnakeCrash() {
   const { colors } = useAutoPaperTheme()
-  const body = { backgroundColor: colors.primary }
+  const body = { backgroundColor: usePickedColors().primary }
 
   return (
     <View accessible accessibilityLabel='A snake crashing into its own body' style={styles.stage}>

@@ -14,6 +14,8 @@ describe('OutBanners', () => {
     expect(screen.queryByTestId('out-1')).toBeNull()
     expect(within(screen.getByTestId('out-3')).getByText('4TH')).toBeTruthy()
     expect(within(screen.getByTestId('out-4')).getByText('3RD')).toBeTruthy()
+    // White on the dark box, whatever the player's color: that's the box's edge.
+    expect(flatStyle(within(screen.getByTestId('out-4')).getByText('3RD').props.style).color).toBe('#FFFFFF')
     expect([turned(3), turned(4)]).toEqual([false, true])
     expect(flatStyle(screen.getByTestId('out-4').props.style)).toMatchObject({ top: 0, left: 0, right: '50%', bottom: '50%' })
   })

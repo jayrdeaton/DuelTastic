@@ -1,4 +1,4 @@
-import { useIsTouchPrimaryDevice } from '@tastic/core'
+import { useIsTouchPrimaryDevice } from '@rific/core'
 import { type MenuOption, OptionActions, OptionGroup, type PopoverHost, SectionedDropdown } from '@tastic/hud'
 import { assignSeatScheme } from '@tastic/input'
 import type { SeatControlLook } from '@tastic/shell'

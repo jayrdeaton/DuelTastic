@@ -37,7 +37,7 @@ jest.mock('@/shared/useGameSound', () => ({ useGameSound: () => mockPlayTurn }))
 jest.mock('@rific/feedback-press', () => ({ useVibration: () => ({ selection: mockSelection }) }))
 
 // A touch screen, so the split is the window's face to face, not a computer's side by side (the shell's useAtComputer).
-jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'faceToFace', p1OnRight: false, upsideDown: false }), useIsTouchPrimaryDevice: () => true }))
+jest.mock('@tastic/core', () => ({ useOrientationState: () => ({ orientationMode: 'faceToFace', p1OnRight: false, upsideDown: false }) }))
 
 function latestTap(): MockGesture {
   const taps = mockGestures.filter((g) => g.kind === 'tap')

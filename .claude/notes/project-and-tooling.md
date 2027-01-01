@@ -7,7 +7,7 @@ Detail and history behind `.claude/CLAUDE.md`, moved here word for word on 2026-
 ```bash
 npm run lint          # expo lint .
 npm run fix            # expo lint . --fix
-npm test               # Jest (107 suites, 2056 tests)
+npm test               # Jest (111 suites, 2073 tests)
 npm run test:watch     # Jest --watchAll
 npm run typecheck      # tsc
 npm run verify         # lint + test + typecheck

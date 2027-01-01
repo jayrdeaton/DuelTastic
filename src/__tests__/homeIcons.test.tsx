@@ -32,7 +32,7 @@ jest.mock('react-native-svg', () => {
   return { __esModule: true, default: Pass, G, Path: Shape, Circle: Shape, Ellipse: Shape, Defs: Pass, RadialGradient: Pass, Stop: () => null }
 })
 
-jest.mock('@rific/auto-paper', () => ({ useAutoPaperTheme: () => ({ colors: { tertiary: '#5cf32c' } }) }))
+jest.mock('@/shared/playerColors', () => ({ usePickedColors: () => ({ tertiary: '#5cf32c' }) }))
 
 const ICONS = { Trap: TrapIcon, Turf: TurfIcon, Tag: TagIcon, Snake: SnakeIcon }
 

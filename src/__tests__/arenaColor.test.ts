@@ -104,8 +104,9 @@ describe("Snake's food and stripes", () => {
     expect(source).toMatch(/useGateColors\(colors, accentColor\)/)
   })
 
-  it("is the theme's tertiary only where there are no more than two snakes", () => {
-    expect(source.match(/colors\.tertiary/g)).toHaveLength(2)
-    expect(source).toMatch(/third\s+\? partyAccent\(/)
+  it("is the theme's third color, as picked, only where there are no more than two snakes", () => {
+    expect(source).not.toMatch(/colors\.tertiary/)
+    expect(source).toMatch(/const \{ tertiary \} = usePickedColors\(\)/)
+    expect(source).toMatch(/third\s+\? partyAccent\([\s\S]{1,200}: tertiary,/)
   })
 })

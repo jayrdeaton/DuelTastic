@@ -2,22 +2,24 @@ import { useAutoPaperTheme } from '@rific/auto-paper'
 import { StyleSheet, View } from 'react-native'
 import { Icon } from 'react-native-paper'
 
+import { usePickedColors } from '@/shared/playerColors'
+
 // Trap-specific illustrations for the how-to-play cards (see constants/guideSteps.tsx). The
 // generic ones (SwipeHint, DirectionKeysHint, SeatDiagram, SeatDevicesHint) live in @tastic/hud/guide;
 // what's here only makes sense for this game. Plain Views and one Icon: no Skia, so it costs nothing to
 // mount over the Home screen.
 
 // Player 2's trail running into player 1's - the whole "don't touch a trail" rule in one picture.
-// Seat colors come from the live theme (primary = P1, secondary = P2), so it always matches the
-// colors the players have actually picked.
+// In the two players' colors as picked.
 export function GuideTrailCrash() {
   const { colors } = useAutoPaperTheme()
+  const { primary, secondary } = usePickedColors()
 
   return (
     <View accessible accessibilityLabel="A rider crashing into an opponent's trail" style={styles.stage}>
-      <View style={[styles.trailAcross, { backgroundColor: colors.primary }]} />
-      <View style={[styles.trailDown, { backgroundColor: colors.secondary }]} />
-      <View style={[styles.head, { backgroundColor: colors.primary }]} />
+      <View style={[styles.trailAcross, { backgroundColor: primary }]} />
+      <View style={[styles.trailDown, { backgroundColor: secondary }]} />
+      <View style={[styles.head, { backgroundColor: primary }]} />
       <View style={styles.crash}>
         <Icon source='close-thick' size={30} color={colors.error} />
       </View>

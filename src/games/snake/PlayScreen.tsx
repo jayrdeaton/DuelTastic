@@ -1,11 +1,13 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
+import { useSettledWindowDimensions } from '@rific/core'
+import { ConfirmDialog } from '@rific/dialogs'
 import { useVibration } from '@rific/feedback-press'
 import { useToast } from '@rific/toaster'
 import { broadcastDeviceUnlocks, resultFor } from '@tastic/achievements'
-import { computeContentBounds, useBackgroundPause, useSettledWindowDimensions } from '@tastic/core'
+import { computeContentBounds, useBackgroundPause } from '@tastic/core'
 import { computeGridSize } from '@tastic/grid'
-import { ConfirmDialog, useQuitConfirmation } from '@tastic/hud'
-import { liveplayActions, MatchChips, safeBack, SEAT_TOAST_STACKS, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useGuideCovering, usePartySeatColors, useProfiles, useUnlockToasts } from '@tastic/shell'
+import { useQuitConfirmation } from '@tastic/hud'
+import { liveplayActions, MatchChips, safeBack, SEAT_TOAST_STACKS, SettingsDialog, useActiveRound, useAtComputer, useBackBlock, useGuideCovering, useProfiles, useUnlockToasts } from '@tastic/shell'
 import { needsSharedNeutralZone } from '@tastic/split-screen'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -23,6 +25,7 @@ import { seatAreasShown } from '@/shared/match/seatAreas'
 import { seatToastSpots } from '@/shared/match/seatToastSpots'
 import { cpuSeatsFor, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
+import { useColorShades, useRoundColors } from '@/shared/playerColors'
 import { SeatToasters } from '@/shared/SeatToasters'
 import { useGameSound } from '@/shared/useGameSound'
 
@@ -77,9 +80,9 @@ export default function PlayScreen() {
   // Each snake is its seat's color: the shell paints the theme's primary and secondary in the two
   // seats' colors (the seat button's pick, or the profile's own), the same as every game's pieces, and
   // a party's other seats have their own.
-  const { colors: themeColors, dark } = useAutoPaperTheme()
-  const { colors: partyColors } = usePartySeatColors(seats, cpuSeats)
-  const colors = usePartySeats([partyColors[3], partyColors[4]], [themeColors.primary, themeColors.secondary])
+  const { dark } = useAutoPaperTheme()
+  const colors = useRoundColors(seats, cpuSeats)
+  const { text: textOf } = useColorShades()
 
   const { width, height } = useSettledWindowDimensions()
   // A party on a big screen goes by a Full Screen of its own (useBigScreenParty), settled at mount.
@@ -572,12 +575,12 @@ export default function PlayScreen() {
     // color, same colored-segment convention the other apps use.
     const progressMessage =
       mode === 'solo' ? (
-        <Text style={{ color: seatColors[1] }}>Score: {scores[1]}</Text>
+        <Text style={{ color: textOf(seatColors[1]) }}>Score: {scores[1]}</Text>
       ) : (
         seats.map((seat, i) => (
           <Fragment key={seat}>
             {i > 0 && <Text style={{ color: fgMuted }}> - </Text>}
-            <Text style={{ color: seatColors[seat] }}>{scores[seat]}</Text>
+            <Text style={{ color: textOf(seatColors[seat]!) }}>{scores[seat]}</Text>
           </Fragment>
         ))
       )
@@ -598,7 +601,7 @@ export default function PlayScreen() {
         Providers.tsx). */}
         {seatSpots && <SeatToasters spots={seatSpots} />}
 
-        {/* Fleet-shared @tastic/hud ConfirmDialog, matching BoxHockey's/AirHockey's/Trap's/
+        {/* Fleet-shared @rific/dialogs ConfirmDialog, matching BoxHockey's/AirHockey's/Trap's/
         Pong's identical "Quit Match?" prompt - see onBackPress's own comment above for why it's
         gated on there being an actual score to lose. Its message is progressMessage above. */}
         <ConfirmDialog visible={confirmVisible} title='Quit Match?' message={progressMessage} confirmLabel='Quit' cancelLabel='Cancel' icon='alert-circle-outline' destructive={false} onConfirm={handleQuit} onCancel={cancelBack} />
@@ -607,7 +610,7 @@ export default function PlayScreen() {
         <ConfirmDialog visible={backgroundPaused} title='Paused' message={progressMessage} confirmLabel='Resume' cancelLabel='Quit' icon='pause-circle-outline' destructive={false} onConfirm={resume} onCancel={handleQuit} />
       </>
     )
-  }, [mode, seats, seatColors, scores, fgMuted, controlsVisible, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, faceToFace, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
+  }, [mode, seats, seatColors, textOf, scores, fgMuted, controlsVisible, requestBack, openSettings, settingsOpen, closeSettings, seatSpots, faceToFace, confirmVisible, handleQuit, cancelBack, backgroundPaused, resume])
   // Two or more people on one screen, each with their own part of it.
   const shared = humanPlayers.length > 1
   const gameOverDialog = <GameOverDialog score={humanScore} highScore={Math.max(bestScore, humanScore)} isNewHighScore={newHighScoreSeats[1] ?? false} onRetry={handleRetry} onHome={safeBack} outcome={gameOverOutcome} opponentScore={mode !== 'solo' ? opponentScore : undefined} seatResults={mode === 'twoPlayer' && outcome ? { 1: gameOverSeatResult(1), 2: gameOverSeatResult(2) } : undefined} partyResults={partyResults} retryReady={retryReady} onRequestRetry={handleRequestRetry} seatSpots={seatSpots} />

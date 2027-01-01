@@ -109,3 +109,17 @@ On `@tastic/shell` 0.31.1. 0.31.0 was released from this session the same day wi
 - **The splash goes after 10 s whatever happens,** with a warning naming what it was waiting for.
 - **Native:** the iOS fingerprint moved (`fa5c8b8c` to `0715c9f6`), Android's didn't (`20a000d7`). No build had the old one, so the next build of both is still the one to make.
 - **Checked:** lint, types and tests pass (2,052). On the web: Snake's setup page. Not on a device.
+
+## The 2026-12-31 package round
+
+Every `@rific` and `@tastic` package at its newest (`@tastic/shell` 0.52.0, `@tastic/profile` 0.40.0, `@rific/dialogs` 0.3.0, hud 0.58.0, core 0.20.0, input 0.7.0, `@rific/auto-paper` 0.21.1, feedback-press 0.16.3, core 0.6.0) and every other dependency at its latest. Still held back: what the SDK sets, TypeScript 7, ESLint 10 and Babel 8. What moved here:
+
+- **New dependencies:** `@rific/dialogs` (the cards, the confirm dialog and the card's text colors, out of hud), `@rific/skia` (`lazySkia`, so `src/shared/lazySkia.tsx` is gone) and `@rific/scroll-view` (a peer of the dialogs and the shell). JavaScript only.
+- **`useIsTouchPrimaryDevice` and `useSettledWindowDimensions`** are `@rific/core`'s, out of `@tastic/core`, and so is `isRecord`, which Snake's stats check had a copy of.
+- **`@tastic/input/keys` tells `@rific/core`** that an iOS app on a Mac is a computer, as it loads. `input.md`, "Keys in the iOS app on a Mac".
+- **`react-test-renderer` is gone.** Nothing used it: `@testing-library/react-native` 14 runs on `test-renderer`.
+- **Two fingers don't zoom the page over a board** on a phone's browser (shell 0.51.2).
+- **Page Not Found** is the shell's `NotFoundScreen` (0.52.0), by `src/app/+not-found.tsx`. Without that file a wrong address shows Expo Router's own plain page.
+- **Stats and Profiles are a centered 640 point column on an upright iPad** too (profile 0.40.0, dialogs 0.3.0), as on its side. Jay said yes on 2027-01-01. These three came out after the device checks, so here they've been seen on the web only.
+- **Player colors:** `setup-and-controls.md`, "A pale color reads as text".
+- **Play didn't change.** The same 468 computer matches (426,926 steps: all four games, two to four riders, every level and arena, both layouts) were played by the code and packages before and after, and every step's state was the same.

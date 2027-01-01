@@ -35,6 +35,7 @@ import { Gates, useGateColors } from '@/shared/match/Gates'
 import { MAX_FRAME_MS } from '@/shared/match/glideClock'
 import { EdgeFade, SplitWalls } from '@/shared/match/SplitWalls'
 import { boardStructureColor } from '@/shared/match/structureColor'
+import { usePickedColors } from '@/shared/playerColors'
 
 export interface SnakeBoardProps {
   // One to four, the same for a whole game.
@@ -1545,7 +1546,8 @@ const BOARDS = [SoloBoard, DuelBoard, TrioBoard, QuartetBoard]
 // The food's color and the stripe's down every snake's back: the theme's tertiary, or in a party one worked out
 // from every snake's.
 function useAccentColor({ 1: first, 2: second, 3: third, 4: fourth }: PlayerMap<string>): string {
-  const { colors, dark } = useAutoPaperTheme()
+  const { dark } = useAutoPaperTheme()
+  const { tertiary } = usePickedColors()
   return useMemo(
     () =>
       third
@@ -1553,8 +1555,8 @@ function useAccentColor({ 1: first, 2: second, 3: third, 4: fourth }: PlayerMap<
             [first, second, third, fourth].filter((color) => color !== undefined),
             dark
           )
-        : colors.tertiary,
-    [first, second, third, fourth, dark, colors.tertiary]
+        : tertiary,
+    [first, second, third, fourth, dark, tertiary]
   )
 }
 

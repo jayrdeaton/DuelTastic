@@ -9,6 +9,7 @@ import { type BoardFit, boardScale, drawnSize } from '@/shared/match/boardFit'
 import { BoardFrame } from '@/shared/match/BoardFrame'
 import { isFarZone, zoneFor } from '@/shared/match/playerZones'
 import type { OrientationMode, Player, PlayerMap } from '@/shared/match/types'
+import { useColorShades } from '@/shared/playerColors'
 
 // Every game's readouts, in every mode: one small pill for each player in their own corner of the board, what
 // they're holding first (while powerups are on), then how they're doing. One component for the pack (Jay,
@@ -194,6 +195,7 @@ export interface ReadoutProps {
 // One player's readout. Memoized, and handed only what it shows: the round renders on every step.
 export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, orientationMode, p1OnRight, faceToFace, chipsBeside, chipsUp, insets, covered, onRect, out, powerupsOn, heldIcon, color, status, statusFilled, score, place, clock }: ReadoutProps) {
   const atComputer = useAtComputer()
+  const { onFill } = useColorShades()
   const across = faceToFace ?? (humanPlayers.length > 1 && !atComputer)
   const corner = readoutCorner(seat, seatCount, orientationMode, p1OnRight)
   const top = corner === 'topLeft' || corner === 'topRight'
@@ -236,7 +238,7 @@ export const Readout = memo(function Readout({ seat, seatCount, humanPlayers, or
         {powerupsOn && <HeldPowerup icon={heldIcon} />}
         {status !== undefined && (
           <View style={[styles.status, statusFilled && { backgroundColor: color }]}>
-            <Text style={[styles.text, styles.own]}>{status}</Text>
+            <Text style={[styles.text, styles.own, statusFilled && { color: onFill(color) }]}>{status}</Text>
           </View>
         )}
         <View style={[styles.dot, { backgroundColor: color }]} />

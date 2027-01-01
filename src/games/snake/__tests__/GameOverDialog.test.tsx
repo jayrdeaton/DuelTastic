@@ -5,10 +5,10 @@ import { GameOverDialog, type GameOverSeatResult, type PartySeatResult } from '@
 jest.mock('@rific/auto-paper', () => {
   const { View: MockView } = require('react-native')
   return {
-    // @tastic/hud's OverlayCard draws on auto-paper's BlurView and reads the Blur setting with useBlur.
+    ...jest.requireActual('@rific/auto-paper'),
+    // @rific/dialogs' OverlayCard draws on auto-paper's BlurView and reads the Blur setting with useBlur.
     BlurView: ({ children, style }: { children?: React.ReactNode; style?: unknown }) => <MockView style={style}>{children}</MockView>,
-    getContrastColor: () => '#123456',
-    useAutoPaperTheme: () => ({ dark: false, colors: { primary: '#00AA00', secondary: '#AAAA00', onPrimary: '#FFFFFF', onSecondary: '#000000' } }),
+    useAutoPaperTheme: () => ({ dark: false, colors: { surface: '#FFFFFF' } }),
     useBlur: () => false
   }
 })
@@ -29,7 +29,7 @@ jest.mock('@tastic/core', () => ({
   useOrientationState: () => ({ orientationMode: 'faceToFace', p1OnRight: false, upsideDown: false })
 }))
 
-// The nearest view laying its children out in a row: hud's action row, for a card's buttons.
+// The nearest view laying its children out in a row: @rific/dialogs' action row, for a card's buttons.
 const rowOf = (el: { parent: unknown }) => {
   let node = el.parent as { parent: unknown; props?: { style?: unknown } } | null
   while (node && Object.assign({}, ...[node.props?.style].flat(Infinity).filter(Boolean)).flexDirection !== 'row') node = node.parent as typeof node
@@ -65,7 +65,7 @@ describe('GameOverDialog 2 Player cards', () => {
     await render(<GameOverDialog score={0} highScore={0} isNewHighScore={false} onRetry={onRetry} onHome={onHome} seatResults={SEATS} retryReady={{}} onRequestRetry={onRequestRetry} />)
 
     const retries = screen.getAllByText('Play Again')
-    // Each card's two buttons share hud's action row, Quit on the left.
+    // Each card's two buttons share @rific/dialogs' action row, Quit on the left.
     for (const seat of [0, 1]) {
       const row = rowOf(screen.getAllByText('Quit')[seat])
       expect(row).not.toBeNull()
@@ -111,7 +111,7 @@ describe('GameOverDialog 2 Player cards', () => {
     await render(<GameOverDialog score={8} highScore={12} isNewHighScore={false} onRetry={jest.fn()} onHome={jest.fn()} outcome='loss' opponentScore={10} />)
     expect(screen.getByText('YOU LOSE!')).toBeTruthy()
     expect(screen.getAllByText('Play Again')).toHaveLength(1)
-    // Side by side on hud's action row, Quit on the left, as on the 2 Player cards.
+    // Side by side on @rific/dialogs' action row, Quit on the left, as on the 2 Player cards.
     const row = rowOf(screen.getByText('Quit'))
     expect(row).not.toBeNull()
     expect(rowOf(screen.getByText('Play Again'))).toBe(row)

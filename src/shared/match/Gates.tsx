@@ -8,6 +8,7 @@ import { type SharedValue, useDerivedValue, useSharedValue } from 'react-native-
 
 import { type GateColors, gateColors } from '@/shared/match/gateColors'
 import type { PlayerMap } from '@/shared/match/types'
+import { usePickedColors } from '@/shared/playerColors'
 import { pickupRadiusPx } from '@/shared/powerups'
 
 // The gates of the linked-gates arena (Portals, in every game),
@@ -21,8 +22,9 @@ import { pickupRadiusPx } from '@/shared/powerups'
 // its own renderer).
 export function useGateColors(seatColors: PlayerMap<string>, accent?: string): GateColors {
   const { colors, dark } = useAutoPaperTheme()
-  const { primary, secondary, background } = colors
-  const tertiary = accent ?? colors.tertiary
+  const { background } = colors
+  const { primary, secondary, tertiary: own } = usePickedColors()
+  const tertiary = accent ?? own
   const { 3: third, 4: fourth } = seatColors
   return useMemo(
     () =>

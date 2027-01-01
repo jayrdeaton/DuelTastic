@@ -58,7 +58,7 @@ Part of the Tastic family of games.
 Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
 ```
 
-**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.` Every later version: the App Store's What's New (`store/README.md`), with "a tablet" for "an iPad" where it says one (1.2.0's did, 1.3.0's doesn't).
+**Release notes** for the first release (500 at most): `DuelTastic's first release on Android.` Every later version: the App Store's What's New (`store/README.md`), with "a tablet" for "an iPad" where it says one (1.2.0's did, 1.3.0's and 1.5.0's don't).
 
 **Graphics** (in `store/screenshots/google-play/`, gitignored):
 
@@ -78,6 +78,8 @@ Open source on GitHub: https://github.com/jayrdeaton/DuelTastic
 **Recaptured 2026-12-03 for 1.2.0:** Home and the stats screen again (Home lost its player button and both took the Orbitron titles in late November), and the new Up to Four Riders (06-party: Turf, Maya against three CPUs, from the seed's `party` scene, a still from a burst of `screencap`s about 25 seconds in). The other four are the 2026-11-11 captures. Jay's LG Stylo was plugged in at the time, so every adb command named the emulator (`ANDROID_SERIAL=emulator-5554`; `reseed-android.sh` goes through it too). The emulator showed a notification icon by the clock in demo mode until each notification was snoozed (`adb shell dumpsys notification --noredact`, then `cmd notification snooze --for 86400000 '<key>'` for each key).
 
 **Recaptured 2026-12-15 for 1.3.0:** Home and the five gameplay shots, so all seven but the stats screen are new (Home's blurbs say "your opponent", the corner pills carry the scores). Frames from `adb shell screenrecord`, not `screencap` bursts, which the loaded emulator gave about one a second. The time zone was set first (`adb shell service call alarm 3 s16 America/Chicago`), and the demo status bar shows Wi-Fi and the battery only (`network -e mobile hide`), as the earlier set did. Snake still isn't in the set: two recordings of it failed, so it waits for Jay's call and another try. After the top pill fix the same day, 03-turf, 04-tag, 06-party and 07-cpu were taken again with the pills in their corners (01-duel's top pill faces player 2 and was already in its corner; Home and the stats screen have none).
+
+**Recaptured 2027-01-01 for 1.5.0:** Home only, since its rows lost their info buttons. A plain release build, freshly installed on the read-only emulator, with the demo status bar above and the "Set a screen lock" notice snoozed. Not uploaded yet.
 
 How the screenshots were made (2026-11-11): the shared `Pixel_9` emulator (Android 16, dark, demo mode at 9:41), a local release build made `debuggable` (in the generated `android/`) so `store/seed/reseed-android.sh` could write the seed into AsyncStorage, built with the autopilot (`store/seed/autopilot.patch`, `EXPO_PUBLIC_STORE_AUTOPILOT=1`, reverted after). Taps went in as `adb shell input swipe x y x y 150` (a bare tap often didn't register on the loaded emulator), and the rounds were caught as bursts of `adb exec-out screencap` stills (`screenrecord` failed about half the time). Composed with the app-store-prep skill's `compose.mjs`, Orbitron Bold, the same captions as the iPhone.
 

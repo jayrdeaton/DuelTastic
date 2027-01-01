@@ -77,7 +77,7 @@ The tests have drifted too: PuckTastic's `settingsSlice.test.ts` covers the shel
 
 **What each app passes in:**
 - `src/pack.ts`: the `PackDefinition` with the fields above, and `createPackStore(pack, { keyPrefix, migrate })`. The store factory takes the pack so it can merge `pack.games`' reducers itself (both pack.ts files do the same `Object.assign` today) and build the shell's from the pack: `shellState.ts`'s module-level `shellReducers` becomes `createShellReducers({ seatColors, appearance })`, the theme's triad and `seatColorsSlice.ts`'s fresh-install guest and CPU colors come from `seatColors`, and `useSeatColors` reads `usePack().seatColors`. `ShellState` keeps its type. PuckTastic still passes `migrate: createBoxHockey1Import(AsyncStorage)`.
-- Its hero (DuelTastic: the trail files and `DISPLAY_FONT`, in `src/hero/` beside pack.ts; its web host can use `shared/lazySkia.tsx` then), the fonts packages behind its `fonts`, and `src/constants/release.ts`.
+- Its hero (DuelTastic: the trail files and `DISPLAY_FONT`, in `src/hero/` beside pack.ts; its web host can use `@rific/skia`'s `lazySkia`), the fonts packages behind its `fonts`, and `src/constants/release.ts`.
 - `src/app/`'s six routes stay in the app (expo-router only reads routes there), importing from `@tastic/shell`.
 
 **What moves into the package:** the rest of `src/shell/`: `PackContext`, `RootLayout`, `types`, `navigation`, `splashGate`, `components/` (Providers, Theme, Fonts, GuideHost, SettingsDialog, SeatTwoPanel, UpdateDialog), `hooks/` (5), `redux/` (9) and `screens/` (5). Also `shared/playerSettings.ts` and `shared/gameStats.tsx`, which import the shell's own `onProfileRemoved`, `ShellState` and `types`, so they'd otherwise need those exported. The tests that go with it: `profiles.test.tsx` (mounting a stand-in controls reducer instead of a game's), `playerSettings.test.tsx`, PuckTastic's `appSettingsSlice` tests, a new `createPackStore` test (the prefix, `liveplay` never saved, game reducers merged, `seatColors` reaching the theme and `seatColors`), and Theme's half of `statusBar.test.tsx`. `store.test.ts` (each pack's keys and saves) and the source scan in `statusBar.test.tsx` stay in the apps. Peer dependencies: what the shell imports today, minus Skia and Orbitron (they go with this app's hero), plus `expo-font` (PuckTastic's Fonts.tsx imports it undeclared, through `expo`). The two apps' ranges differ only in patch versions.
@@ -198,7 +198,7 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **Control scheme helpers, guide slice boilerplate, stats validation primitives and player rankings.** Each is shared with PuckTastic.
 - **Gradle init script.** `gradle/eas.init.gradle` is carried per app (four apps have it). It should come from a package.
 - **Jest mocks and test files.** Shared test files and Jest mocks are carried per pack. The mocks belong in `@infinitetoken/jest-config`.
-- **`lazySkia`.** `src/shared/lazySkia.tsx` is byte-identical to PuckTastic's and already exported by `@tastic/hud/skia` in the installed hud 0.45.0, so it can be deleted today. The shell-move plan in this file lists it under "Later".
+- **`lazySkia`.** Done 2026-12-31: it comes from `@rific/skia`.
 - **Live play effect.** Written 11 times. One `useLivePlay` would replace them.
 - **Match pause plumbing.** `useMatchControls` (`src/shared/match/useMatchFlow.ts:46-78`) is the copy to lift.
 - **Pack routes.** The routes are identical to AtlasTastic's and PuckTastic's once comments are stripped, so they belong in `@tastic/shell`. (The web page titles moved there in 0.47.0.)
@@ -215,7 +215,7 @@ From the 2026-12-24 review of all eleven released apps. Everything here was foun
 - **Lint rules.** The feedback-press rule is on here since 2026-12-30, from `@infinitetoken/eslint-config` 0.3.0's `/expo` preset.
 - **Packages behind.** Done 2026-12-27, with @tastic/shell 0.45.1 (`.claude/CLAUDE.md`, "Shell 0.45.1"). Both fingerprints moved, so phones need a new build.
 - **Path alias.** `@/*` maps to `./src/*` here and in AtlasTastic and PuckTastic. The other eight apps map it to the repo root.
-- **`react-test-renderer`.** Still a dependency here (reported).
+- **`react-test-renderer`.** Done 2026-12-31: gone.
 - **Reduce Motion.** The two packs' policies differ (reported).
 
 ### Decided by Jay (2026-12-27)

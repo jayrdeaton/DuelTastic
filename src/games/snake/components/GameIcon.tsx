@@ -1,6 +1,7 @@
-import { useAutoPaperTheme } from '@rific/auto-paper'
 import type { GameIconProps } from '@tastic/shell'
 import Svg, { Circle, G, Path } from 'react-native-svg'
+
+import { usePickedColors } from '@/shared/playerColors'
 
 // The body: its outline, round the S from the tail to the neck under the head.
 const BODY =
@@ -27,12 +28,12 @@ const FILL_DARK = '#1F2A22'
 const RED = '#F44336'
 
 // Snake's icon: the snake curled into an S round the apple, its outline in seat 1's color and the
-// stripe down its back in the theme's tertiary, the snakes' belly stripe in a match. The light and
+// stripe down its back in the theme's third color, as picked, the snakes' belly stripe in a match. The light and
 // dark art differ (the body's fill and the stripe), and Home draws the one for its background.
 // Drawn from art/icon-light.svg and art/icon-dark.svg (Affinity's exports, in Snake's own green
 // outline and purple stripe); re-export there and copy the paths over when the art changes.
 export function GameIcon({ size, p1Color, dark }: GameIconProps) {
-  const { colors } = useAutoPaperTheme()
+  const { tertiary } = usePickedColors()
   const fill = dark ? FILL_DARK : FILL_LIGHT
   return (
     <Svg width={size} height={size} viewBox='0 0 1024 1024'>
@@ -41,7 +42,7 @@ export function GameIcon({ size, p1Color, dark }: GameIconProps) {
           <Path d={BODY} fill={fill} fillRule='evenodd' stroke={p1Color} strokeWidth={27.49} strokeLinejoin='round' strokeMiterlimit={2} />
         </G>
         <G transform='matrix(1,0,0,1,-23.41624,-30.924103)'>
-          <Path d={dark ? STRIPE_DARK : STRIPE_LIGHT} fill={colors.tertiary} fillRule='evenodd' />
+          <Path d={dark ? STRIPE_DARK : STRIPE_LIGHT} fill={tertiary} fillRule='evenodd' />
         </G>
         <G transform='matrix(1.270964,0,0,1.270964,-394.900148,401.752146)'>
           <Circle cx={713.553} cy={230.986} r={101.15} fill={RED} />

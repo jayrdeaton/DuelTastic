@@ -22,7 +22,18 @@ Limits: title 30, subtitle 30, promotional text 170 (editable any time without r
 
 `releaseNotes` (What's New) is left out for the first version, which has none. Add it to `info.en-US` for every later version.
 
-**What's New for 1.3.0** (in `store.config.json`, 413 characters; Jay, 2026-12-09: ship the new UI as 1.3.0; 2026-12-14: the Players button, Remove, the corner scores and Stats added, and the phone's profile pick in the opponent menu dropped, since the Players button replaced that menu):
+**What's New for 1.5.0** (in `store.config.json`, 362 characters). It covers everything since 1.3.0, the version live in the stores on 2026-12-31 (1.4.0 never went there). The keyboard on a Mac or an iPad isn't in it, since nobody has tried it on either yet:
+
+> • Settings has its own full page
+> • Pale player colors, like yellow, are easy to read in light mode
+> • In 2 Player Snake, Play Again waits for both of you
+> • Scores fade out of a snake's way
+> • Achievements show below the top buttons, not over them
+> • Quieter button sounds
+> • Color achievements count only your own wins
+> • Deleting a player takes their stats with them
+
+**What's New for 1.3.0** (413 characters; Jay, 2026-12-09: ship the new UI as 1.3.0; 2026-12-14: the Players button, Remove, the corner scores and Stats added, and the phone's profile pick in the opponent menu dropped, since the Players button replaced that menu):
 
 > • Pick who's playing from the new Players button: people, CPUs and their level
 > • Remove a player from their own seat's menu
@@ -48,6 +59,8 @@ DuelTastic's set (2026-11-11), eight captioned shots on the iPhone and the iPad 
 **Recaptured 2026-12-03 for 1.2.0** (Jay: add a party shot rather than redo the set): 02-home and 08-stats on every device, since Home lost its player button and both took the Orbitron titles in late November, and the new 06-party. The five gameplay shots are still the 2026-11-11 and 11-12 captures, which match the app as it plays now. 06-cpu and 07-stats became 07-cpu and 08-stats.
 
 **Recaptured 2026-12-15 for 1.3.0:** 02-home (the blurbs say "your opponent") and every gameplay shot (the corner pills carry each player's score), on every device; 08-stats is the 2026-12-03 capture. Search art rebuilt from the new iPhone shots. On the iPad, 01-duel is Maya against Leo at the Large grid (the `twoPlayer` scene with `--grid large`, People 2 picked from the Players button) and 06-party four people (`partyFour`, People 4). Android's are frames from `adb shell screenrecord` (it cut off or wrote a broken file on two of seven tries), since `screencap` bursts managed about one still a second on the loaded emulator; on Android the twoPlayer and party rounds ran slow, so 06-party is from 1:42 on the clock, where each ground is still in its corner. **Retaken the same day after the top pill fix** (`shared/match/Readout.tsx`): the top score pill had sat 56pt below its corner wherever one person plays, so every shot with that pill was taken again: 03-turf, 04-tag, 05-snake and 07-cpu on the iPhone and iPad, 06-party on the iPhone, and 03-turf, 04-tag, 06-party and 07-cpu on Android. 01-duel and the iPad's 06-party (people at both ends, whose top pills face them and were already in the corner), 02-home and 08-stats (no pills) stand. The search art was rebuilt from the retaken shots.
+
+**Recaptured 2027-01-01 for 1.5.0:** 02-home on every device, since Home's rows lost their info buttons. It shows no player's data, so Android's came from a fresh install, not the seed. The rest are the 2026-12-15 captures, and 08-stats the 2026-12-03 one: none of them shows anything that has changed, except **the iPad's 08-stats, to retake before it's uploaded**, since Stats is now a centered column there (`@tastic/profile` 0.40.0). Nothing is uploaded yet.
 
 `store/screenshots/iphone-medium/` (1206x2622) goes in the "iPhone 6.1" or 6.3" displays" slot, which App Store Connect requires (a 1320x2868 file there fails with "File dimensions are invalid"). `store/screenshots/iphone/` (1320x2868) is for the optional 6.9" slot, and `store/screenshots/ipad/` (2064x2752) for the 13" iPad slot, which is required because `ios.supportsTablet` is on. `store/screenshots/android/` (1440x2560) is Google Play's phone set (`store/google-play.md`). The order in the folder is the upload order; the first three are what search results show. The PNGs and the raw captures (`store/screenshots/raw/<device>/`) are build output, gitignored.
 

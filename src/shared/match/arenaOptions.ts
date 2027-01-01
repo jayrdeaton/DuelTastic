@@ -25,32 +25,33 @@ const ARENA_ICON_OVERRIDES: Partial<Record<ArenaPickerMode, Partial<Record<Share
   trap: { underpass: 'bridge' }
 }
 
+// Short enough for one line beside the arena's name on a phone 360 wide, where the setup list has them as captions.
 const ARENA_DESCRIPTIONS: Record<ArenaPickerMode, Partial<Record<SharedArenaVariant, string>>> = {
   trap: {
     open: 'Nothing but the edge',
-    pillars: 'Scattered solid blocks',
-    gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked warp points',
-    underpass: 'Ride over or under'
+    pillars: 'Scattered blocks',
+    gauntlet: 'Walls with gaps',
+    portals: 'Linked warps',
+    underpass: 'Over or under'
   },
   snake: {
     open: 'Nothing but the edge',
-    pillars: 'Scattered solid blocks',
-    gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked warp points',
-    underpass: 'Safe crossing tunnel'
+    pillars: 'Scattered blocks',
+    gauntlet: 'Walls with gaps',
+    portals: 'Linked warps',
+    underpass: 'Safe crossing'
   },
   tag: {
     open: 'Nothing but the edge',
-    pillars: 'Scattered solid blocks',
-    gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked warp points'
+    pillars: 'Scattered blocks',
+    gauntlet: 'Walls with gaps',
+    portals: 'Linked warps'
   },
   turf: {
     open: 'Nothing but the edge',
-    pillars: 'Scattered solid blocks',
-    gauntlet: 'Wall lanes with gaps',
-    portals: 'Linked warp points'
+    pillars: 'Scattered blocks',
+    gauntlet: 'Walls with gaps',
+    portals: 'Linked warps'
   }
 }
 

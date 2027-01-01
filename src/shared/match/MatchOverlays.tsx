@@ -1,4 +1,4 @@
-import { ConfirmDialog } from '@tastic/hud'
+import { ConfirmDialog } from '@rific/dialogs'
 import { MatchChips, SettingsDialog, useAtComputer } from '@tastic/shell'
 import { needsSharedNeutralZone } from '@tastic/split-screen'
 import { memo } from 'react'
@@ -123,7 +123,7 @@ export const MatchOverlays = memo(function MatchOverlays({ phase, orientationMod
       regardless of humanPlayers.length (see this dialog's own doc). */}
       {matchOver && <MatchOverDialog roundHistory={roundHistory} seats={seats} cpuSeats={cpuSeats} colors={colors} profileNames={profileNames} gameMode={gameMode} onExit={onExit} />}
 
-      {/* Shared @tastic/hud ConfirmDialog (fleet convergence) in place of this app's own
+      {/* Shared @rific/dialogs ConfirmDialog (fleet convergence) in place of this app's own
       hand-rolled overlay+card shell - trades this dialog's previous secondary-accent Quit button
       and MONO_FONT styling for the shared component's primary accent and default font, an
       approved, deliberate trade-off. The pip row (same component OnboardingOverlay itself uses) is

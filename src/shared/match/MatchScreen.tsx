@@ -1,8 +1,8 @@
 import { useAutoPaperTheme } from '@rific/auto-paper'
 import { broadcastDeviceUnlocks } from '@tastic/achievements'
 import { computeContentBounds } from '@tastic/core'
-import { SEAT_TOAST_STACKS, useActiveRound, useAtComputer, usePartySeatColors, useProfiles, useUnlockToasts } from '@tastic/shell'
-import { type ComponentType, useCallback, useMemo, useRef, useState } from 'react'
+import { SEAT_TOAST_STACKS, useActiveRound, useAtComputer, useProfiles, useUnlockToasts } from '@tastic/shell'
+import { type ComponentType, useCallback, useRef, useState } from 'react'
 import { LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -13,6 +13,7 @@ import { DESKTOP_CHIP_BAND, MAX_BOARD_CONTENT_WIDTH } from '@/shared/match/const
 import { GameMotion } from '@/shared/match/GameMotion'
 import { type CpuDifficulty, cpuSeatsFor, type GameMode, type OrientationMode, type Player, type PlayerMap, type RoundOutcome, TWO_SEATS } from '@/shared/match/types'
 import { useFinishPartyRound } from '@/shared/partyStats'
+import { usePickedColors, useRoundColors } from '@/shared/playerColors'
 
 // A stable, referentially-constant all-zero insets object - see safeAreaInsetsPx's own comment
 // below for why the board passes this instead of the device's real insets whenever it isn't
@@ -136,11 +137,9 @@ export function MatchScreen<S extends MatchSettings>({ gameId, defaults, Round, 
   const boardSideInset = fullBleed ? chipBand : Math.max(gutterWidth, chipBand)
   const boardPadding = atComputer ? boardSideInset : 0
   const { colors: themeColors, dark } = useAutoPaperTheme()
-  // Seats 1 and 2 are the theme's two colors, and a party's other seats their own.
-  const { colors: seatColors } = usePartySeatColors(seats, cpuSeats)
-  const { 3: third, 4: fourth } = seatColors
-  const colors = useMemo<PlayerMap<string>>(() => ({ 1: themeColors.primary, 2: themeColors.secondary, ...(third && { 3: third }), ...(fourth && { 4: fourth }) }), [themeColors.primary, themeColors.secondary, third, fourth])
-  const pickupColor = party ? themeColors.onSurface : themeColors.tertiary
+  const colors = useRoundColors(seats, cpuSeats)
+  const { tertiary } = usePickedColors()
+  const pickupColor = party ? themeColors.onSurface : tertiary
 
   // Resolved once at mount from whichever profile each seat had selected, like `settings` above: a
   // saved profile edited or deleted from another still-mounted screen shouldn't alter a round
