@@ -7,7 +7,7 @@ Detail and history behind `.claude/CLAUDE.md`, moved here word for word on 2026-
 ```bash
 npm run lint          # expo lint .
 npm run fix            # expo lint . --fix
-npm test               # Jest (111 suites, 2073 tests)
+npm test               # Jest (111 suites, 2077 tests)
 npm run test:watch     # Jest --watchAll
 npm run typecheck      # tsc
 npm run verify         # lint + test + typecheck
@@ -71,6 +71,7 @@ The web dev server (`npx expo start --web`) ran out of memory after a couple doz
 - **Measured** (20 loads a page with `curl`, memory as `top -l 1 -pid <pid> -stats mem` reports it, since resident memory swings with macOS's compression and says little): on 0.9.1, `/` and `/play/snake` stayed under 3.5 GB and were back to 1.5 and 1.0 GB idle (not measured on 0.9.0; PuckTastic, set up the same way, died on its 26th load).
 - **No Metro shims:** HexFleet also needed a `resolveRequest` in its `metro.config.js` for Skia, whose renderer HexFleet loads during the server render. This app holds without them; if its dev server starts growing again after a change that draws Skia during the server render, that's where to look.
 - **Checked in a browser:** the menu loads with no console errors.
+- **A cold start can still run out** (2027-01-01): its first bundle was building while the tests and other sessions had the Mac busy, the Browser pane kept asking for the page, and the server died with code 134 before it ever answered. Started again, with the bundle cached, it held. So start it on its own, not beside the tests.
 
 ## Metro cache key (2026-11-16)
 

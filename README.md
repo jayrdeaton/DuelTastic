@@ -42,7 +42,7 @@ DuelTastic is a pack of grid duel games for iOS, Android, and web, grown out of 
 - **Split-screen input.** In 2 Player each player gets their own gesture zone (`@tastic/split-screen`), and popovers stay in their own player's half. On web, pointer and keyboard input replace the gesture zones.
 - **Redux Toolkit + redux-persist.** One store, saved under `dueltastic:root`. Each game keeps its own keys (its settings per player, controls, achievements and How to Play progress), and the pack keeps seat 2, profiles, seat colors and app settings. Per-match state is never persisted.
 - **App lifecycle.** Leaving the app mid-match pauses it. The splash screen is held until the theme, fonts and profiles are ready (`@rific/splash-gate`). Over-the-air updates ship through `@rific/updater`, with failures shown as a toast.
-- **Tests.** 2073 Jest tests across 111 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
+- **Tests.** 2077 Jest tests across 111 suites cover each game's engine and CPU, input resolution, stats and achievements, the store's saved keys, every game's How to Play copy, the pause flow, and profile syncing.
 
 ## Built on
 

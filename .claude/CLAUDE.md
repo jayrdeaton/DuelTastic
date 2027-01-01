@@ -101,7 +101,7 @@ npm run fingerprint:compare  # does this still match the installed builds?
 - **Phones stay portrait, and the OS turns tablets.** Nothing here reads the accelerometer or draws anything turned. Don't add `ios.requireFullScreen`, an iPad orientation list, a games `appCategory` or `expo-screen-orientation`.
 - Trap, Turf and Tag use one tall face-to-face board in any window. Snake's board and halves follow the window's shape.
 - **The status bar is set by screen options, never by a `StatusBar` component.** `statusBar.test.tsx` scans for one. Whether it hides shows only in a Release build, not the dev client.
-- Full Screen (`extendIntoSafeArea`, Snake's `fullScreen`) is off by default. Nothing a player has to reach may sit under a cutout. A party on a tablet or computer has its own (`partyFullScreen`), on by default.
+- Full Screen (`extendIntoSafeArea`, Snake's `fullScreen`) is off by default. Nothing a player has to reach may sit under a cutout. A party on a tablet or computer has its own (`partyFullScreen`), on by default. Reset puts both back to their defaults in every game, and Randomize leaves them alone.
 - The board is measured again until play begins, since hiding the status bar gives an iPad more room.
 - The shell's `PlayRoute` holds the screen on during a match. A play screen never calls `useKeepAwake` itself.
 - Movement in a match ignores Reduce Motion (`GameMotion`), since it is the game. How to Play follows the phone's setting.

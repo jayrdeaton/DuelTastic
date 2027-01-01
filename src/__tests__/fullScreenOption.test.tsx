@@ -58,4 +58,16 @@ describe.each(pack.games.map((game) => [game.id, game.useLoadout!] as const))('%
     expect(toggles((await loadoutFor(useLoadout, 'party', false)).current).value).toEqual(['fullScreen'])
     expect(toggles((await loadoutFor(useLoadout, 'party', true)).current).value).toEqual([])
   })
+
+  it('goes back to its defaults with Reset, and stays put with Randomize', async () => {
+    const two = await loadoutFor(useLoadout, 'twoPlayer', true)
+    await act(async () => toggles(two.current).onChange(['fullScreen'] as never))
+    const party = await loadoutFor(useLoadout, 'party', true)
+    await act(async () => toggles(party.current).onChange([] as never))
+    await act(async () => party.current.randomize())
+    expect(saved(party.current)).toEqual({ own: true, party: false })
+
+    await act(async () => party.current.reset())
+    expect(saved(party.current)).toEqual({ own: false, party: true })
+  })
 })

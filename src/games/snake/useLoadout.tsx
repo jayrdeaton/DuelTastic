@@ -82,6 +82,8 @@ export function useLoadout(mode: RoundMode, humanSeats: readonly SnakeId[]): Gam
 
   const reset = useCallback(() => {
     setSettings({
+      fullScreen: DEFAULT_SETTINGS.fullScreen,
+      partyFullScreen: DEFAULT_SETTINGS.partyFullScreen,
       wrapEdges: DEFAULT_SETTINGS.wrapEdges,
       arenaVariant: DEFAULT_SETTINGS.arenaVariant,
       gridSizeTier: DEFAULT_SETTINGS.gridSizeTier,
