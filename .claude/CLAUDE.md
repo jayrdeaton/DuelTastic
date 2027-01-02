@@ -189,7 +189,7 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 - **Every route exports `generateMetadata`**, made with `homeMetadata`, `gameMetadata` or `screenMetadata` from `@tastic/shell`. The copy is `seo` in `src/pack.ts`. Stats, Profiles and Edit Profile stay out of search results.
 - Expo's `Head` is for the web only. On iOS it put up a system alert.
 - Every page carries Safari's App Store banner. `APP_STORE_ID` is this app's own.
-- A `v*` tag deploys the site to the `dueltastic` Vercel project.
+- A `v*` tag deploys the site to the `dueltastic` Vercel project. To redo the site at the version it's at, run that workflow by hand on `main` (`gh workflow run deploy.yml`), when Jay asks.
 
 ## Tooling and tests (`notes/project-and-tooling.md`, `notes/dependencies.md`)
 
