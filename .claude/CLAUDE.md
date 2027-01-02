@@ -210,6 +210,14 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 - Google Play builds are ARM only (`eas.json`), and `gradle/eas.init.gradle` keeps Skia's compile within EAS's memory.
 - The age rating is answered by hand in App Store Connect, since EAS can't send it yet.
 
+## Sounds
+
+- **The match sounds are DuelTastic's own set** (Jay, 2027-01-01, picked by ear): soft synth pulses, "Neon", 12 dB quieter than what they replaced, which Jay called "overly loud". HexFleet's lighter touch is the reference. PuckTastic has its own set, so the two no longer share a win or a tap.
+- The level is in the files, and nothing in the code turns them up or down. Draw a new one as quiet: about -45 LUFS for a turn or a tap, -38 for GO or a tag, -34 for a win (the loudest 400 ms).
+- They're drawn in code, with nothing to license, by `~/Developer/Sounds/audition-2027-01/generate.mjs` (only on Jay's Mac, not in git).
+- Snake's files keep their old `retro` names but hold the new set. `retroPowerup.wav` is the one old clip left, and nothing plays it.
+- Button presses aren't these: they're `@tastic/shell`'s.
+
 ## Asking for a rating
 
 `@rific/review-prompt` asks for a store rating after three good moments, three days after the first launch, once a version and 120 days apart. Not in a store build yet. It was in the simulator and emulator builds of 2027-01-01, which opened and played, but the prompt itself has never been seen here: it waits three days.
