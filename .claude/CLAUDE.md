@@ -195,7 +195,8 @@ Measured on an LG Stylo 6, where most of these games' slowness was found.
 
 - ESLint, Jest and TypeScript configs come from `@infinitetoken`. No local overrides.
 - TypeScript 7, ESLint 10 and Babel 8 wait until their plugins allow them. Expo's SDK sets React, React Native and Jest.
-- `metro.config.js` sets `cacheVersion`, so another app's cached config can't be served here. Don't delete it.
+- `metro.config.js` sets `cacheVersion` (`withAppCache`), so another app's cached config can't be served here. Don't delete it.
+- **The web draws its icons from `assets/fonts/icons.woff2`,** a font of just the ones in use, in place of the full 573 KB one (2027-01-01). `metro.config.js` swaps it in with `withIconFont` from `@infinitetoken/metro-config`. A new icon, or a package update that brings one, fails `iconFont.test.ts` until you run `npm run icon-font` and keep both files it writes. Write icon names out whole: one put together as the app runs is found only as `` `arrow-${way}-bold` `` or `` `${name}-outline` ``. iPhone and Android have the full font.
 - `plugins/withOptionalFeatures` stops Google Play hiding the app from devices without some hardware. Keep it last in the plugins list.
 - `UIViewControllerBasedStatusBarAppearance` in `app.json` is there on purpose.
 - Module mocks go in `src/__mocks__/`, one per module. `jest.setup.cjs` holds only setup.
